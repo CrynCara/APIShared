@@ -3,6 +3,7 @@ using System.Collections;
 using System.Collections.Generic;
 using System.Globalization;
 using System.Linq;
+using System.Reflection;
 using System.Threading;
 using CrusaderDE;
 using Noesis;
@@ -36,6 +37,18 @@ namespace APIShared.Automation
         /// or new hook; native time and fresh PlayState still need their separate checks.</remarks>
         public IEnumerable<AutomationWait> StartSkirmish(string map, IEnumerable<AILords> opponents,
             int? peaceTimeMinutes, Action beforeLaunch)
+            => StartSkirmish(map, opponents, peaceTimeMinutes, beforeLaunch, false);
+
+        /// <summary>Starts a local Skirmish, optionally in Vanilla's spectator mode without a human player.</summary>
+        /// <remarks>With <paramref name="spectator"/> false this is exactly the four-argument overload. With true,
+        /// the SDK waits for the lobby's human player row and presses its own "EnableSpectatorMode" option, before the map
+        /// and opponents are chosen (the order of the game's UI). That removes the human row and sets Vanilla's
+        /// spectator flag; the step fails with a reason if a human row remains or the flag is not set. Every later
+        /// lobby check, including the final revalidation before Play, then expects the same room with no human row
+        /// and the flag still set. After the managed start the step waits for the first fresh PlayState and fails
+        /// unless it reports spectator mode. Opponents, peace time and beforeLaunch behave as in the other overloads.</remarks>
+        public IEnumerable<AutomationWait> StartSkirmish(string map, IEnumerable<AILords> opponents,
+            int? peaceTimeMinutes, Action beforeLaunch, bool spectator)
         {
             if (string.IsNullOrWhiteSpace(map)) throw new ArgumentException("A map is required.", nameof(map));
             if (peaceTimeMinutes < 0) throw new ArgumentOutOfRangeException(nameof(peaceTimeMinutes));
@@ -48,9 +61,18 @@ namespace APIShared.Automation
             long before = CurrentMission?.SessionId ?? 0;
             MainViewModel.Instance.ButtonMainMenuFunction("Custom");
             yield return AutomationWait.Until("local Skirmish lobby and map list", () =>
-                LocalLobby()?.FindName("MapList") is ListView list && list.ItemsSource != null);
-            var lobby = LocalLobby();
+                LocalLobby(false)?.FindName("MapList") is ListView list && list.ItemsSource != null);
+            var lobby = LocalLobby(false);
             var room = lobby.currentLobby;
+            if (spectator)
+            {
+                // Vanilla's option kicks the human found through playerRows; before the rows exist it kicks nobody.
+                yield return AutomationWait.Until("lobby human row for spectator mode", () =>
+                    SpectatorHumanRowReady(RequireLobby(room, false)));
+                EnterSpectatorMode(lobby, ready => ready.ButtonClicked("EnableSpectatorMode"),
+                    () => LocalLobby(true) is FRONT_Multiplayer ready && ReferenceEquals(ready.currentLobby, room) ? ready : null,
+                    SpectatorLobbyFailure);
+            }
             var maps = (ListView)lobby.FindName("MapList");
             bool byName = string.Equals(Path.GetFileName(map), map, StringComparison.Ordinal);
             string match = byName ? map : Path.GetFullPath(map);
@@ -64,41 +86,41 @@ namespace APIShared.Automation
             string path = Path.GetFullPath(selected.fileHeader.filePath);
             maps.SelectedItem = selected;
             yield return AutomationWait.Until("Vanilla map selection", () =>
-                string.Equals(LobbySelectedMapHeader.Read(RequireLobby(room))?.filePath,
+                string.Equals(LobbySelectedMapHeader.Read(RequireLobby(room, spectator))?.filePath,
                     selected.fileHeader.filePath, StringComparison.OrdinalIgnoreCase));
 
             foreach (var lord in lords)
             {
                 int type = SkirmishLobbyLordType(lord);
-                int count = CountLord(RequireLobby(room), type);
+                int count = CountLord(RequireLobby(room, spectator), type);
                 lobby.SkirmishAIAddClick(type.ToString(CultureInfo.InvariantCulture));
                 yield return AutomationWait.Until("opponent added: " + lord, () =>
-                    CountLord(RequireLobby(room), type) == count + 1);
+                    CountLord(RequireLobby(room, spectator), type) == count + 1);
             }
 
             if (peaceTimeMinutes.HasValue)
             {
-                RequireLobby(room).ButtonClicked("Setup");
+                RequireLobby(room, spectator).ButtonClicked("Setup");
                 yield return AutomationWait.Until("Skirmish setup", () => {
-                    RequireLobby(room);
+                    RequireLobby(room, spectator);
                     return MainViewModel.Instance.Show_MPSettings && FRONT_Multiplayer_Setup.Instance != null &&
                         FRONT_Multiplayer_Setup.Instance.RefMP_Settings_Peacetime_Slider != null;
                 });
                 if (!MainViewModel.Instance.Show_MPPeacetime)
-                    throw new InvalidOperationException("Peace time is not offered by this lobby.");
+                    throw new InvalidOperationException(PeaceTimeNotOffered(spectator));
                 var slider = FRONT_Multiplayer_Setup.Instance.RefMP_Settings_Peacetime_Slider;
                 slider.Value = peaceTimeMinutes.Value;
                 if (slider.Value != peaceTimeMinutes.Value)
                     throw new InvalidOperationException("The requested peace time is outside the lobby range.");
-                RequireLobby(room).ButtonClicked("ApplySettings");
+                RequireLobby(room, spectator).ButtonClicked("ApplySettings");
                 yield return AutomationWait.Until("Skirmish settings applied", () => {
-                    RequireLobby(room);
+                    RequireLobby(room, spectator);
                     return !MainViewModel.Instance.Show_MPSettings;
                 });
             }
 
             CommitSkirmishLaunch(beforeLaunch, () => {
-                var ready = RequireLobby(room);
+                var ready = RequireLobby(room, spectator);
                 string livePath = LobbySelectedMapHeader.Read(ready)?.filePath;
                 if (string.IsNullOrWhiteSpace(livePath) || !string.Equals(Path.GetFullPath(livePath),
                     path, StringComparison.OrdinalIgnoreCase))
@@ -106,6 +128,13 @@ namespace APIShared.Automation
                 return ready;
             }, ready => ready.ButtonClicked("Play"));
             yield return AutomationWait.Until("managed local Skirmish start: " + path, () => MatchStart(before, path, false));
+            if (spectator)
+            {
+                var mission = CurrentMission;
+                yield return WaitForPlayState(mission);
+                RequireMission(mission);
+                RequireSpectatorStart(GameData.Instance?.lastGameState?.spectatorMode);
+            }
             if (peaceTimeMinutes.HasValue && peaceTimeMinutes.Value > 0)
             {
                 var mission = CurrentMission;
@@ -197,7 +226,8 @@ namespace APIShared.Automation
             return global != 0;
         }
 
-        private static FRONT_Multiplayer LocalLobby()
+        // Exactly one human row normally; none in spectator mode, where Vanilla's static flag must also hold.
+        private static FRONT_Multiplayer LocalLobby(bool spectator)
         {
             if (FatControler.currentScene != Enums.SceneIDS.FrontEnd || !MainViewModel.viewModelLoaded ||
                 !FRONT_Multiplayer.skirmishGame) return null;
@@ -205,14 +235,15 @@ namespace APIShared.Automation
             var lobby = view.FRONTMultiplayer;
             if (lobby == null || !lobby.panelActive || !view.Show_MPGameCreation || lobby.currentLobby == null ||
                 !lobby.currentLobby.isHost || lobby.currentLobby.members.Count(member =>
-                    (!member.SkirmishMember || member.SkirmishHumanMember) && !member.dummyToBeKicked) != 1)
+                    (!member.SkirmishMember || member.SkirmishHumanMember) && !member.dummyToBeKicked) != (spectator ? 0 : 1) ||
+                (spectator && !FRONT_Multiplayer.spectatorMode))
                 return null;
             return lobby;
         }
 
-        private static FRONT_Multiplayer RequireLobby(Platform_Multiplayer.MPLobby expected)
+        private static FRONT_Multiplayer RequireLobby(Platform_Multiplayer.MPLobby expected, bool spectator)
         {
-            var lobby = LocalLobby();
+            var lobby = LocalLobby(spectator);
             if (lobby == null || !ReferenceEquals(lobby.currentLobby, expected))
                 throw new InvalidOperationException("The local Skirmish lobby changed.");
             return lobby;
@@ -229,6 +260,74 @@ namespace APIShared.Automation
             if (!Enum.IsDefined(typeof(AILords), lord) || lord <= AILords.SK_NULL || lord >= AILords.SK_X1)
                 throw new ArgumentOutOfRangeException(nameof(lord));
             return checked((int)lord - 1);
+        }
+
+        private static string SpectatorLobbyFailure()
+        {
+            var lobby = LocalLobby(false) ?? MainViewModel.Instance?.FRONTMultiplayer;
+            int humans = lobby?.currentLobby?.members?.Count(member =>
+                (!member.SkirmishMember || member.SkirmishHumanMember) && !member.dummyToBeKicked) ?? -1;
+            return "spectator flag=" + FRONT_Multiplayer.spectatorMode + ", human rows=" + humans;
+        }
+
+        private static readonly FieldInfo PlayerRows =
+            typeof(FRONT_Multiplayer).GetField("playerRows", BindingFlags.Instance | BindingFlags.NonPublic);
+
+        private static bool SpectatorHumanRowReady(FRONT_Multiplayer lobby)
+        {
+            if (!(PlayerRows?.GetValue(lobby) is FRONT_Multiplayer.PlayerRow[] rows))
+                throw new InvalidOperationException("The lobby's player rows are unavailable; spectator mode cannot be enabled.");
+            var room = lobby.currentLobby;
+            return HasKickableHumanRow(rows.Select(row => row == null ? (int?)null : row.playerID).ToArray(),
+                id => room.GetLobbyMemberFromThis_PlayerID(id)?.SkirmishHumanMember == true);
+        }
+
+        // Mirrors Vanilla's EnableSpectatorMode search: one of the first eight rows names a player 1..8 whose
+        // lobby member is the skirmish human.
+        internal static bool HasKickableHumanRow(IList<int?> rowPlayerIds, Func<int, bool> isHumanMember)
+        {
+            for (int row = 0; row < 8 && row < rowPlayerIds.Count; row++)
+            {
+                int? id = rowPlayerIds[row];
+                if (id >= 1 && id <= 8 && isHumanMember(id.Value)) return true;
+            }
+            return false;
+        }
+
+        internal static string PeaceTimeNotOffered(bool spectator) => spectator
+            ? "Peace time is not offered by this lobby; spectator mode may be the cause."
+            : "Peace time is not offered by this lobby.";
+
+        // Presses the lobby's spectator option once and requires the same room afterwards with no human row and
+        // Vanilla's flag set. accepted returns that lobby or null; describe explains a refusal.
+        internal static T EnterSpectatorMode<T>(T lobby, Action<T> enable, Func<T> accepted, Func<string> describe)
+            where T : class
+        {
+            try { enable(lobby); }
+            catch (Exception error)
+            {
+                throw new InvalidOperationException("Vanilla's EnableSpectatorMode lobby option failed (" +
+                    Describe(describe) + "): " + error.Message, error);
+            }
+            T result = accepted();
+            if (!ReferenceEquals(result, lobby))
+                throw new InvalidOperationException("The local Skirmish lobby refused spectator mode (" + Describe(describe) + ").");
+            return result;
+        }
+
+        private static string Describe(Func<string> describe)
+        {
+            try { return describe(); }
+            catch (Exception error) { return "state unavailable: " + error.GetType().Name; }
+        }
+
+        // The first fresh PlayState must confirm that the engine runs the mission in spectator mode.
+        internal static void RequireSpectatorStart(byte? spectatorMode)
+        {
+            if (!spectatorMode.HasValue)
+                throw new InvalidOperationException("The PlayState of the spectator Skirmish is unavailable.");
+            if (spectatorMode.Value == 0)
+                throw new InvalidOperationException("The Skirmish started without spectator mode.");
         }
 
         // The engine/UI operations are injected, not copied into the offline tests.
