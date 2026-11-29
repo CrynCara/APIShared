@@ -102,6 +102,14 @@ passed to the update. Only layers with at least one registration are tracked; re
 layer with a null callback when you need only the scope. The scope is per thread and is
 restored when the update returns or throws.
 
+For `BuildingAnim` and `WallFillin`, `LayerPaint.Visual` identifies the current draw-list entry
+and `LayerPaint.Renderer` provides its sprite renderer, including updates that retain the
+previous image. A pooled renderer may be reused by a new entry. Use the visual object's identity
+when remembering a previous write. Both members can be null when the entry or its binding is
+unavailable. A nested body paint on that renderer for the current file and image passes its
+claim to the layer callbacks. A body claim from an earlier update has no effect on the current
+dispatch. Consumers should still check the current sprite before replacing or restoring it.
+
 ### Restoring a native frame
 
 `PaintEvents.CallOriginalBodySprite` paints beneath the broker: the game's method and the hooks

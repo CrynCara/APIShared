@@ -11,6 +11,7 @@ using Mono.Cecil.Cil;
 using MonoMod.Cil;
 using MonoMod.RuntimeDetour;
 using MonoMod.Utils;
+using SHCDESE.Interop;
 using UnityEngine;
 
 namespace APISharedTests
@@ -50,6 +51,8 @@ namespace APISharedTests
         private struct WallFillinSlot { }
         private struct WallFillinScopeSlot { }
         private struct WallFillinBodySlot { }
+        private struct WallVisualSlot { }
+        private struct WallBodyClaimSlot { }
         private struct WrongShapeSlot { }
         private struct UnboundSlot { }
         private struct RefusedSlot { }
@@ -97,6 +100,17 @@ namespace APISharedTests
             Trace.Add("wall");
             if (objectId < 0) throw new InvalidOperationException("original failed");
             BodyInWallFillin(null, 54, image, 0, false, 0, 0);
+        }
+
+        private static SpriteRenderer bodyForWallVisual;
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        private static void BodyClaimInsideWall(SpriteRenderer renderer, int file, int image, int colour, bool alternate, int chop, int transparency) { }
+
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        private static void UpdateWallVisual(GameMap map, int objectId, int x, int y, float height, int image, int xoffset)
+        {
+            if (!ReferenceEquals(bodyForWallVisual, null))
+                BodyClaimInsideWall(bodyForWallVisual, (int)GM.GM_CASTLE_ANIMS, image, 0, false, 0, 0);
         }
 
         [TestInitialize] public void Clear() => Trace.Clear();
@@ -382,6 +396,39 @@ namespace APISharedTests
             Assert.ThrowsExactly<InvalidOperationException>(() => WallFillinScoped(null, -1, 1, 2, 0f, 9, 0));
             Assert.IsFalse(PaintEvents.CurrentLayer.IsActive, "An exception from the original unwinds the scope.");
             CollectionAssert.AreEqual(new[] { "wall", "body", "body:WallFillin:21:54:9:True", "wall" }, Trace);
+        }
+
+        [TestMethod]
+        public void WallVisualIsAvailableOnRetainedFramesAndInheritsOnlyItsOwnBodyClaim()
+        {
+            GameMap map = Fake<GameMap>();
+            var visual = new WallFillin { sprRenderer = Fake<SpriteRenderer>() };
+            FieldInfo field = typeof(GameMap).GetField("wallFillins", BindingFlags.Instance | BindingFlags.NonPublic);
+            Assert.IsNotNull(field, "The installed game's private draw-list binding must be available.");
+            field.SetValue(map, new Dictionary<int, WallFillin> { { 41, visual } });
+
+            PaintRegistry<BodySpritePaint> body = Body<WallBodyClaimSlot>(nameof(BodyClaimInsideWall));
+            Assert.IsTrue(body.TryRegister("other-mod", "body", (ref BodySpritePaint p) => p.TryClaim(), 0, null, false, out _));
+            WallFillinSite<WallVisualSlot>.Bind(
+                PaintBinding.StandIn(() => Target(nameof(UpdateWallVisual)), typeof(void), PaintCalls.WallFillinSignature),
+                GameLayerVisuals.WallFillin);
+            Assert.IsTrue(WallFillinSite<WallVisualSlot>.Registry.TryRegister("layer-mod", "layer", (ref LayerPaint p) =>
+            {
+                Trace.Add($"{ReferenceEquals(visual, p.Visual)}:{ReferenceEquals(visual.sprRenderer, p.Renderer)}:{p.ClaimedBy}:{p.TryClaim()}");
+            }, 0, null, true, out string refusal), refusal);
+
+            try
+            {
+                bodyForWallVisual = visual.sprRenderer;
+                UpdateWallVisual(map, 41, 1, 2, 0, 9, 0);
+                bodyForWallVisual = null; // Vanilla retains the previous image and renderer on a stationary update.
+                UpdateWallVisual(map, 41, 1, 2, 0, 9, 0);
+                bodyForWallVisual = Fake<SpriteRenderer>();
+                UpdateWallVisual(map, 41, 1, 2, 0, 9, 0);
+                UpdateWallVisual(map, 42, 1, 2, 0, 9, 0);
+            }
+            finally { bodyForWallVisual = null; }
+            CollectionAssert.AreEqual(new[] { "True:True:other-mod:False", "True:True::True", "True:True::True", "False:False::True" }, Trace);
         }
 
         [TestMethod]

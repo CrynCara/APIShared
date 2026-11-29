@@ -83,19 +83,21 @@ namespace APIShared.Presentation
     internal struct PaintClaimState
     {
         private readonly PaintEntry[] registrations;
+        private readonly string inheritedOwner;
         private int caller, claim;
-        internal PaintClaimState(PaintEntry[] registrations) { this.registrations = registrations; caller = claim = 0; }
-        internal bool IsClaimed => claim != 0;
-        internal string ClaimedBy => claim == 0 ? null : registrations[claim - 1].Owner;
+        internal PaintClaimState(PaintEntry[] registrations, string inheritedOwner = null)
+        { this.registrations = registrations; this.inheritedOwner = inheritedOwner; caller = claim = 0; }
+        internal bool IsClaimed => claim != 0 || inheritedOwner != null;
+        internal string ClaimedBy => claim == 0 ? inheritedOwner : registrations[claim - 1].Owner;
         internal bool TryClaim()
         {
-            if (claim != 0 || caller == 0) return false;
+            if (IsClaimed || caller == 0) return false;
             claim = caller; return true;
         }
         internal bool ClaimOver(string currentOwner)
         {
-            if (caller == 0 || claim == 0 || claim == caller ||
-                !string.Equals(registrations[claim - 1].Owner, currentOwner, System.StringComparison.Ordinal)) return false;
+            if (caller == 0 || !IsClaimed || claim == caller ||
+                !string.Equals(ClaimedBy, currentOwner, System.StringComparison.Ordinal)) return false;
             claim = caller; return true;
         }
         internal void Enter(int registration) => caller = registration;
@@ -268,12 +270,14 @@ namespace APIShared.Presentation
     {
         private PaintClaimState claim;
         internal LayerPaint(PaintLayer layer, GameMap map, int objectId, int x, int y, int tileX, int tileY, float height,
-            int file, int image, int colour, int transparency, int delay, PaintEntry[] registrations)
+            int file, int image, int colour, int transparency, int delay, PaintEntry[] registrations,
+            GameSprite visual = null, string bodyClaimOwner = null)
         {
             Layer = layer; Map = map; ObjectId = objectId; X = x; Y = y; TileX = tileX; TileY = tileY; Height = height;
             File = file; Image = image; Colour = colour; Transparency = transparency; Delay = delay;
             HiMode = false; GameObjectType = InfoType = InfoData = AnimLayer = HalfPixelX = HalfPixelY = 0; HasSubSpecial = false;
-            claim = new PaintClaimState(registrations);
+            Visual = visual;
+            claim = new PaintClaimState(registrations, bodyClaimOwner);
         }
         /// <summary>The updated layer.</summary>
         public PaintLayer Layer { get; }
@@ -281,6 +285,13 @@ namespace APIShared.Presentation
         public GameMap Map { get; }
         /// <summary>The object ID of the updated draw-list entry.</summary>
         public int ObjectId { get; }
+        /// <summary>The current draw-list entry for BuildingAnim or WallFillin, including updates that retain the
+        /// previous frame. Null when the entry is absent, its game binding is unavailable or another layer is
+        /// reported. Use object identity to distinguish leases of a pooled renderer.</summary>
+        public GameSprite Visual { get; }
+        /// <summary>The current entry's renderer, which may be absent or destroyed. A matching body paint's
+        /// claim from this update is visible to layer callbacks.</summary>
+        public SpriteRenderer Renderer => Visual?.sprRenderer;
         /// <summary>The requested X. BuildingAnim and WallFillin: the tilemap X of the current view rotation (what
         /// <c>GameMap.processTestMap</c> passes), not a game tile.</summary>
         public int X { get; }

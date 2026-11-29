@@ -3354,6 +3354,8 @@ APIShared.Presentation.IngameMenuSlotState | public System.Collections.Generic.I
 APIShared.Presentation.LayerPaint | public struct APIShared.Presentation.LayerPaint : APIShared.Presentation.IPaintNotification
 APIShared.Presentation.LayerPaint | public APIShared.Presentation.PaintLayer Layer { get; }
 APIShared.Presentation.LayerPaint | public GameMap Map { get; }
+APIShared.Presentation.LayerPaint | public GameSprite Visual { get; }
+APIShared.Presentation.LayerPaint | public UnityEngine.SpriteRenderer Renderer { get; }
 APIShared.Presentation.LayerPaint | public bool ClaimOver(string currentOwnerGuid)
 APIShared.Presentation.LayerPaint | public bool HasSubSpecial { get; }
 APIShared.Presentation.LayerPaint | public bool HiMode { get; }

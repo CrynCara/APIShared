@@ -1,7 +1,10 @@
 using System;
+using System.Collections.Generic;
 using System.Reflection;
 using System.Runtime.CompilerServices;
 using APIShared.Events;
+using HarmonyLib;
+using SHCDESE.Interop;
 using UnityEngine;
 
 namespace APIShared.Presentation
@@ -112,6 +115,7 @@ namespace APIShared.Presentation
         {
             var paint = new BodySpritePaint(renderer, file, image, colour, altFrame, chopFeet, transparency, entries);
             Registry.Notify(entries, ref paint);
+            if (PaintScope.Tracked) PaintScope.ObserveBody(renderer, file, image, paint.ClaimedBy);
         }
 
         // Beneath the broker: the original and every hook installed before it, without notifications.
@@ -203,18 +207,73 @@ namespace APIShared.Presentation
     // update so nesting and exceptions unwind correctly. Tracked turns true when the first layer site installs.
     internal static class PaintScope
     {
-        [ThreadStatic] private static PaintLayerScope current;
+        internal struct Frame
+        {
+            internal PaintLayerScope Layer;
+            internal SpriteRenderer Renderer;
+            internal string BodyOwner;
+
+            internal string ClaimFor(GameSprite visual) =>
+                visual != null && !ReferenceEquals(Renderer, null) && ReferenceEquals(visual.sprRenderer, Renderer) ? BodyOwner : null;
+        }
+
+        [ThreadStatic] private static Frame current;
         private static volatile bool tracked;
         internal static bool Tracked => tracked;
-        internal static PaintLayerScope Current => current;
+        internal static PaintLayerScope Current => current.Layer;
+        internal static Frame CurrentFrame => current;
         internal static void Track() => tracked = true;
-        internal static PaintLayerScope Enter(PaintLayer layer, int objectId, int file, int image)
+        internal static Frame Enter(PaintLayer layer, int objectId, int file, int image)
         {
-            PaintLayerScope outer = current;
-            current = new PaintLayerScope(layer, objectId, file, image);
+            Frame outer = current;
+            current = new Frame { Layer = new PaintLayerScope(layer, objectId, file, image) };
             return outer;
         }
-        internal static void Exit(PaintLayerScope outer) => current = outer;
+        internal static void Exit(Frame outer) => current = outer;
+
+        internal static void ObserveBody(SpriteRenderer renderer, int file, int image, string owner)
+        {
+            PaintLayerScope layer = current.Layer;
+            if ((layer.Layer != PaintLayer.BuildingAnim && layer.Layer != PaintLayer.WallFillin) ||
+                layer.File != file || layer.Image != image)
+                return;
+            current.Renderer = renderer;
+            current.BodyOwner = owner;
+        }
+    }
+
+    // These active visuals exist even on updates that skipped SetBodySprite because the frame did not change.
+    // Keep the private game fields behind typed, lazy accessors and leave existing layer notifications available
+    // if a future game version changes the dictionary contract.
+    internal static class GameLayerVisuals
+    {
+        private static readonly Lazy<AccessTools.FieldRef<GameMap, Dictionary<int, BuildingAnim>>> animations =
+            new Lazy<AccessTools.FieldRef<GameMap, Dictionary<int, BuildingAnim>>>(() => Bind<BuildingAnim>("buildingAnims"));
+        private static readonly Lazy<AccessTools.FieldRef<GameMap, Dictionary<int, WallFillin>>> fillins =
+            new Lazy<AccessTools.FieldRef<GameMap, Dictionary<int, WallFillin>>>(() => Bind<WallFillin>("wallFillins"));
+
+        internal static GameSprite BuildingAnimation(GameMap map, int id) => Get(animations, map, id);
+        internal static GameSprite WallFillin(GameMap map, int id) => Get(fillins, map, id);
+
+        private static AccessTools.FieldRef<GameMap, Dictionary<int, T>> Bind<T>(string field) where T : GameSprite
+        {
+            try { return AccessTools.FieldRefAccess<GameMap, Dictionary<int, T>>(field); }
+            catch (Exception error)
+            {
+                PaintDiagnostics.VisualUnavailable(field, error);
+                return null;
+            }
+        }
+
+        private static GameSprite Get<T>(Lazy<AccessTools.FieldRef<GameMap, Dictionary<int, T>>> field, GameMap map, int id)
+            where T : GameSprite
+        {
+            if (ReferenceEquals(map, null)) return null;
+            AccessTools.FieldRef<GameMap, Dictionary<int, T>> read = field.Value;
+            if (read == null) return null;
+            Dictionary<int, T> entries = read(map);
+            return entries != null && entries.TryGetValue(id, out T entry) ? entry : null;
+        }
     }
 
     // The five GameMap draw-list updates: each has its own hook and registry; they share LayerPaint. The scope
@@ -232,7 +291,7 @@ namespace APIShared.Presentation
 
         private static void Update(GameMap map, int objectId, int x, int y, int tileX, int tileY, float height, int file, int image, bool hiMode, int transparency, int delay, int colour)
         {
-            PaintLayerScope outer = PaintScope.Enter(PaintLayer.Pixie, objectId, file, image);
+            PaintScope.Frame outer = PaintScope.Enter(PaintLayer.Pixie, objectId, file, image);
             try { original(map, objectId, x, y, tileX, tileY, height, file, image, hiMode, transparency, delay, colour); }
             finally { PaintScope.Exit(outer); }
             PaintEntry<LayerPaint>[] entries = Registry.ForFile(file);
@@ -261,7 +320,7 @@ namespace APIShared.Presentation
 
         private static void Update(GameMap map, int objectId, int x, int y, int tileX, int tileY, float height, int file, int image, int colour, int transparency, int delay, int gameObjectType, int infoType, int infoData)
         {
-            PaintLayerScope outer = PaintScope.Enter(PaintLayer.Fly, objectId, file, image);
+            PaintScope.Frame outer = PaintScope.Enter(PaintLayer.Fly, objectId, file, image);
             try { original(map, objectId, x, y, tileX, tileY, height, file, image, colour, transparency, delay, gameObjectType, infoType, infoData); }
             finally { PaintScope.Exit(outer); }
             PaintEntry<LayerPaint>[] entries = Registry.ForFile(file);
@@ -290,7 +349,7 @@ namespace APIShared.Presentation
 
         private static void Update(GameMap map, int objectId, int x, int y, float height, int file, int image, int colour, int transparency)
         {
-            PaintLayerScope outer = PaintScope.Enter(PaintLayer.Org, objectId, file, image);
+            PaintScope.Frame outer = PaintScope.Enter(PaintLayer.Org, objectId, file, image);
             try { original(map, objectId, x, y, height, file, image, colour, transparency); }
             finally { PaintScope.Exit(outer); }
             PaintEntry<LayerPaint>[] entries = Registry.ForFile(file);
@@ -310,25 +369,33 @@ namespace APIShared.Presentation
         private static readonly ManagedInterceptionHook<PaintCalls.BuildingAnim> hook = new ManagedInterceptionHook<PaintCalls.BuildingAnim>();
         private static PaintCalls.BuildingAnim original;
         private static PaintBinding binding;
+        private static Func<GameMap, int, GameSprite> getVisual;
         internal static readonly PaintRegistry<LayerPaint> Registry = new PaintRegistry<LayerPaint>("BuildingAnimLayer", Install);
-        internal static void Bind(PaintBinding target) => binding = target;
+        internal static void Bind(PaintBinding target, Func<GameMap, int, GameSprite> visual = null)
+        { binding = target; getVisual = visual; }
 
         private static string Install() =>
             binding == null ? "site not bound" : binding.Install("BuildingAnimLayer", hook, Update, trampoline => original = trampoline, PaintScope.Track);
 
         private static void Update(GameMap map, int objectId, int x, int y, int tileX, int tileY, int animLayer, int file, int image, int colour, int transparency, int delay, bool hasSubSpecial, int halfPixelX, int halfPixelY)
         {
-            PaintLayerScope outer = PaintScope.Enter(PaintLayer.BuildingAnim, objectId, file, image);
-            try { original(map, objectId, x, y, tileX, tileY, animLayer, file, image, colour, transparency, delay, hasSubSpecial, halfPixelX, halfPixelY); }
+            PaintScope.Frame outer = PaintScope.Enter(PaintLayer.BuildingAnim, objectId, file, image);
+            PaintScope.Frame completed;
+            try
+            {
+                original(map, objectId, x, y, tileX, tileY, animLayer, file, image, colour, transparency, delay, hasSubSpecial, halfPixelX, halfPixelY);
+                completed = PaintScope.CurrentFrame;
+            }
             finally { PaintScope.Exit(outer); }
             PaintEntry<LayerPaint>[] entries = Registry.ForFile(file);
-            if (entries.Length != 0) Notify(entries, map, objectId, x, y, tileX, tileY, animLayer, file, image, colour, transparency, delay, hasSubSpecial, halfPixelX, halfPixelY);
+            if (entries.Length != 0) Notify(entries, map, objectId, x, y, tileX, tileY, animLayer, file, image, colour, transparency, delay, hasSubSpecial, halfPixelX, halfPixelY, completed);
         }
 
         [MethodImpl(MethodImplOptions.NoInlining)]
-        private static void Notify(PaintEntry<LayerPaint>[] entries, GameMap map, int objectId, int x, int y, int tileX, int tileY, int animLayer, int file, int image, int colour, int transparency, int delay, bool hasSubSpecial, int halfPixelX, int halfPixelY)
+        private static void Notify(PaintEntry<LayerPaint>[] entries, GameMap map, int objectId, int x, int y, int tileX, int tileY, int animLayer, int file, int image, int colour, int transparency, int delay, bool hasSubSpecial, int halfPixelX, int halfPixelY, PaintScope.Frame completed)
         {
-            var paint = new LayerPaint(PaintLayer.BuildingAnim, map, objectId, x, y, tileX, tileY, 0f, file, image, colour, transparency, delay, entries);
+            GameSprite visual = getVisual?.Invoke(map, objectId);
+            var paint = new LayerPaint(PaintLayer.BuildingAnim, map, objectId, x, y, tileX, tileY, 0f, file, image, colour, transparency, delay, entries, visual, completed.ClaimFor(visual));
             paint.AnimLayer = animLayer; paint.HasSubSpecial = hasSubSpecial; paint.HalfPixelX = halfPixelX; paint.HalfPixelY = halfPixelY;
             Registry.Notify(entries, ref paint);
         }
@@ -340,29 +407,37 @@ namespace APIShared.Presentation
     // tile coordinates stay 0 as for Org. The x offset is not part of LayerPaint and is not exposed.
     internal static class WallFillinSite<TSlot> where TSlot : struct
     {
-        internal const int File = 54;
+        internal const int File = (int)GM.GM_CASTLE_ANIMS;
         private static readonly ManagedInterceptionHook<PaintCalls.WallFillin> hook = new ManagedInterceptionHook<PaintCalls.WallFillin>();
         private static PaintCalls.WallFillin original;
         private static PaintBinding binding;
+        private static Func<GameMap, int, GameSprite> getVisual;
         internal static readonly PaintRegistry<LayerPaint> Registry = new PaintRegistry<LayerPaint>("WallFillinLayer", Install);
-        internal static void Bind(PaintBinding target) => binding = target;
+        internal static void Bind(PaintBinding target, Func<GameMap, int, GameSprite> visual = null)
+        { binding = target; getVisual = visual; }
 
         private static string Install() =>
             binding == null ? "site not bound" : binding.Install("WallFillinLayer", hook, Update, trampoline => original = trampoline, PaintScope.Track);
 
         private static void Update(GameMap map, int objectId, int x, int y, float heightAboveGround, int image, int xoffset)
         {
-            PaintLayerScope outer = PaintScope.Enter(PaintLayer.WallFillin, objectId, File, image);
-            try { original(map, objectId, x, y, heightAboveGround, image, xoffset); }
+            PaintScope.Frame outer = PaintScope.Enter(PaintLayer.WallFillin, objectId, File, image);
+            PaintScope.Frame completed;
+            try
+            {
+                original(map, objectId, x, y, heightAboveGround, image, xoffset);
+                completed = PaintScope.CurrentFrame;
+            }
             finally { PaintScope.Exit(outer); }
             PaintEntry<LayerPaint>[] entries = Registry.ForFile(File);
-            if (entries.Length != 0) Notify(entries, map, objectId, x, y, heightAboveGround, image);
+            if (entries.Length != 0) Notify(entries, map, objectId, x, y, heightAboveGround, image, completed);
         }
 
         [MethodImpl(MethodImplOptions.NoInlining)]
-        private static void Notify(PaintEntry<LayerPaint>[] entries, GameMap map, int objectId, int x, int y, float heightAboveGround, int image)
+        private static void Notify(PaintEntry<LayerPaint>[] entries, GameMap map, int objectId, int x, int y, float heightAboveGround, int image, PaintScope.Frame completed)
         {
-            var paint = new LayerPaint(PaintLayer.WallFillin, map, objectId, x, y, 0, 0, heightAboveGround, File, image, 0, 0, 0, entries);
+            GameSprite visual = getVisual?.Invoke(map, objectId);
+            var paint = new LayerPaint(PaintLayer.WallFillin, map, objectId, x, y, 0, 0, heightAboveGround, File, image, 0, 0, 0, entries, visual, completed.ClaimFor(visual));
             Registry.Notify(entries, ref paint);
         }
     }
