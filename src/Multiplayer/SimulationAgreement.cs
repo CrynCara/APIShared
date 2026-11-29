@@ -77,7 +77,7 @@ namespace APIShared.Multiplayer
         private static readonly Dictionary<ulong, string> Reports = new Dictionary<ulong, string>();
         private static readonly HashSet<ulong> Acknowledged = new HashSet<ulong>();
         private static LobbyStateSnapshot roster;
-        private static MessageChannel<SimulationAgreementPacket> channel;
+        private static StableMessageChannel<SimulationAgreementPacket> channel;
         private static ManualLogSource log;
         private static string rosterKey = "", localManifest = "";
         private static ulong host, self;
@@ -166,8 +166,8 @@ namespace APIShared.Multiplayer
         internal static void Initialize(ManualLogSource logger)
         {
             log = logger;
-            channel = ApiShared.ForMod(APISharedPlugin.PluginGuid).Network.RegisterMessage<SimulationAgreementPacket>(
-                "simulation-capability-agreement", Receive, new MessageChannelOptions<SimulationAgreementPacket> { MaximumBodyBytes = 8192 });
+            channel = ApiShared.ForMod(APISharedPlugin.PluginGuid).Network.RegisterStableMessage<SimulationAgreementPacket>(
+                "simulation-capability-agreement", 1, Receive, new MessageChannelOptions<SimulationAgreementPacket> { MaximumBodyBytes = 8192 });
             if (!LobbyLaunchGuards.TryRegisterReadiness(APISharedPlugin.PluginGuid, "simulation-capability-agreement", Guard, out string error))
                 throw new InvalidOperationException(error);
             if (!ApiShared.Current.TryGetLobbyState(APISharedPlugin.PluginGuid, out var state, out var diagnostic) ||

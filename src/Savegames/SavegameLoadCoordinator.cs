@@ -22,7 +22,7 @@ namespace APIShared
         private delegate void HostLoad(Platform_Multiplayer self, string name);
         private static Hook hook;
         private static HostLoad original;
-        private static MessageChannel<SavegameLoadPacket> channel;
+        private static StableMessageChannel<SavegameLoadPacket> channel;
         private static ManualLogSource log;
         private static SavegameLoadPacket pending;
         private static SavegameModSettingsRecord record;
@@ -53,8 +53,8 @@ namespace APIShared
             if (initialized) return;
             log = logger;
             MultiplayerSavePreparation.ReportError = error => NativeApiLog.Error(log, "Save preparation observer: " + error);
-            channel = ApiShared.ForMod(APISharedPlugin.PluginGuid).Network.RegisterMessage<SavegameLoadPacket>(
-                "SavegameLoadReadiness", Receive, new MessageChannelOptions<SavegameLoadPacket> { MaximumBodyBytes = LobbyReadinessSupport.MaximumBodyBytes });
+            channel = ApiShared.ForMod(APISharedPlugin.PluginGuid).Network.RegisterStableMessage<SavegameLoadPacket>(
+                "SavegameLoadReadiness", 1, Receive, new MessageChannelOptions<SavegameLoadPacket> { MaximumBodyBytes = LobbyReadinessSupport.MaximumBodyBytes });
             Hook candidate = null;
             try
             {
@@ -587,6 +587,7 @@ namespace APIShared
                 rejectedNativeLobby = lobby;
                 rejectedNativePath = localSavePath;
             }
+            if (pending != null) Lobby.LobbyLaunchStatus.ClearPreparationWaiting();
             pending = null; preparingDelivered = null; agreement = null; record = null; owner = null;
             localSavePath = localSaveHash = null; localRecords = null;
             acknowledged = released = loading = false;
@@ -658,6 +659,7 @@ namespace APIShared
         internal static void FinishLoad()
         {
             string endedOperation = pending?.Token;
+            if (pending != null) Lobby.LobbyLaunchStatus.ClearPreparationWaiting();
             nextExchangeCheck = 0;
             if (pending != null) retired.Add(pending.Token);
             pending = null; preparingDelivered = null; agreement = null; record = null; owner = null;

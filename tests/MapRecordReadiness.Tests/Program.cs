@@ -21,6 +21,7 @@ internal static class Program
         APIShared.Economy.WorkerProductionAgreement.Waiting=APIShared.Economy.WorkerProductionAgreement.Blocked=false;
         APIShared.Economy.WorkerProductionAgreement.Checks=0;
         Boundary.MainThread = Boundary.Prepare = Boundary.SendOk = true; Boundary.SaveVeto = Boundary.SaveGuardWaiting = false; Boundary.Local = client ? 2002UL : 2001UL; Boundary.Host = 2001;
+        Boundary.MapRouteState = APIShared.Lobby.LobbyLaunchGuardState.Ready;
         Boundary.MapStarts = Boundary.SaveStarts = Boundary.Captures = Boundary.Popups = Boundary.StartWithdrawals = 0;Boundary.LookupHeader=null;
         Boundary.SaveExchangeChecks = 0;
         Boundary.Settings = "host-settings"; Boundary.Records = Boundary.SaveRecords = Array.Empty<SavegameRecordDigest>(); Boundary.DuringCapture = Boundary.DuringPrepare = null;
@@ -363,6 +364,20 @@ internal static class Program
         Check(ValidateMapStart(), "host native start requires current context and same file");
         Mp.activeLobby.Aiv = "changed AIV";
         Check(!ValidateMapStart(), "AIV selection changing after release revokes start");
+
+        Reset(); Start(); request = RequestPacket;
+        Boundary.MapRouteState = APIShared.Lobby.LobbyLaunchGuardState.Waiting;
+        Receive(Reply(request));
+        Check(Boundary.MapStarts == 0, "map acknowledgements cannot release GO while packet routes are pending");
+        Boundary.MapRouteState = APIShared.Lobby.LobbyLaunchGuardState.Ready;
+        Tick(); Tick();
+        Check(Boundary.MapStarts == 1, "confirmed packet routes release the already prepared map exactly once");
+
+        Reset(); Start(); request = RequestPacket;
+        Boundary.MapRouteState = APIShared.Lobby.LobbyLaunchGuardState.Rejected;
+        Receive(Reply(request));
+        Check(Boundary.MapStarts == 0 && Boundary.Logs.Any(text => text.Contains("fixture packet route agreement")),
+            "a packet route mismatch blocks GO and reports the reason");
 
         Reset(); Start(); request = RequestPacket;
         var different = Reply(request); different.Records = new[] { Present(1) }; Receive(different);

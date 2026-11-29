@@ -20,20 +20,20 @@ namespace APIShared.Lobby
         /// <summary>A condition that currently prevents Ready/Start; announced immediately.</summary>
         Blocking = 0,
         /// <summary>An expected transitional state, such as a joining player loading the selected mission.
-        /// Announced as a neutral wait hint; reported as blocking only if it persists.</summary>
+        /// Announced as a neutral wait hint. Report an actionable failure as Blocking.</summary>
         Loading = 1,
         /// <summary>An obvious open-ended wait, such as a lobby without its second player. Never announced;
         /// while present it suppresses the "ready" announcement.</summary>
         Waiting = 2,
     }
 
-    /// <summary>Who sees an entry reported while the local player is a lobby member rather than the host.</summary>
-    /// <remarks>The host always announces its entries to the whole lobby.</remarks>
+    /// <summary>Whether a lobby member's reason is private or supplied to the host for the shared summary.</summary>
+    /// <remarks>Host entries contribute to the whole-lobby summary.</remarks>
     public enum LobbyLaunchStatusScope
     {
-        /// <summary>Shown only in the local lobby chat. Use it for states the host already reports for every player.</summary>
+        /// <summary>Kept local. Use it for states the host already reports for every player.</summary>
         Local = 0,
-        /// <summary>Sent to the whole lobby. Use it for local conditions the host cannot detect, such as a missing file.</summary>
+        /// <summary>Reported to the host for the summary. Use it for local conditions the host cannot detect, such as a missing file.</summary>
         Lobby = 1,
     }
 

@@ -32,7 +32,7 @@ namespace APIShared.Economy
         private static Dictionary<int, Batch> workers = new Dictionary<int, Batch>();
         private static readonly List<int> retiredWorkerIds = new List<int>();
         private static readonly List<int> retiredBuildingIds = new List<int>();
-        private static AuthenticatedChoreChannel<WeaponProductionPacket> channel;
+        private static StableAuthenticatedChoreChannel<WeaponProductionPacket> channel;
         private static object engine;
         private static int currentOffset, nextOffset;
         private static int* availability;
@@ -63,8 +63,8 @@ namespace APIShared.Economy
         internal static void Initialize(CrusaderLibraryLoadContext context, string hash, ManualLogSource log)
         {
             engine = EngineMonitor.Current;
-            channel = ApiShared.ForMod(APISharedPlugin.PluginGuid).Network.RegisterAuthenticatedChore<WeaponProductionPacket>(
-                "weapon-workshop/selection", Execute, new AuthenticatedChoreChannelOptions<WeaponProductionPacket>
+            channel = ApiShared.ForMod(APISharedPlugin.PluginGuid).Network.RegisterStableAuthenticatedChore<WeaponProductionPacket>(
+                "weapon-workshop/selection", 1, Execute, new AuthenticatedChoreChannelOptions<WeaponProductionPacket>
                 { IsEnabled = () => HasHudDemand, MaximumPayloadBytes = 128, ValidatePayload = packet => packet.IsValid });
 
             if (engine == null) throw new InvalidOperationException("Weapon workshops need the engine monitor.");

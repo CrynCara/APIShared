@@ -374,6 +374,12 @@ wire IDs or registering an additional envelope type. It preflights the public
 Extender send; its void return and internal Steam fallback are not upgraded into
 an atomic delivery guarantee. No competing native transport hook is installed.
 
+Stable channels share a single explicitly registered Extender carrier. Their
+managed receiver selects the typed deserializer by the exact owner, route,
+transport and protocol version. The existing native Chore dispatcher verifies
+the complete carrier frame before senderless routes run. Lobby compatibility is
+exchanged through Steam member data, independently of the packet allocator.
+
 The authenticated Chore channel validates the native pending-slot issuer and the loaded
 raw-submission adapter. A process-owned managed dispatcher scope binds the native blob
 and packet ID before typed deserialization; unrelated packet IDs take the original path

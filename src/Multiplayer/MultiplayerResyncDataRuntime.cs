@@ -34,7 +34,7 @@ namespace APIShared.Multiplayer
 
         private static readonly object Gate = new object();
         private static readonly List<Record> Providers = new List<Record>();
-        private static MessageChannel<MultiplayerResyncDataPacket> channel;
+        private static StableMessageChannel<MultiplayerResyncDataPacket> channel;
         private static ManualLogSource log;
         private static bool frozen;
         private static string manifestDigest;
@@ -69,8 +69,8 @@ namespace APIShared.Multiplayer
                 ReportFault = reason => SimulationAgreement.ReportFault("Multiplayer resync data: " + reason),
                 Completed = Completed
             });
-            channel = ApiShared.ForMod(APISharedPlugin.PluginGuid).Network.RegisterMessage<MultiplayerResyncDataPacket>(
-                "multiplayer-resync-data-v1", Receive, new MessageChannelOptions<MultiplayerResyncDataPacket>
+            channel = ApiShared.ForMod(APISharedPlugin.PluginGuid).Network.RegisterStableMessage<MultiplayerResyncDataPacket>(
+                "multiplayer-resync-data-v1", 1, Receive, new MessageChannelOptions<MultiplayerResyncDataPacket>
                 {
                     MaximumBodyBytes = ChunkBytes + 96,
                     Snapshot = packet => packet, // Formatter makes an immutable, private packet.

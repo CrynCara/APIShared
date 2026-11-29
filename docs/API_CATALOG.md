@@ -381,14 +381,19 @@ may not yet be present in published downloads.
 
 ## Multiplayer packets
 
-Requires APIShared 0.7.0 or later; register through `ApiShared.ForMod(ownerGuid).Network`; no SerpsModsHost
-dependency is required. `RegisterChore<T>` retains synchronous simulation execution.
-`RegisterMessage<T>` snapshots payload and Steam identity before FIFO Unity dispatch.
-`RegisterAuthenticatedChore<T>` (0.23.0 or later) provides a native-verified issuer and
-Chore-only single-serialization submission; it grants no foreign-control permission.
-See the [sender, thread and native prerequisites](THIRD_PARTY_GUIDE.md#authenticated-chore-channel).
-Register unconditionally on Unity after the Extender's built-in packet registration,
-in the same order on all peers. Explicit MessagePack formatters are required.
+Register through `ApiShared.ForMod(ownerGuid).Network`. For new multiplayer
+protocols use APIShared 0.79.4 or later and choose `RegisterStableMessage<T>`,
+`RegisterStableChore<T>` or
+`RegisterStableAuthenticatedChore<T>`. These channels address a route by the
+owner GUID, registration name, transport and protocol version. Every peer must
+register the same routes. Registration order can vary across peers.
+See the [selection and migration guide](THIRD_PARTY_GUIDE.md#stable-network-channels).
+
+Existing `RegisterChore<T>` and `RegisterMessage<T>` channels (0.7.0 or later)
+and `RegisterAuthenticatedChore<T>` channels (0.23.0 or later) use Extender IDs
+assigned in registration order. `ReservePacketTypes` reserves legacy types early.
+All channels require explicit MessagePack formatters. No SerpsModsHost dependency
+is required.
 
 `NativeReadinessProof` (0.61.0) evaluates whether the expected peers confirmed the
 same authenticated native command and tick. [Integration guide](THIRD_PARTY_GUIDE.md#native-readiness-proofs)

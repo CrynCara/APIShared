@@ -103,7 +103,7 @@ namespace APIShared.Networking
             return result;
         }
 
-        private static void SendReliable(CSteamID target, byte[] bytes)
+        internal static void SendReliable(CSteamID target, byte[] bytes)
         {
             // Extender's internal enum: Reliable=8, AutoRestartBrokenSession=32.
             // Verify-NetworkContracts validates these values against the installed assembly.

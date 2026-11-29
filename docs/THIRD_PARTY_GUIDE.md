@@ -1009,8 +1009,9 @@ sends the combined manifest at the completion gate.
 
 ## Multiplayer actions and messages
 
-These networking APIs require APIShared 0.7.0 or later; neither SerpsModsHost nor
-ExtendedData is required. Follow the [package requirements](#example-package-requirements)
+Stable channels require APIShared 0.79.4 or later. The legacy typed Chore and message
+APIs require 0.7.0 or later, and the legacy authenticated Chore API requires 0.23.0 or later.
+Neither SerpsModsHost nor ExtendedData is required. Follow the [package requirements](#example-package-requirements)
 for dependency declarations, the complete central installation and `Private=false`
 references; never bundle your own APIShared DLL with the mod.
 
@@ -1018,9 +1019,9 @@ references; never bundle your own APIShared DLL with the mod.
 
 1. Define a packet with an explicit MessagePack formatter, stable global object IDs
    and a desired state, such as `BuildingGlobalId` and `DesiredEnabled`.
-2. Obtain `ApiShared.ForMod(yourPluginGuid).Network` and register a Chore channel once
+2. Obtain `ApiShared.ForMod(yourPluginGuid).Network` and call `RegisterStableChore<T>` once
    from the Unity-thread `LibraryLoaded` entry after Extender built-in registration.
-   Retain it in your process-owned runtime; register in the same order on every peer.
+   Wait for APIShared initialization and retain the channel in your process-owned runtime.
 3. Supply deterministic validation and execution callbacks. Check current session,
    protocol and ownership; use synchronized state for `IsEnabled` and `Validate`.
 4. At the button/key action, call `channel.Send(packet)` and inspect its result.
@@ -1035,24 +1036,13 @@ session/ownership checks and gameplay callback, and route your button to `OnButt
 
 ### Registration and Chore execution
 
-Use `ApiShared.ForMod(yourPluginGuid).Network` to register a typed channel once from
-the validated Unity-thread `LibraryLoaded` entry, after Extender built-in packet
-registration. Registration must be unconditional and in identical order on every
-peer. Extender packet IDs depend on registration order; GUIDs do not negotiate IDs
-or guarantee compatibility. Every peer needs compatible mods, packet schemas and
-explicit `[MessagePackFormatter]` implementations. Duplicate owner-local IDs or
-two channels of the same transport kind for one packet type are rejected. One
-Chore channel and one message channel may deliberately share a mixed-protocol type.
-Channels and subscriptions stay rooted until process exit; use logical activation,
-never component teardown.
+Register once on the validated Unity thread after Extender built-in registration
+and APIShared initialization. Every peer needs compatible mods, packet schemas and
+explicit `[MessagePackFormatter]` implementations. Keep registrations unconditional
+and use logical feature activation. Channels and subscriptions live until process exit.
 
-`RegisterChore<T>(id, execute, options)` is for gameplay-changing button/key actions.
-Options support a smaller maximum payload, logical activation, deterministic
-validation and Unity-thread diagnostics. `channel.Send(packet)` preflights receiver
-registration, serialization, the native manager and body plus two-byte packet-ID
-size (at most 1200). Keep the packet, nested values and formatter output unchanged
-through submission: the Extender serializes the same object again. The common
-`ChoreTransport.TrySend` adapts already registered Extender packet hooks.
+Use a Chore channel for gameplay-changing button/key actions. Options support a
+payload limit, logical activation, deterministic validation and Unity-thread diagnostics.
 Never apply the effect immediately at the button: Chore receipt executes the same
 handler synchronously on every peer, including the sender. Use global IDs and
 desired states, not local selection or a blind toggle. The consumer owns current
@@ -1078,13 +1068,58 @@ without submitting.
 
 ### Submission limits and results
 
-`NetworkSendResult.Submitted` means local preflight and a normal return from the
-underlying send, not native execution or peer acknowledgement. The Extender public
-API returns void and retains its internal Steam fallback. APIShared blocks its
-known missing-manager/oversize triggers before calling it, but does not claim an
-atomic native queue contract. There is no automatic retry, split, rollback or local
-fallback; acknowledgements and large synchronized batches require a consumer
-protocol. Pause does not justify replacing a Chore with a Steam packet.
+`NetworkSendResult.Submitted` reports local submission. Consumers that require
+execution or confirmation from every peer need their own acknowledgements. Larger
+synchronized batches need a consumer protocol for splitting and reassembly.
+
+### Stable network channels
+
+Use stable channels for new custom multiplayer protocols. Choose the method by
+what the receiver does.
+
+| Method | Use when |
+| --- | --- |
+| `RegisterStableMessage<T>` | You send lobby, session or presentation data over Steam. The receiver runs on Unity and gets the verified Steam sender. |
+| `RegisterStableChore<T>` | You need a tick-synchronized gameplay action and the action does not rely on identifying the issuing player. |
+| `RegisterStableAuthenticatedChore<T>` | You need a tick-synchronized gameplay action and ownership or permissions depend on who issued it. Verify the native issuer against your gameplay rules. |
+
+For example, `api.Network.RegisterStableMessage<MyPacket>("settings/request", 1, Receive)`
+uses the GUID passed to `ApiShared.ForMod`. Each route is identified by its case-sensitive
+owner and name, transport and nonzero protocol version. Owner and name each fit in
+96 UTF-8 bytes. Give the route a persistent name and increase its version when its
+wire format or semantics change incompatibly. Register the same routes on every peer
+before entering a lobby, regardless of local settings or whether a feature is enabled.
+Registration order can vary across peers. Unknown routes or versions are discarded
+before the payload reaches its typed formatter. Stable routes are required for every
+peer in the lobby, even when `IsEnabled` is false. Declare the mod as `NetworkMode=1`
+in its Extender manifest. Use local APIs for features that can be installed on only
+one player's machine.
+
+Send on Unity. Both stable Chore variants require the audited native backend and a
+valid local player identity. They execute synchronously in simulation, including on
+the sender. The route header consumes part of the 1,200-byte Chore limit. Check
+`MaximumBodyBytes` with your largest supported packet before migrating. Steam limits
+the complete message, including its headers, to 512 KiB. Split larger messages in your
+protocol. Apply the same session, authorization and deterministic validation rules as
+for other channels.
+
+**Migrating an existing protocol.** Update the sender and receiver together and
+deploy the updated mod and APIShared on every peer. The newer API uses a different
+wire format. Keep an existing protocol on its legacy API while its wire format
+must remain compatible or it needs to access the numerical `PacketId`, send from simulation/native
+callbacks or use a payload that has yet to be adapted to the smaller Chore body.
+Moving a send to Unity can change its simulation tick. Read and verify the send
+context before making that change. `DrainParkedStableMessages` is for a coordinated
+multiplayer load owner while the normal receive path is parked between lobbies.
+
+**For legacy routes**, call `ReservePacketTypes(typeof(A), typeof(B))` once on Unity
+before registering the legacy handlers or loading settings. Use the same list and
+order on every peer. Reservations retain Extender numbering, which still depends on
+order across mods. APIShared compares the legacy mappings, required stable routes
+and transport readiness before multiplayer launch. Legacy `RegisterChore<T>` and `ChoreTransport.TrySend`
+preflight the Extender's 1,200-byte limit including its two-byte ID. Keep the packet
+and formatter output unchanged through submission because the Extender serializes
+it again.
 
 ### Authenticated Chore channel
 
@@ -1116,7 +1151,7 @@ reader/dispatcher/adapter readiness on the initialized Unity thread, not peer ag
 or control rights. Other threads receive false without game-state reads; off-thread
 `Send` rejects before consumer activation, validation or serialization. Submitted still
 means local submission only; no acknowledgement, retry or immediate gameplay
-effect is implied. These rules apply only to authenticated channels.
+effect is implied. Both stable Chore variants also use this submission path.
 
 The adapter is deliberately tied to audited native layout and loaded SE method
 contracts; see [native update requirements](../UpdateToNewDLL.md#authenticated-chore-context-and-submission).
@@ -1135,10 +1170,11 @@ world-token issuance, replay checks and execution receipts.
 
 ### Control-plane messages
 
-`RegisterMessage<T>(id, receive, options)` is for control-plane data and presentation,
-never simulation mutation. The raw callback deep-copies only the payload and
-verified transport sender. An optional pure `Snapshot` callback replaces the default
-MessagePack round trip; mutable descendants must also be copied. Enabled checks,
+Use `RegisterStableMessage<T>` for new control-plane data and presentation protocols.
+The stable receiver starts with a privately deserialized payload. The legacy
+`RegisterMessage<T>` receiver snapshots the payload with a MessagePack round trip.
+Both support an optional pure `Snapshot` callback that must also copy any shared
+mutable descendants. Enabled checks,
 validation and receipt run after FIFO Unity dispatch. Revalidate session/generation,
 roster and host authority using `message.SenderSteamId` then. Missing identity or
 dispatcher causes a drop; no foreign-thread execution or inline fallback occurs.
@@ -2149,36 +2185,23 @@ that require action; use `Waiting` for an obvious open-ended wait, such as a mis
 second player, which is never announced but suppresses the "ready" message while it
 lasts. Call `RequestRefresh()` from any thread when a provider input
 changes, and `ReportAttempt(owner, operation, item)` right after rejecting a
-Ready/Start command (calls from other threads are marshalled to the Unity thread). The service never blocks a command itself.
+Ready/Start command on Unity. The service explains the status. The consumer owns enforcement.
 
-The host is the only sender of automatic announcements for the whole lobby, so its
-provider should report every player's state (for example, which players still load).
-On a lobby member, `LobbyLaunchStatusScope.Local` entries (the default) are only shown
-in the member's own lobby chat as Vanilla system hints, without network traffic and
-also in muted chat. Mark an entry `LobbyLaunchStatusScope.Lobby` when it describes a
-local condition the host cannot detect, such as a missing file or a required restart;
-it is then sent to everyone. A line another player sent within the last five seconds
-is not sent or shown again, so several members with the same problem in the same
-language produce one line. In a Coop lobby, whose chat Vanilla keeps collapsed, a
-received or locally shown announcement opens the chat like Vanilla's chat button;
-ordinary chat messages keep Vanilla's behavior.
+The host sends the shared summary. On a lobby member, use `LobbyLaunchStatusScope.Lobby`
+for a condition only that member can detect, such as a missing file. APIShared relays
+the short reason to the host. `Local` reasons remain private, with local chat hints
+available outside Coop. Use the shared provider for new start phases and issues.
+Return the current phase, refresh when it changes and supply the full diagnostic in
+`Detail`. Keep the provider free of start commands and checks that mutate game state.
 
 Providers run synchronously on the Unity thread in ordinal owner/ID order, only in
 an active Steam multiplayer lobby outside a mission; failures are isolated and
-logged. A loading phase is announced once as a neutral wait hint after it has lasted
-1.5 seconds, so short synchronizations such as browsing missions stay silent;
-each loading entry that persists for 20 seconds is announced once as blocking. Blocking entries are announced when they first appear;
-an unchanged or shrinking set sends nothing, a reappearing entry is announced again.
-After any host announcement, one "ready" message follows once no entry has remained
-for 1.5 seconds; lobby members never announce "ready". Every rejected command is sent
-to the lobby by the rejecting player immediately, so a click that did nothing is
-always explained; it is not repeated by the next refresh (neither as block nor as
-wait hint) and does not arm "ready" by itself. Messages are split into numbered parts of at most
-280 characters at word boundaries, start with a fixed marker recognized by
-`IsAnnouncement`, and are classified as lobby system hints on every receiver with
-APIShared. Logs record loading as info, automatic blocks as warnings and rejected
-commands as errors, each with the complete detail. Text is sent in the sender's
-language and conveys no gameplay authority.
+logged. The host combines loading reasons into one chat line after 1.5 seconds.
+Changes to the reasons during an ongoing wait stay in the log. An actionable block
+can produce one additional summary, such as when a consumer's timeout expires.
+The shared line is at most 280 characters. Coop opens the normal system chat for the
+summary and skips the follow-up "ready" line. `IsAnnouncement` recognizes the shared
+system marker. Status text conveys no gameplay authority.
 
 ## End-screen presentation
 

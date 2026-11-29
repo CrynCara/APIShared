@@ -20,7 +20,8 @@ Repair checks the live identity, owner and type and retains the existing native
 address. Save records and local request acknowledgements keep their contracts.
 
 Register each table once at startup on the initialized Unity thread after Script Extender
-readiness, unconditionally and in the same order on every peer, like a Chore channel:
+and APIShared readiness. Register the same tables on every peer before entering a lobby.
+Table registration order can vary across peers.
 
     var registration = new BuildingStateRegistration(MyGuid, "meat", "MyMod.TanneryMeat",
         new[] { eStructs.STRUCT_TANNERS_WORKSHOP },
@@ -82,6 +83,7 @@ simulation values of a matching entry. The memory is never freed or moved.
 
 - Registration, request submission and pending state belong to the Unity thread; requests execute
   in the native simulation context. There is no change notification; read the values where needed.
-- One APIShared Chore carries the requests of all tables. It is registered with the first table of
-  the process, so peers need the same mods registering tables in the same order, as for any Chore.
+- APIShared 0.79.4 and later use one stable authenticated Chore for requests from all tables.
+  The request identifies the table by owner GUID and registration ID. Consumers of this
+  service use `BuildingStates.TryRegister` to create their tables.
 - Tables, their memory and their save records live for the process.

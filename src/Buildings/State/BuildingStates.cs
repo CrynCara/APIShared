@@ -29,7 +29,7 @@ namespace APIShared.Buildings
         private const int MaximumPayloadBytes = 1024;
         private static readonly object Gate = new object();
         private static BuildingStateTable[] tables = Array.Empty<BuildingStateTable>();
-        private static AuthenticatedChoreChannel<BuildingStatePacket> channel;
+        private static StableAuthenticatedChoreChannel<BuildingStatePacket> channel;
         private static IMissionLifecycleCapability missions;
         private static readonly HashSet<string> reported = new HashSet<string>(StringComparer.Ordinal);
 
@@ -110,8 +110,8 @@ namespace APIShared.Buildings
             }
             try
             {
-                channel = ApiShared.ForMod(APISharedPlugin.PluginGuid).Network.RegisterAuthenticatedChore<BuildingStatePacket>(
-                    "building-state/request", Execute, new AuthenticatedChoreChannelOptions<BuildingStatePacket>
+                channel = ApiShared.ForMod(APISharedPlugin.PluginGuid).Network.RegisterStableAuthenticatedChore<BuildingStatePacket>(
+                    "building-state/request", 1, Execute, new AuthenticatedChoreChannelOptions<BuildingStatePacket>
                     { MaximumPayloadBytes = MaximumPayloadBytes, ValidatePayload = packet => packet.IsValid });
                 return true;
             }
@@ -120,7 +120,7 @@ namespace APIShared.Buildings
 
         internal static NetworkSendResult Submit(BuildingStatePacket packet)
         {
-            AuthenticatedChoreChannel<BuildingStatePacket> current = channel;
+            StableAuthenticatedChoreChannel<BuildingStatePacket> current = channel;
             return current == null
                 ? ChoreSendPolicy.Result(NetworkSendStatus.Unavailable, "Building state Chore is not registered.")
                 : current.Send(packet);

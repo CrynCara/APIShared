@@ -13,6 +13,7 @@ internal static class Boundary
     internal static Delegate MapHook, SaveHook, RefreshHook;
     internal static int MapStarts, SaveStarts, Captures, Popups, StartWithdrawals, SaveExchangeChecks;
     internal static bool MainThread = true, Prepare = true, SendOk = true, SaveVeto, SaveGuardWaiting;
+    internal static APIShared.Lobby.LobbyLaunchGuardState MapRouteState;
     internal static bool MapAliasHookAvailable = true;
     internal static ulong Local = 2001, Host = 2001;
     internal static string Settings = "host-settings", Path;
@@ -150,15 +151,21 @@ namespace APIShared.Networking
     internal sealed class NetworkMessage<T> { internal T Packet; internal ulong SenderSteamId; }
     internal sealed class MessageChannelOptions<T> { internal int MaximumBodyBytes; }
     internal sealed class SendResult { internal bool Submitted => Boundary.SendOk; internal string Reason => "send-failed"; }
-    internal sealed class MessageChannel<T> where T : class
+    internal sealed class StableMessageChannel<T> where T : class
     {
         internal SendResult SendToLobby(T packet) { Boundary.Sent.Add(packet); return new SendResult(); }
         internal SendResult SendToSteamPeer(T packet, ulong id) { Boundary.Sent.Add(packet); return new SendResult(); }
     }
     internal sealed class NetworkClient
     {
-        internal MessageChannel<T> RegisterMessage<T>(string id, Action<NetworkMessage<T>> receive, MessageChannelOptions<T> options) where T : class
-        { Boundary.Receivers.Add(typeof(T), (packet, sender) => receive(new NetworkMessage<T> { Packet = (T)packet, SenderSteamId = sender })); return new MessageChannel<T>(); }
+        internal StableMessageChannel<T> RegisterStableMessage<T>(string id, ushort version,
+            Action<NetworkMessage<T>> receive, MessageChannelOptions<T> options) where T : class
+        { Boundary.Receivers.Add(typeof(T), (packet, sender) => receive(new NetworkMessage<T> { Packet = (T)packet, SenderSteamId = sender })); return new StableMessageChannel<T>(); }
+    }
+    internal static class PacketRouteAgreement
+    {
+        internal static Lobby.LobbyLaunchGuardResult CheckStart(Platform_Multiplayer.MPLobby lobby) =>
+            new Lobby.LobbyLaunchGuardResult(Boundary.MapRouteState, "fixture packet route agreement");
     }
 }
 namespace APIShared.Localization
@@ -189,8 +196,9 @@ namespace APIShared.Lobby
     internal enum LobbyLaunchGuardState { Ready, Waiting, Rejected }
     internal readonly struct LobbyLaunchGuardResult
     {
-        internal LobbyLaunchGuardState State => Boundary.SaveGuardWaiting ? LobbyLaunchGuardState.Waiting : LobbyLaunchGuardState.Ready;
-        internal string Reason => Boundary.SaveGuardWaiting ? "fixture simulation acknowledgement pending" : null;
+        internal LobbyLaunchGuardResult(LobbyLaunchGuardState state, string reason) { State = state; Reason = reason; }
+        internal LobbyLaunchGuardState State { get; }
+        internal string Reason { get; }
     }
     internal readonly struct LobbyLaunchGuardDecision
     {
@@ -200,6 +208,7 @@ namespace APIShared.Lobby
     }
     internal static class LobbyLaunchStatus
     {
+        internal static void ClearPreparationWaiting() { }
         internal static void ReportPreparationWaiting(BepInEx.Logging.ManualLogSource fallback, string text, string detail,
             ulong lobbyId, bool broadcast, bool showLocal)
         {
@@ -223,7 +232,12 @@ namespace APIShared.Multiplayer
     internal static class SimulationAgreement
     {
         internal static Lobby.LobbyLaunchGuardResult AdvancePreparedSaveExchange(ulong lobbyId)
-        { Boundary.SaveExchangeChecks++; return default; }
+        {
+            Boundary.SaveExchangeChecks++;
+            return Boundary.SaveGuardWaiting
+                ? new Lobby.LobbyLaunchGuardResult(Lobby.LobbyLaunchGuardState.Waiting, "fixture simulation acknowledgement pending")
+                : default;
+        }
     }
 }
 namespace APIShared.ModSettings { internal static class ModSettingsApplication { internal static bool PrepareLaunch() { Boundary.DuringPrepare?.Invoke(); return Boundary.Prepare; } } }

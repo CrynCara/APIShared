@@ -2862,8 +2862,13 @@ APIShared.Networking.ModNetworkClient | public sealed class APIShared.Networking
 APIShared.Networking.ModNetworkClient | public APIShared.Networking.AuthenticatedChoreChannel<T> RegisterAuthenticatedChore<T>(string registrationId, System.Action<APIShared.Networking.AuthenticatedChoreMessage<T>> execute, APIShared.Networking.AuthenticatedChoreChannelOptions<T> options = null) where T : class
 APIShared.Networking.ModNetworkClient | public APIShared.Networking.ChoreChannel<T> RegisterChore<T>(string registrationId, System.Action<T> execute, APIShared.Networking.ChoreChannelOptions<T> options = null) where T : class
 APIShared.Networking.ModNetworkClient | public APIShared.Networking.MessageChannel<T> RegisterMessage<T>(string registrationId, System.Action<APIShared.Networking.NetworkMessage<T>> receive, APIShared.Networking.MessageChannelOptions<T> options = null) where T : class
+APIShared.Networking.ModNetworkClient | public APIShared.Networking.StableAuthenticatedChoreChannel<T> RegisterStableAuthenticatedChore<T>(string registrationId, ushort protocolVersion, System.Action<APIShared.Networking.AuthenticatedChoreMessage<T>> execute, APIShared.Networking.AuthenticatedChoreChannelOptions<T> options = null) where T : class
+APIShared.Networking.ModNetworkClient | public APIShared.Networking.StableChoreChannel<T> RegisterStableChore<T>(string registrationId, ushort protocolVersion, System.Action<T> execute, APIShared.Networking.ChoreChannelOptions<T> options = null) where T : class
+APIShared.Networking.ModNetworkClient | public APIShared.Networking.StableMessageChannel<T> RegisterStableMessage<T>(string registrationId, ushort protocolVersion, System.Action<APIShared.Networking.NetworkMessage<T>> receive, APIShared.Networking.MessageChannelOptions<T> options = null) where T : class
 APIShared.Networking.ModNetworkClient | public bool TryPostPresentation(System.Action presentation)
+APIShared.Networking.ModNetworkClient | public int DrainParkedStableMessages()
 APIShared.Networking.ModNetworkClient | public string OwnerGuid { get; }
+APIShared.Networking.ModNetworkClient | public void ReservePacketTypes(params System.Type[] packetTypes)
 APIShared.Networking.NativeReadinessProof | public sealed class APIShared.Networking.NativeReadinessProof
 APIShared.Networking.NativeReadinessProof | public .ctor()
 APIShared.Networking.NativeReadinessProof | public APIShared.Networking.NativeReadinessState Evaluate()
@@ -2897,6 +2902,19 @@ APIShared.Networking.NetworkSendStatus | Submitted = 0
 APIShared.Networking.NetworkSendStatus | TooLarge = 4
 APIShared.Networking.NetworkSendStatus | TransportFailed = 6
 APIShared.Networking.NetworkSendStatus | Unavailable = 1
+APIShared.Networking.StableAuthenticatedChoreChannel<T> | public sealed class APIShared.Networking.StableAuthenticatedChoreChannel<T> where T : class
+APIShared.Networking.StableAuthenticatedChoreChannel<T> | public APIShared.Networking.NetworkSendResult Send(T packet)
+APIShared.Networking.StableAuthenticatedChoreChannel<T> | public bool IsAvailable { get; }
+APIShared.Networking.StableAuthenticatedChoreChannel<T> | public int MaximumBodyBytes { get; }
+APIShared.Networking.StableChoreChannel<T> | public sealed class APIShared.Networking.StableChoreChannel<T> where T : class
+APIShared.Networking.StableChoreChannel<T> | public APIShared.Networking.NetworkSendResult Send(T packet)
+APIShared.Networking.StableChoreChannel<T> | public bool IsAvailable { get; }
+APIShared.Networking.StableChoreChannel<T> | public int MaximumBodyBytes { get; }
+APIShared.Networking.StableMessageChannel<T> | public sealed class APIShared.Networking.StableMessageChannel<T> where T : class
+APIShared.Networking.StableMessageChannel<T> | public APIShared.Networking.NetworkSendResult SendToGame(T packet, bool instantMessage = false)
+APIShared.Networking.StableMessageChannel<T> | public APIShared.Networking.NetworkSendResult SendToLobby(T packet)
+APIShared.Networking.StableMessageChannel<T> | public APIShared.Networking.NetworkSendResult SendToPlayer(T packet, int playerId)
+APIShared.Networking.StableMessageChannel<T> | public APIShared.Networking.NetworkSendResult SendToSteamPeer(T packet, ulong steamId)
 APIShared.ObserverCommandException | public delegate bool APIShared.ObserverCommandException(APIShared.ObserverCommandRequest request)
 APIShared.ObserverCommandExceptions | public static class APIShared.ObserverCommandExceptions
 APIShared.ObserverCommandExceptions | public static bool IsAllowed(APIShared.ObserverCommandRequest request)

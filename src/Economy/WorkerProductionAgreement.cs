@@ -90,7 +90,7 @@ namespace APIShared.Economy
         private static readonly WorkerProductionAgreementRound round=new WorkerProductionAgreementRound();
         private static Func<WorkerProductionAgreementDescriptor> capture;
         private static Action<string> selectedSaveChanged;
-        private static MessageChannel<WorkerProductionAgreementPacket> channel;
+        private static StableMessageChannel<WorkerProductionAgreementPacket> channel;
         private static ManualLogSource log;
         private static LobbyStateSnapshot roster;
         private static WorkerProductionAgreementDescriptor local;
@@ -115,8 +115,8 @@ namespace APIShared.Economy
             if(!UnityMainThreadDispatch.IsMainThread)throw new InvalidOperationException("Production agreement initializes on Unity.");
             log=logger;capture=captureDescriptor??throw new ArgumentNullException(nameof(captureDescriptor));selectedSaveChanged=onSelectedSaveChanged;
             // This registration is unconditional, even when native initialization failed.
-            channel=ApiShared.ForMod(APISharedPlugin.PluginGuid).Network.RegisterMessage<WorkerProductionAgreementPacket>(
-                "worker-production-agreement",Receive,new MessageChannelOptions<WorkerProductionAgreementPacket>{MaximumBodyBytes=8192});
+            channel=ApiShared.ForMod(APISharedPlugin.PluginGuid).Network.RegisterStableMessage<WorkerProductionAgreementPacket>(
+                "worker-production-agreement", 1, Receive,new MessageChannelOptions<WorkerProductionAgreementPacket>{MaximumBodyBytes=8192});
             if(!LobbyLaunchGuards.TryRegister(APISharedPlugin.PluginGuid,"worker-production-agreement",Guard,out string reason,int.MaxValue))
                 throw new InvalidOperationException(reason);
             if(!LobbyLaunchStatus.TryRegisterProvider(APISharedPlugin.PluginGuid,"worker-production-agreement",_=>StatusItems(),out reason))

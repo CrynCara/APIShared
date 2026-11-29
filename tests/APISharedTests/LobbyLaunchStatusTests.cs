@@ -79,6 +79,55 @@ namespace APISharedTests
             params LobbyLaunchStatusItem[] items) => state.Observe("lobby", items, Start.AddSeconds(seconds), true, out _);
 
         [TestMethod]
+        public void SharedCoopSummarySurvivesHandoffAndReportsOneTerminalOutcome()
+        {
+            var state = new LobbyLaunchAnnouncementState();
+            IReadOnlyList<LobbyLaunchAnnouncement> At(double seconds, params LobbyLaunchStatusItem[] items) =>
+                state.Observe("coop", items, Start.AddSeconds(seconds), false, out _, compact: true);
+
+            Assert.AreEqual(0, At(0, Loading("Trail acknowledgement")).Count);
+            Assert.AreEqual(0, At(0.3, Loading("Trail acknowledgement"), Loading("Packages")).Count);
+            CollectionAssert.AreEqual(new[] { "Trail acknowledgement", "Packages" },
+                At(1.5, Loading("Trail acknowledgement"), Loading("Packages"), Loading("Packages")).Single().Texts);
+            Assert.AreEqual(0, At(2, Loading("AIV transfer")).Count);
+            Assert.AreEqual(0, At(30, Loading("AIV transfer")).Count, "only actual timeout can report a block");
+            Assert.AreEqual(LobbyLaunchAnnouncementKind.Blocked, At(31, Blocking("AIV timed out"), Loading("Packages")).Single().Kind);
+            Assert.AreEqual(0, At(32, Blocking("AIV timed out again"), Loading("Packages")).Count);
+            Assert.AreEqual(0, At(34).Count, "automatic Coop handoff does not announce ready");
+        }
+
+        [TestMethod]
+        public void SummaryIsOneFlattenedLineAndRetainsBothShortReasons()
+        {
+            string line = LobbyLaunchChat.FormatSummary("Please wait", new[] { "Trail ACK", "AIV\ntransfer", "Trail ACK" });
+            Assert.AreEqual("[Mods] Please wait: Trail ACK · AIV transfer", line);
+            string longLine = LobbyLaunchChat.FormatSummary("Please wait", new[] { string.Concat(Enumerable.Repeat("🐍", 180)) });
+            Assert.IsTrue(longLine.Length <= 280);
+            Assert.IsFalse(char.IsHighSurrogate(longLine[longLine.Length - 2]));
+            Assert.IsTrue(longLine.EndsWith("…", StringComparison.Ordinal));
+        }
+
+        [TestMethod]
+        public void PreparationThatAlreadyWaitedDoesNotPayTheGracePeriodTwice()
+        {
+            var state = new LobbyLaunchAnnouncementState();
+            var result = state.Observe("coop", new[] { Loading("Preparing save") }, Start.AddSeconds(1.5),
+                false, out _, compact: true, knownLoadingSince: Start);
+            Assert.AreEqual(LobbyLaunchAnnouncementKind.Loading, result.Single().Kind);
+        }
+
+        [TestMethod]
+        public void AnExpiredStartNoticeDoesNotAnnounceReadiness()
+        {
+            var state = new LobbyLaunchAnnouncementState();
+            Assert.AreEqual(LobbyLaunchAnnouncementKind.Blocked, state.Observe("lobby", new[] { Blocking("Routes differ") },
+                Start, false, out _, compact: true).Single().Kind);
+            Assert.AreEqual(0, state.Observe("lobby", Array.Empty<LobbyLaunchStatusItem>(), Start.AddSeconds(4),
+                true, out DateTime? due, compact: true).Count);
+            Assert.IsNull(due);
+        }
+
+        [TestMethod]
         public void JoiningPlayerIsAnnouncedAsLoadingAndThenAsReadyWithoutBlockMessages()
         {
             var state = new LobbyLaunchAnnouncementState();
