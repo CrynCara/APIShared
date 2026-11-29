@@ -28,20 +28,16 @@ namespace Core.Tests
         }
 
         [TestMethod]
-        public void DeterministicScanOrderWithinRing()
+        public void EqualDistanceDifferentOwnersLeaveTileUnresolved()
         {
-            // Both owners lie on ring 1. Scan order is dy ascending, then dx ascending:
-            // (dx=1, dy=-1) comes before (dx=-1, dy=1), so smaller dy wins.
-            int byDy = LordOwnerSearch.Nearest(0, 0, 1, (x, y) =>
+            int result = LordOwnerSearch.Nearest(0, 0, 2, (x, y) =>
                 (x, y) == (1, -1) ? 7 :
-                (x, y) == (-1, 1) ? 8 : 0);
-            Assert.AreEqual(7, byDy);
-
-            // Same dy: smaller dx wins.
-            int byDx = LordOwnerSearch.Nearest(0, 0, 1, (x, y) =>
-                (x, y) == (1, 0) ? 7 :
-                (x, y) == (-1, 0) ? 8 : 0);
-            Assert.AreEqual(8, byDx);
+                (x, y) == (-1, 1) ? 8 :
+                (x, y) == (2, 0) ? 9 : 0, out int ring);
+            Assert.AreEqual(-1, result);
+            Assert.AreEqual(1, ring);
+            Assert.AreEqual(7, LordOwnerSearch.Nearest(0, 0, 1, (x, y) =>
+                (x, y) == (1, -1) || (x, y) == (-1, 1) ? 7 : 0));
         }
 
         [TestMethod]

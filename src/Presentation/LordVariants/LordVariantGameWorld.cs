@@ -2,6 +2,7 @@ using System;
 using System.Collections;
 using System.Collections.Generic;
 using System.Reflection;
+using APIShared.Internal;
 using BepInEx.Logging;
 using HarmonyLib;
 using R3;
@@ -10,6 +11,7 @@ using SHCDESE.EventAPI;
 using SHCDESE.EventAPI.Units;
 using SHCDESE.Interop;
 using UnityEngine;
+using ExtenderGM = SHCDESE.Interop.GM;
 
 namespace APIShared.Presentation
 {
@@ -23,6 +25,13 @@ namespace APIShared.Presentation
             new Lazy<AccessTools.FieldRef<spriteLoader, Sprite[][]>>(() => AccessTools.FieldRefAccess<spriteLoader, Sprite[][]>("gmSprites"));
         private static readonly Lazy<AccessTools.FieldRef<spriteLoader, Sprite[][]>> GmAltSprites =
             new Lazy<AccessTools.FieldRef<spriteLoader, Sprite[][]>>(() => AccessTools.FieldRefAccess<spriteLoader, Sprite[][]>("gmAltSprites"));
+        private static readonly Lazy<AccessTools.FieldRef<spriteLoader, Dictionary<string, string>>> SpriteResourcePaths =
+            new Lazy<AccessTools.FieldRef<spriteLoader, Dictionary<string, string>>>(() =>
+                AccessTools.FieldRefAccess<spriteLoader, Dictionary<string, string>>("spriteToFileMatch"));
+        private static readonly FieldInfo GmMaterials = typeof(spriteLoader)
+            .GetField("gmMaterials", BindingFlags.Instance | BindingFlags.NonPublic);
+        private static readonly FieldInfo GmColours = typeof(spriteLoader)
+            .GetField("gmColors", BindingFlags.Instance | BindingFlags.NonPublic);
         // Static so the unit visual handlers stay static methods without captures (see OnVisualInterpolate).
         private static LordVariantUnitBindings bindings;
         private static IDisposable spawn, interpolate, remove;
@@ -31,7 +40,11 @@ namespace APIShared.Presentation
         private readonly object namesGate = new object();
         private Dictionary<string, int> groupFiles;
         private Dictionary<int, List<string>> namesByFile;
-        private readonly HashSet<int> unnamedFiles = new HashSet<int>();
+        private spriteLoader indexedLoader;
+        private Material[][] currentMaterials;
+        private Color[][] currentPalettes;
+        private LordVariantSpriteIndex<Sprite> spriteIndex;
+        private bool warnedSpriteIndex, warnedExtenderRegistry;
         private bool namesAttempted, namesFailureLogged, namesEmptyLogged;
         private int namesAttemptTick;
 
@@ -126,65 +139,184 @@ namespace APIShared.Presentation
         public int UnitOwner(int unitId) =>
             UnitAccess.TryGetById(unitId, out GameUnit* unit, out _) ? unit->r_ControllableForPlayerId : -1;
 
-        // Vanilla sprites carry their image in the name ("tile_churches 676", "body_archer-12x"). The array index can
-        // differ from that number by a per-group offset (which hard-coded tables would have to know); reading the name avoids
-        // guessing it. A group whose sprites match none of its names falls back, best effort, to index = image; the
-        // loader actually stores name number + ID_Offset (spriteLoader.addGMFile), so this fallback can be off by that offset.
-        // A file whose array is not loaded yet (null) reports false so the caller retries instead of latching an empty index.
-        public bool VisitVanillaSprites(int file, Action<Sprite, int> visit)
+        // Run from the Unity readiness callback, after the loader and the Extender's override step.
+        // Resource membership and the managed Extender register are checked here, off the paint path.
+        public bool RefreshSpriteIndex()
         {
+            if (!UnityMainThreadDispatch.IsMainThread) return false;
             spriteLoader loader = spriteLoader.instance;
-            if (loader == null) return false;
-            Sprite[][] main = GmSprites.Value(loader), alternate = GmAltSprites.Value(loader);
-            if (main == null || (uint)file >= (uint)main.Length || main[file] == null) return false;
-            List<string> names = NamesOf(file);
-            bool matched = Visit(main[file], names, visit);
-            if (alternate != null && (uint)file < (uint)alternate.Length) matched |= Visit(alternate[file], names, visit);
-            if (!matched)
+            if (loader == null || !loader.spritesLoaded)
             {
-                bool first;
-                lock (namesGate) first = unnamedFiles.Add(file);
-                if (first) Warn("LordGraphicVariants: sprite names of file " + file + " do not match its group names; using array indexes.");
-                for (int i = 0; i < main[file].Length; i++)
-                    if (!ReferenceEquals(main[file][i], null)) visit(main[file][i], i);
+                indexedLoader = null;
+                return false;
             }
-            return true;
-        }
+            if (ReferenceEquals(loader, indexedLoader) && spriteIndex != null) return true;
 
-        public void GetVanillaSources(int file, out object main, out object alternate)
-        {
-            main = alternate = null;
-            spriteLoader loader = spriteLoader.instance;
-            if (loader == null) return;
-            Sprite[][] sprites = GmSprites.Value(loader), alt = GmAltSprites.Value(loader);
-            if (sprites != null && (uint)file < (uint)sprites.Length) main = sprites[file];
-            if (alt != null && (uint)file < (uint)alt.Length) alternate = alt[file];
-        }
-
-        private static bool Visit(Sprite[] sprites, List<string> names, Action<Sprite, int> visit)
-        {
-            if (sprites == null) return false;
-            bool matched = false;
-            foreach (Sprite sprite in sprites)
+            try
             {
-                if (ReferenceEquals(sprite, null)) continue;
-                string name = sprite.name;
-                int split = name == null ? -1 : name.LastIndexOfAny(Separators);
-                if (split <= 0 || !int.TryParse(name.Substring(split + 1).TrimEnd('x'), out int image)) continue;
-                if (names != null && !HasPrefix(names, name, split)) continue;
-                matched = true;
-                visit(sprite, image);
+                Sprite[][] main = GmSprites.Value(loader), alternate = GmAltSprites.Value(loader);
+                Dictionary<string, string> paths = SpriteResourcePaths.Value(loader);
+                if (main == null || alternate == null || paths == null || paths.Count == 0)
+                    return false;
+                var resources = new HashSet<Sprite>(LordVariantReferenceComparer<Sprite>.Instance);
+                foreach (string path in new HashSet<string>(paths.Values, StringComparer.Ordinal))
+                    if (!string.IsNullOrEmpty(path))
+                        foreach (Sprite sprite in Resources.LoadAll<Sprite>(path))
+                            if (sprite != null) resources.Add(sprite);
+                if (resources.Count == 0) return false;
+
+                Func<int, bool> extender = ReadExtenderMaterialRegistry();
+                var candidate = new LordVariantSpriteIndex<Sprite>(Math.Max(main.Length, alternate.Length),
+                    LordVariantReferenceComparer<Sprite>.Instance);
+                IndexTables(candidate, main, resources, extender);
+                IndexTables(candidate, alternate, resources, extender);
+
+                currentMaterials = GmMaterials?.GetValue(loader) as Material[][];
+                currentPalettes = GmColours?.GetValue(loader) as Color[][];
+                spriteIndex = candidate;
+                indexedLoader = loader;
+                return true;
             }
-            return matched;
+            catch (Exception error)
+            {
+                if (!warnedSpriteIndex)
+                {
+                    warnedSpriteIndex = true;
+                    Warn("LordGraphicVariants: cannot index sprite origins: " + error.Message);
+                }
+                return false;
+            }
         }
 
-        private static readonly char[] Separators = { ' ', '-' };
-
-        private static bool HasPrefix(List<string> names, string name, int length)
+        private static void IndexTables(LordVariantSpriteIndex<Sprite> index, Sprite[][] tables,
+            HashSet<Sprite> resources, Func<int, bool> isExtenderOverride)
         {
-            foreach (string candidate in names)
-                if (candidate.Length == length && string.Compare(candidate, 0, name, 0, length, StringComparison.OrdinalIgnoreCase) == 0) return true;
+            for (int file = 0; file < tables.Length; file++)
+            {
+                Sprite[] images = tables[file];
+                if (images == null) continue;
+                for (int slot = 0; slot < images.Length; slot++)
+                {
+                    Sprite sprite = images[slot];
+                    if (sprite == null) continue;
+                    bool vanilla = resources.Contains(sprite);
+                    bool extender = !vanilla && isExtenderOverride != null && isExtenderOverride(sprite.GetInstanceID());
+                    if (vanilla || extender)
+                        index.Add(file, slot, sprite, extender, LordVariantFrameNames.Normalize(sprite.name));
+                }
+            }
+        }
+
+        private Func<int, bool> ReadExtenderMaterialRegistry()
+        {
+            // The Extender exposes a public query on an internal type. Bind its exact shape without
+            // requiring an ABI reference to that type on older Extenders.
+            var assembly = typeof(GameTileManagerAPI).Assembly;
+            Type manager = assembly.GetType("SHCDESE.API.GameSpriteManagerAPI");
+            Type mode = assembly.GetType("SHCDESE.API.Components.Sprite.SpriteMaterialMode");
+            MethodInfo lookup = manager == null || mode == null ? null : manager.GetMethod("TryGetCustomMaterials",
+                BindingFlags.Instance | BindingFlags.Public, null,
+                new[] { typeof(int), typeof(Material[]).MakeByRefType(), mode.MakeByRefType() }, null);
+            if (lookup?.ReturnType == typeof(bool))
+            {
+                try
+                {
+                    object instance = manager.GetProperty("Instance", BindingFlags.Static | BindingFlags.Public)?.GetValue(null);
+                    if (instance != null)
+                    {
+                        object[] arguments = { 0, null, null };
+                        bool usable = true;
+                        return spriteId =>
+                        {
+                            if (!usable) return false;
+                            try
+                            {
+                                arguments[0] = spriteId;
+                                arguments[1] = null;
+                                return lookup.Invoke(instance, arguments) is true &&
+                                    arguments[1] is Material[] materials && materials.Length != 0;
+                            }
+                            catch (Exception error)
+                            {
+                                usable = false;
+                                WarnExtenderRegistry(error.Message);
+                                return false;
+                            }
+                        };
+                    }
+                }
+                catch (Exception error)
+                {
+                    WarnExtenderRegistry(error.Message);
+                    return null;
+                }
+            }
+            WarnExtenderRegistry("The material registry was not found.");
+            return null;
+        }
+
+        private void WarnExtenderRegistry(string detail)
+        {
+            if (warnedExtenderRegistry) return;
+            warnedExtenderRegistry = true;
+            Warn("LordGraphicVariants: Extender override origin unavailable: " + detail);
+        }
+
+        private bool HasCurrentIndex =>
+            spriteIndex != null && !ReferenceEquals(indexedLoader, null) &&
+            ReferenceEquals(indexedLoader, spriteLoader.instance) && indexedLoader.spritesLoaded;
+
+        public bool TryIdentifySprite(Sprite sprite, int file, out int realSlot, out bool extenderOverride)
+        {
+            if (HasCurrentIndex) return spriteIndex.TryIdentify(sprite, file, out realSlot, out extenderOverride);
+            realSlot = -1;
+            extenderOverride = false;
             return false;
+        }
+
+        public bool TryResolveSpriteSlot(int file, string frame, out int realSlot)
+        {
+            if (HasCurrentIndex) return spriteIndex.TryResolve(file, frame, out realSlot);
+            realSlot = -1;
+            return false;
+        }
+
+        public bool TryGetLayerMaterial(int file, out Material material)
+        {
+            material = null;
+            if (!HasCurrentIndex || currentMaterials == null || (uint)file >= (uint)currentMaterials.Length)
+                return false;
+            var plain = indexedLoader.plainMaterials;
+            if (plain == null || plain.Length == 0 || !ReferenceEquals(currentMaterials[file], plain))
+                return false;
+            material = plain[0];
+            return material != null;
+        }
+
+        public bool TryGetVariantColour(int file, int colour, int transparency, bool teamColour, out Color result)
+        {
+            result = Color.white;
+            if (teamColour)
+            {
+                if (!HasCurrentIndex || currentPalettes == null || (uint)file >= (uint)currentPalettes.Length)
+                    return false;
+                // Use the same remapping as the installed SpriteMapping.SetBodySprite path.
+                var gm = (ExtenderGM)file;
+                if (gm != ExtenderGM.GM_TREE_BIRCH && gm != ExtenderGM.GM_TREE_PINE &&
+                    gm != ExtenderGM.GM_TREE_CHESTNUT && gm != ExtenderGM.GM_TREE_OAK &&
+                    gm != ExtenderGM.GM_TREE_SHRUB1 && gm != ExtenderGM.GM_TREE_SHRUB2 &&
+                    gm != ExtenderGM.GM_TREE_APPLE && (uint)colour <= 8)
+                {
+                    int[] remap = SpriteMapping.remapColours;
+                    if (remap == null || colour >= remap.Length) return false;
+                    colour = remap[colour];
+                }
+                Color[] palette = currentPalettes[file];
+                if (palette == null || (uint)colour >= (uint)palette.Length) return false;
+                result = palette[colour];
+            }
+            result.a = (32 - transparency) / 32f;
+            return true;
         }
 
         public bool IsUnitFile(int file)
@@ -258,6 +390,8 @@ namespace APIShared.Presentation
         }
 
         public Sprite GetSprite(SpriteRenderer renderer) => renderer == null ? null : renderer.sprite;
+        public Material GetMaterial(SpriteRenderer renderer) => renderer == null ? null : renderer.sharedMaterial;
+        public Color GetColour(SpriteRenderer renderer) => renderer == null ? Color.white : renderer.color;
 
         public void SetSprite(SpriteRenderer renderer, Sprite sprite)
         {
@@ -267,6 +401,11 @@ namespace APIShared.Presentation
         public void SetMaterial(SpriteRenderer renderer, Material material)
         {
             if (renderer != null && !ReferenceEquals(material, null)) renderer.sharedMaterial = material;
+        }
+
+        public void SetColour(SpriteRenderer renderer, Color colour)
+        {
+            if (renderer != null) renderer.color = colour;
         }
 
         // As SkinTest builds its swordsman materials: the game's team-colour shader with the package mask, one

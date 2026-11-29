@@ -1,5 +1,7 @@
 using System;
 using System.Collections.Generic;
+using System.IO;
+using System.Linq;
 using APIShared.Presentation;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 
@@ -142,6 +144,50 @@ namespace APISharedTests
             Assert.IsTrue(new LordIdentityReader(sources, null, () => 0).TryGet(1, out LordIdentity who));
             Assert.AreEqual("Kahin", who.CustomLord);
             Assert.AreEqual(string.Empty, who.AiLord);
+        }
+
+        [TestMethod]
+        public void FolderPlanReadsPackagePolicyAndSkipsUnusableGroups()
+        {
+            string root = Path.Combine(Path.GetTempPath(), "LordVariantPlan_" + Guid.NewGuid().ToString("N"));
+            try
+            {
+                string package = Path.Combine(root, "Abbot");
+                foreach (string group in new[] { "tile_churches", "body_swordsman", "body_archer", "no_such_group" })
+                {
+                    Directory.CreateDirectory(Path.Combine(package, group));
+                    File.WriteAllText(Path.Combine(package, group, "atlas.png"), "fixture");
+                    File.WriteAllText(Path.Combine(package, group, "atlas.json"), "{}");
+                }
+                File.WriteAllText(Path.Combine(package, "body_archer", "atlas_m.png"), "fixture");
+                File.WriteAllText(Path.Combine(package, "package.json"),
+                    @"{ ""aiLords"": ""SK_ABBOT"", ""ownerRadius"": 4, ""priority"": -3, ""replaceExtenderOverrides"": true }");
+                string legacy = Path.Combine(root, "Legacy");
+                Directory.CreateDirectory(legacy);
+                File.WriteAllText(Path.Combine(legacy, "gebaeude.json"), @"{ ""lord"": ""SK_ABBOT"" }");
+                var groups = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase)
+                {
+                    ["tile_churches"] = 8,
+                    ["body_swordsman"] = 30,
+                    ["body_archer"] = 31
+                };
+                var notes = new List<string>();
+
+                List<LordVariantPackagePlan> plans = LordVariantPackageFolder.Plan(root, groups, notes.Add);
+
+                Assert.AreEqual(1, plans.Count);
+                Assert.AreEqual("Abbot", plans[0].Name);
+                CollectionAssert.AreEqual(new[] { "SK_ABBOT" }, plans[0].Selector.AiLords.ToArray());
+                Assert.AreEqual(4, plans[0].OwnerRadius);
+                Assert.AreEqual(-3, plans[0].Priority);
+                Assert.IsTrue(plans[0].ReplaceExtenderOverrides);
+                CollectionAssert.AreEqual(new[] { "body_archer", "tile_churches" }, plans[0].Groups.Select(g => g.Name).ToArray());
+                Assert.IsTrue(plans[0].Groups[0].IsUnit && plans[0].Groups[0].Mask != null);
+                Assert.AreEqual(1, notes.Count(n => n.Contains("body_swordsman") && n.Contains("atlas_m.png")));
+                Assert.AreEqual(1, notes.Count(n => n.Contains("no_such_group")));
+                Assert.AreEqual(2, notes.Count);
+            }
+            finally { Directory.Delete(root, true); }
         }
 
         // Unity objects (Texture2D, Sprite) need the native engine and cannot be created in the test host,

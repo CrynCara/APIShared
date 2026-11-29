@@ -19,6 +19,7 @@ namespace APIShared.Presentation
         public string Group { get; }
         /// <summary>Vanilla image number the frame replaces.</summary>
         public int VanillaImage { get; }
+        public string SlotName => LordVariantFrameNames.ForGroup(Group, VanillaImage);
         public float X { get; }
         public float Y { get; }
         public float W { get; }
@@ -28,27 +29,50 @@ namespace APIShared.Presentation
         public float PixelsPerUnit { get; }
     }
 
-    /// <summary>Pure parsing of lord variant package manifests (package.json, legacy gebaeude.json) and atlas.json.</summary>
+    // Both the atlas and the game's loaded frame name go through this canonical key. In particular, two
+    // groups can share a GM file and the same local image number while occupying different table slots.
+    internal static class LordVariantFrameNames
+    {
+        internal static string ForGroup(string group, int image) =>
+            group.ToLowerInvariant() + " " + image.ToString(CultureInfo.InvariantCulture);
+
+        internal static string Normalize(string name) =>
+            TrySplit(name, out string group, out int image) ? ForGroup(group, image) : null;
+
+        internal static bool TrySplit(string name, out string group, out int image)
+        {
+            group = null;
+            image = 0;
+            if (string.IsNullOrEmpty(name)) return false;
+
+            int split = Math.Max(name.LastIndexOf(' '), name.LastIndexOf('-'));
+            int end = name.Length;
+            if (name[end - 1] == 'x') end--;
+            if (split <= 0 || split + 1 >= end) return false;
+            if (!int.TryParse(name.Substring(split + 1, end - split - 1), NumberStyles.None,
+                CultureInfo.InvariantCulture, out image)) return false;
+
+            group = name.Substring(0, split);
+            return true;
+        }
+    }
+
+    /// <summary>Pure parsing of lord variant package manifests (package.json) and atlas.json.</summary>
     internal static class LordVariantManifest
     {
         private const float DefaultPixelsPerUnit = 64f;
-        /// <summary>Owner radius of a package without an <c>ownerRadius</c> field (and of every legacy gebaeude.json).</summary>
-        internal const int DefaultOwnerRadius = 3;
+        internal const int DefaultOwnerRadius = 0;
         internal const int MaxOwnerRadius = 10;
 
-        /// <summary>As <see cref="TryReadPackage(string, out LordVariantSelector, out string, out int, out string)"/>
-        /// without the owner radius.</summary>
-        public static bool TryReadPackage(string json, out LordVariantSelector selector, out string description, out string error) =>
-            TryReadPackage(json, out selector, out description, out _, out error);
-
         /// <summary>
-        /// Reads a package manifest. Accepts the new field names and the legacy gebaeude.json names.
-        /// Returns false with a message for malformed JSON, wrongly typed fields, unknown culture names or an
-        /// <c>ownerRadius</c> that is not an integer from 0 to 10 (default 3 when absent).
+        /// Reads a package manifest. Returns false with a message for malformed JSON, wrongly typed
+        /// fields, unknown culture names or an owner radius outside 0 to 10.
         /// </summary>
-        public static bool TryReadPackage(string json, out LordVariantSelector selector, out string description, out int ownerRadius, out string error)
+        public static bool TryReadPackage(string json, out LordVariantSelector selector, out string description,
+            out int ownerRadius, out int priority, out bool replaceExtenderOverrides, out string error)
         {
             selector = null; description = string.Empty; error = null; ownerRadius = DefaultOwnerRadius;
+            priority = 0; replaceExtenderOverrides = false;
             try
             {
                 if (!(DependencyFreeJson.Parse(json, allowTrailingCommas: true) is Dictionary<string, object> root))
@@ -64,13 +88,9 @@ namespace APIShared.Presentation
                 bool allAi = false, includeHumans = false;
 
                 ReadStrings(root, "customLords", custom);
-                ReadStrings(root, "customLord", custom);
                 ReadStrings(root, "aiLords", ai);
-                ReadStrings(root, "lords", ai);
-                ReadStrings(root, "lord", ai);
                 if (ai.RemoveAll(n => n == "*") > 0) allAi = true;
                 ReadInts(root, "lordGraphicsTypes", types);
-                ReadInts(root, "lordTypen", types);
                 var cultureNames = new List<string>();
                 ReadStrings(root, "cultures", cultureNames);
                 foreach (string name in cultureNames)
@@ -80,18 +100,15 @@ namespace APIShared.Presentation
                     else throw new FormatException("Unknown culture \"" + name + "\" (expected European or NonEuropean).");
                 }
                 if (ReadBool(root, "allAi")) allAi = true;
-                // Non-short-circuit | on purpose: both spellings are read so a wrongly typed one is always reported.
-                if (ReadBool(root, "includeHumans") | ReadBool(root, "alleSpieler")) includeHumans = true;
-                if (root.TryGetValue("ownerRadius", out object radius) && radius != null)
-                {
-                    if (!(radius is int r) || r < 0 || r > MaxOwnerRadius)
-                        throw new FormatException("Field \"ownerRadius\" must be an integer from 0 to " + MaxOwnerRadius + ".");
-                    ownerRadius = r;
-                }
+                includeHumans = ReadBool(root, "includeHumans");
+                ownerRadius = ReadInt(root, "ownerRadius", DefaultOwnerRadius);
+                if (ownerRadius < 0 || ownerRadius > MaxOwnerRadius)
+                    throw new FormatException("Field \"ownerRadius\" must be an integer from 0 to " + MaxOwnerRadius + ".");
+                priority = ReadInt(root, "priority", 0);
+                replaceExtenderOverrides = ReadBool(root, "replaceExtenderOverrides");
 
                 var text = new List<string>();
                 ReadStrings(root, "description", text);
-                ReadStrings(root, "beschreibung", text);
                 description = text.Count > 0 ? text[0] : string.Empty;
 
                 selector = new LordVariantSelector(custom, ai, types, cultures, allAi, includeHumans);
@@ -100,6 +117,7 @@ namespace APIShared.Presentation
             catch (Exception ex) when (ex is System.IO.InvalidDataException || ex is FormatException)
             {
                 selector = null; description = string.Empty; ownerRadius = DefaultOwnerRadius;
+                priority = 0; replaceExtenderOverrides = false;
                 error = ex.Message;
                 return false;
             }
@@ -107,8 +125,8 @@ namespace APIShared.Presentation
 
         /// <summary>
         /// Reads a Script-Extender-style atlas.json. Frames whose name has no trailing number (after the last space
-        /// or '-', trailing 'x' removed) or that lack a rect are skipped; <paramref name="warnOnce"/> is called at most
-        /// once per call. Malformed JSON yields an empty list and one warning.
+        /// or '-', trailing 'x' removed), belonging to a different group or lacking a rect are skipped.
+        /// <paramref name="warnOnce"/> is called at most once per call. Malformed JSON yields an empty list.
         /// </summary>
         public static IReadOnlyList<LordVariantFrame> ReadAtlas(string json, string groupName, Action<string> warnOnce)
         {
@@ -131,12 +149,10 @@ namespace APIShared.Presentation
                 {
                     var frame = entry as Dictionary<string, object>;
                     string name = frame != null && frame.TryGetValue("name", out object n) ? n as string : null;
-                    int split = name == null ? -1 : name.LastIndexOfAny(new[] { ' ', '-' });
                     Dictionary<string, object> rect = null;
                     if (frame != null && frame.TryGetValue("rect", out object rectValue)) rect = rectValue as Dictionary<string, object>;
-                    int vanilla = 0;
-                    if (split < 0 || rect == null
-                        || !int.TryParse(name.Substring(split + 1).TrimEnd('x'), NumberStyles.AllowLeadingSign, CultureInfo.InvariantCulture, out vanilla))
+                    if (rect == null || !LordVariantFrameNames.TrySplit(name, out string frameGroup, out int vanilla)
+                        || !string.Equals(frameGroup, groupName, StringComparison.OrdinalIgnoreCase))
                     {
                         Warn("[" + groupName + "] skipped atlas frame(s) with unusable name or rect, first: " + (name ?? "<no name>"));
                         continue;
@@ -175,6 +191,13 @@ namespace APIShared.Presentation
             if (!root.TryGetValue(key, out object value) || value == null) return false;
             if (value is bool b) return b;
             throw new FormatException("Field \"" + key + "\" must be true or false.");
+        }
+
+        private static int ReadInt(Dictionary<string, object> root, string key, int fallback)
+        {
+            if (!root.TryGetValue(key, out object value) || value == null) return fallback;
+            if (value is int number) return number;
+            throw new FormatException("Field \"" + key + "\" must be an integer.");
         }
 
         private static void ReadStrings(Dictionary<string, object> root, string key, List<string> into)

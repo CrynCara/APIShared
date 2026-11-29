@@ -235,8 +235,8 @@ namespace APISharedTests
             world.Lords[2] = new LordIdentity("", "SK_ABBOT", 0, LordCulture.European, true);
             world.Buildings[(212, 190)] = 2;
             LordGraphicVariantService service = NewService(world);
-            Assert.IsTrue(service.TryRegister("owner.mod", Package("abbot", Ai("SK_ABBOT"), (54, 33, abbotArt)), out string reason), reason);
-            Assert.AreEqual(3, service.SearchRadius, "The default owner radius.");
+            Assert.IsTrue(service.TryRegister("owner.mod", Package("abbot", Ai("SK_ABBOT"), 3, (54, 33, abbotArt)), out string reason), reason);
+            Assert.AreEqual(3, service.SearchRadius);
 
             // The layer reports tilemap coordinates of the current rotation; the owner lookup starts on the game tile.
             LordTilemapCoordinates.ToTilemap(210, 190, 400, 1, out int tx, out int ty);
@@ -248,6 +248,10 @@ namespace APISharedTests
             paintBodyInWall = false;
             WallFallback(null, 7, tx, ty, 0f, 33, 0);
             Assert.AreSame(abbotArt, world.SpriteOf(world.RendererOf(7)), "An update without repaint keeps the variant.");
+            Assert.IsTrue(service.TrySetActive("owner.mod", false, out reason), reason);
+            WallFallback(null, 7, tx, ty, 0f, 33, 0);
+            Assert.AreSame(vanilla, world.SpriteOf(world.RendererOf(7)), "Disabling restores the retained source frame.");
+            Assert.IsTrue(service.TrySetActive("owner.mod", true, out reason), reason);
 
             LordTilemapCoordinates.ToTilemap(208, 194, 400, 1, out tx, out ty);
             paintBodyInWall = true;
@@ -332,7 +336,7 @@ namespace APISharedTests
         }
 
         [TestMethod]
-        public void UnreadableVanillaSpritesAreRetriedOnlyAfterTheRetryWindow()
+        public void UnreadableSpriteIndexIsNeverRebuiltInPaintCallbacks()
         {
             var world = new FakeWorld { Tile = TileSite<VanillaThrowSlot>(nameof(TileVanillaThrow)), ThrowVanilla = true };
             Sprite vanilla = world.AddVanilla(8, 676), abbotArt = NewSprite();
@@ -348,16 +352,16 @@ namespace APISharedTests
                 Assert.AreSame(vanilla, tile.tileImage);
             }
             Assert.AreEqual(1, world.VanillaReads, "A failed read is not repeated within the retry window.");
-            Assert.AreEqual(1, world.Warnings.Count(w => w.Contains("Vanilla sprites unreadable")));
+            Assert.AreEqual(1, world.Warnings.Count(w => w.Contains("Sprite index unavailable")));
             Assert.AreEqual(0, world.Warnings.Count(w => w.Contains("Paint callback")), "The failure does not escape into the callback.");
 
-            world.Frame += 30;
             world.ThrowVanilla = false;
+            service.RefreshSprites();
             GameMapTile later = TileAt(100, 100);
             Visible(later, 8, 676, TileVanillaThrow);
             Assert.AreEqual(2, world.VanillaReads);
-            Assert.AreSame(abbotArt, later.tileImage, "After the retry window the index is built.");
-            Assert.AreEqual(1, world.Warnings.Count(w => w.Contains("Vanilla sprites unreadable")));
+            Assert.AreSame(abbotArt, later.tileImage, "The scheduled refresh makes the frame available.");
+            Assert.AreEqual(1, world.Warnings.Count(w => w.Contains("Sprite index unavailable")));
         }
 
         [TestMethod]
@@ -520,7 +524,7 @@ namespace APISharedTests
             Sprite vanilla = world.AddVanilla(54, 33);
             world.Lords[2] = new LordIdentity("", "SK_ABBOT", 0, LordCulture.European, true);
             LordGraphicVariantService service = NewService(world);
-            Assert.IsTrue(service.TryRegister("owner.mod", Package("abbot", Ai("SK_ABBOT"), (54, 33, NewSprite())), out string reason), reason);
+            Assert.IsTrue(service.TryRegister("owner.mod", Package("abbot", Ai("SK_ABBOT"), 3, (54, 33, NewSprite())), out string reason), reason);
             LordTilemapCoordinates.ToTilemap(300, 300, 400, 0, out int tx, out int ty);
 
             paintBodyInWall = true;
@@ -598,7 +602,7 @@ namespace APISharedTests
             world.Lords[2] = new LordIdentity("", "SK_ABBOT", 0, LordCulture.European, true);
             world.Buildings[(100, 100)] = 2;
             LordGraphicVariantService service = NewService(world);
-            Assert.IsTrue(service.TryRegister("owner.mod", Package("abbot", Ai("SK_ABBOT"), (8, 676, abbotArt)), out string reason), reason);
+            Assert.IsTrue(service.TryRegister("owner.mod", Package("abbot", Ai("SK_ABBOT"), 3, (8, 676, abbotArt)), out string reason), reason);
             GameMapTile owned = TileAt(100, 100), fallback = TileAt(102, 100), plain = TileAt(100, 100), far = TileAt(200, 200);
             void Run(int count)
             {
@@ -633,36 +637,56 @@ namespace APISharedTests
         }
 
         [TestMethod]
-        public void FolderPlanSkipsUnitGroupWithoutMaskAndUnknownGroups()
+        public void PerPackageOptInAndPriorityPreserveUnknownSpritesAndClaims()
         {
-            string root = Path.Combine(Path.GetTempPath(), "LordVariantPlan_" + Guid.NewGuid().ToString("N"));
-            try
+            var world = new FakeWorld { Tile = new PaintRegistry<TileGraphicPaint>("fixture", () => null) };
+            Sprite vanilla = world.AddVanilla(8, 676);
+            Sprite extender = NewSprite(), foreign = NewSprite(), background = NewSprite(), winner = NewSprite();
+            world.ExtenderSlots[extender] = (8, 676);
+            world.Lords[2] = new LordIdentity("", "SK_ABBOT", 0, LordCulture.European, true);
+            world.Buildings[(100, 100)] = 2;
+            var service = NewService(world);
+            var target = TileAt(100, 100);
+            Sprite Paint(Sprite source)
             {
-                string package = Path.Combine(root, "Abbot");
-                foreach (string group in new[] { "tile_churches", "body_swordsman", "body_archer", "no_such_group" })
-                {
-                    Directory.CreateDirectory(Path.Combine(package, group));
-                    File.WriteAllText(Path.Combine(package, group, "atlas.png"), "x");
-                    File.WriteAllText(Path.Combine(package, group, "atlas.json"), "{}");
-                }
-                File.WriteAllText(Path.Combine(package, "body_archer", "atlas_m.png"), "x");
-                File.WriteAllText(Path.Combine(package, "gebaeude.json"), "{\"lord\":\"SK_ABBOT\"}");
-                Directory.CreateDirectory(Path.Combine(root, "NotAPackage"));
-                var groups = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase) { ["tile_churches"] = 8, ["body_swordsman"] = 30, ["body_archer"] = 31 };
-                var notes = new List<string>();
-
-                List<LordVariantPackagePlan> plans = LordVariantPackageFolder.Plan(root, groups, notes.Add);
-
-                Assert.AreEqual(1, plans.Count);
-                Assert.AreEqual("Abbot", plans[0].Name);
-                CollectionAssert.AreEqual(new[] { "SK_ABBOT" }, plans[0].Selector.AiLords.ToArray());
-                CollectionAssert.AreEqual(new[] { "body_archer", "tile_churches" }, plans[0].Groups.Select(g => g.Name).ToArray());
-                Assert.IsTrue(plans[0].Groups[0].IsUnit && plans[0].Groups[0].Mask != null);
-                Assert.AreEqual(1, notes.Count(n => n.Contains("body_swordsman") && n.Contains("atlas_m.png")));
-                Assert.AreEqual(1, notes.Count(n => n.Contains("no_such_group")));
-                Assert.AreEqual(2, notes.Count);
+                target.tileImage = source;
+                var entries = world.Tile.ForFile(8);
+                var paint = new TileGraphicPaint(target, 8, 676, 0, entries, TileGraphicPass.VisibleTile);
+                world.Tile.Notify(entries, ref paint);
+                return target.tileImage;
             }
-            finally { try { Directory.Delete(root, true); } catch { } }
+            LordVariantPackage Pack(string id, Sprite sprite, int priority, bool optIn) =>
+                new LordVariantPackage(id, Ai("SK_ABBOT"), new Dictionary<(int, int), Sprite> { [(8, 676)] = sprite },
+                    priority: priority, replaceExtenderOverrides: optIn);
+
+            Assert.IsTrue(service.TryRegister("z.mod", Pack("background", background, 2, false), out string reason), reason);
+            Assert.AreSame(extender, Paint(extender));
+            Assert.AreSame(background, Paint(vanilla));
+            Assert.IsTrue(service.TryRegister("a.mod", Pack("priority", winner, 1, true), out reason), reason);
+            Assert.AreSame(winner, Paint(extender));
+            Assert.AreSame(winner, Paint(vanilla));
+            Assert.AreSame(foreign, Paint(foreign));
+            Assert.IsTrue(world.Tile.TryRegister("other.mod", "claim", (ref TileGraphicPaint paint) => paint.TryClaim(),
+                0, null, false, out reason), reason);
+            Assert.AreSame(extender, Paint(extender));
+        }
+
+        [TestMethod]
+        public void APackageCannotBorrowAnotherPackagesRadius()
+        {
+            var world = new FakeWorld { Tile = new PaintRegistry<TileGraphicPaint>("fixture", () => null) };
+            Sprite source = world.AddVanilla(8, 676);
+            world.Lords[2] = new LordIdentity("", "SK_ABBOT", 0, LordCulture.European, true);
+            world.Buildings[(100, 100)] = 2;
+            var service = NewService(world);
+            Assert.IsTrue(service.TryRegister("a.mod", Package("short", Ai("SK_ABBOT"), 1, (8, 676, NewSprite())), out string reason), reason);
+            Assert.IsTrue(service.TryRegister("b.mod", Package("long", Ai("SK_ABBOT"), 6, (8, 677, NewSprite())), out reason), reason);
+            var tile = TileAt(103, 100);
+            tile.tileImage = source;
+            var entries = world.Tile.ForFile(8);
+            var paint = new TileGraphicPaint(tile, 8, 676, 0, entries, TileGraphicPass.VisibleTile);
+            world.Tile.Notify(entries, ref paint);
+            Assert.AreSame(source, tile.tileImage);
         }
 
         private sealed class FakeWorld : ILordVariantWorld
@@ -729,15 +753,34 @@ namespace APISharedTests
             }
             public bool TryGetTilemapView(out int tilemapSize, out int quarterTurns) { tilemapSize = TilemapSize; quarterTurns = QuarterTurns; return true; }
             public int UnitOwner(int unitId) => UnitOwners.TryGetValue(unitId, out int owner) ? owner : -1;
-            public bool VisitVanillaSprites(int file, Action<Sprite, int> visit)
+            private object indexedSource;
+            public bool RefreshSpriteIndex()
             {
+                if (ReferenceEquals(indexedSource, SourceToken)) return true;
                 VanillaReads++;
                 if (ThrowVanilla) throw new MissingFieldException("spriteLoader", "gmSprites");
-                foreach (KeyValuePair<(int file, int image), Sprite> entry in Vanilla)
-                    if (entry.Key.file == file) visit(entry.Value, entry.Key.image);
+                indexedSource = SourceToken;
                 return true;
             }
-            public void GetVanillaSources(int file, out object main, out object alternate) { main = SourceToken; alternate = null; }
+            public bool TryIdentifySprite(Sprite sprite, int file, out int realSlot, out bool extenderOverride)
+            {
+                extenderOverride = ExtenderSlots.TryGetValue(sprite, out var slot) && slot.file == file;
+                if (extenderOverride) { realSlot = slot.image; return true; }
+                foreach (var entry in Vanilla)
+                    if (entry.Key.file == file && ReferenceEquals(entry.Value, sprite)) { realSlot = entry.Key.image; return true; }
+                realSlot = -1;
+                return false;
+            }
+            internal readonly Dictionary<Sprite, (int file, int image)> ExtenderSlots =
+                new Dictionary<Sprite, (int file, int image)>(LordVariantReferenceComparer<Sprite>.Instance);
+            public bool TryResolveSpriteSlot(int file, string frame, out int realSlot) { realSlot = -1; return false; }
+            public Material GetMaterial(SpriteRenderer renderer) => MaterialOf(renderer);
+            public Color GetColour(SpriteRenderer renderer) => default;
+            public void SetColour(SpriteRenderer renderer, Color colour) {}
+            public bool TryGetVariantColour(int file, int colour, int transparency, bool teamColour, out Color result)
+            { result = default; return true; }
+            public bool TryGetLayerMaterial(int file, out Material material)
+            { material = Materials[0]; return true; }
             public bool IsUnitFile(int file) => UnitFiles.Contains(file);
             public bool IsTileFile(int file) => !UnitFiles.Contains(file) && file != 54 && file != 40;
             public IReadOnlyDictionary<string, int> GroupFiles() => new Dictionary<string, int>();

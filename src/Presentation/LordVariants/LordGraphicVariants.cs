@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Collections.ObjectModel;
 using UnityEngine;
 
 namespace APIShared.Presentation
@@ -16,25 +17,29 @@ namespace APIShared.Presentation
         /// <summary>Creates a package.</summary>
         /// <param name="name">Package name, unique per owner GUID; used in diagnostics.</param>
         /// <param name="selector">Which players the package applies to.</param>
-        /// <param name="sprites">Replacement sprites keyed by sprite file (GM number) and vanilla image. The image is the
-        /// number in the vanilla sprite's name (as in Script Extender atlas frame names such as
-        /// <c>tile_churches 676</c>), not necessarily the index passed to <c>spriteLoader.GetGMSprite</c>; the service
-        /// maps names to the game's sprites. The normal and the alternate vanilla frame of an image both receive the sprite.</param>
+        /// <param name="sprites">Replacement sprites keyed by GM file and actual table slot.</param>
         /// <param name="teamMasks">Optional team-colour masks per sprite file, laid out like the atlas of that file's
         /// sprites. Unit sprites are used only for files with a mask.</param>
         /// <param name="ownerRadius">Ring radius in tiles, 0..10, within which a tile without a building of its own
         /// (walls, fill-ins, ground) still belongs to the nearest building owner; 0 disables that fallback.</param>
+        /// <param name="priority">Lower values win within the same selector stage.</param>
+        /// <param name="replaceExtenderOverrides">Allow replacement of confirmed Script Extender overrides.</param>
+        /// <param name="resolveOwner">Optional Unity-thread resolver for tiles without a direct owner. Return a one-based player ID or 0.</param>
         /// <exception cref="ArgumentNullException"><paramref name="name"/> or <paramref name="selector"/> is null.</exception>
         /// <exception cref="ArgumentOutOfRangeException"><paramref name="ownerRadius"/> is outside 0..10.</exception>
         public LordVariantPackage(string name, LordVariantSelector selector,
             IReadOnlyDictionary<(int file, int image), Sprite> sprites,
-            IReadOnlyDictionary<int, Texture2D> teamMasks = null, int ownerRadius = 3)
+            IReadOnlyDictionary<int, Texture2D> teamMasks = null, int ownerRadius = 0,
+            int priority = 0, bool replaceExtenderOverrides = false, Func<int, int, int> resolveOwner = null)
         {
             Name = name ?? throw new ArgumentNullException(nameof(name));
             Selector = selector ?? throw new ArgumentNullException(nameof(selector));
             if (ownerRadius < 0 || ownerRadius > LordVariantManifest.MaxOwnerRadius)
                 throw new ArgumentOutOfRangeException(nameof(ownerRadius), ownerRadius, "The owner radius must be 0 to " + LordVariantManifest.MaxOwnerRadius + ".");
             OwnerRadius = ownerRadius;
+            Priority = priority;
+            ReplaceExtenderOverrides = replaceExtenderOverrides;
+            ResolveOwner = resolveOwner;
             var copy = new Dictionary<(int file, int image), Sprite>();
             if (sprites != null)
                 foreach (KeyValuePair<(int file, int image), Sprite> entry in sprites)
@@ -43,20 +48,37 @@ namespace APIShared.Presentation
             if (teamMasks != null)
                 foreach (KeyValuePair<int, Texture2D> entry in teamMasks)
                     if (!ReferenceEquals(entry.Value, null)) masks[entry.Key] = entry.Value;
-            Sprites = copy;
-            TeamMasks = masks;
+            Sprites = new ReadOnlyDictionary<(int file, int image), Sprite>(copy);
+            TeamMasks = new ReadOnlyDictionary<int, Texture2D>(masks);
         }
+
+        internal LordVariantPackage(string name, LordVariantSelector selector,
+            IReadOnlyDictionary<(int file, string frame), Sprite> atlasSprites,
+            IReadOnlyDictionary<int, Texture2D> teamMasks, int ownerRadius, int priority, bool replaceExtenderOverrides)
+            : this(name, selector, (IReadOnlyDictionary<(int file, int image), Sprite>)null, teamMasks,
+                ownerRadius, priority, replaceExtenderOverrides)
+        {
+            AtlasSprites = atlasSprites;
+        }
+
+        internal IReadOnlyDictionary<(int file, string frame), Sprite> AtlasSprites { get; }
 
         /// <summary>Package name, unique per owner GUID.</summary>
         public string Name { get; }
         /// <summary>Which players the package applies to.</summary>
         public LordVariantSelector Selector { get; }
-        /// <summary>Replacement sprites keyed by sprite file (GM number) and the vanilla image number in the sprite's name.</summary>
+        /// <summary>Replacement sprites keyed by sprite file (GM number) and the actual image slot.</summary>
         public IReadOnlyDictionary<(int file, int image), Sprite> Sprites { get; }
         /// <summary>Team-colour masks per sprite file; required for unit sprites.</summary>
         public IReadOnlyDictionary<int, Texture2D> TeamMasks { get; }
-        /// <summary>Ring radius in tiles (0..10, default 3) of the owner fallback for tiles without a building.</summary>
+        /// <summary>Ring radius in tiles (0..10, default 0) of the owner fallback for tiles without a building.</summary>
         public int OwnerRadius { get; }
+        /// <summary>Ascending priority within the same selector stage.</summary>
+        public int Priority { get; }
+        /// <summary>Whether confirmed Script Extender overrides may be replaced.</summary>
+        public bool ReplaceExtenderOverrides { get; }
+        /// <summary>Optional replacement for nearest-owner search. Runs synchronously on Unity while painting.</summary>
+        public Func<int, int, int> ResolveOwner { get; }
     }
 
     /// <summary>
@@ -66,16 +88,12 @@ namespace APIShared.Presentation
     /// <remarks>
     /// <para><b>Selection.</b> Per player, matching packages are tried in this order: custom lord name; AI lord (only
     /// without a custom name); lord graphics type (AI only); culture; all AI players (humans only with
-    /// <see cref="LordVariantSelector.IncludeHumans"/>). Within a stage, registration order counts. For each painted
-    /// image the first package with a variant wins. Choices are cached per mission.</para>
-    /// <para><b>Owners.</b> Tiles, chevrons, building animations and wall fill-ins belong to the owner of the building
-    /// on their game tile; without one, to the nearest building owner on rings 1..r around it, where r is the largest
-    /// <see cref="LordVariantPackage.OwnerRadius"/> among that owner's active packages. Units belong to their
-    /// controlling player.</para>
-    /// <para><b>Paint rules.</b> The service replaces only what is still a vanilla sprite (an earlier change wins),
-    /// claims first, registers at <see cref="PaintOrder"/>, leaves construction reference tiles alone and never changes
-    /// simulation state. Unit sprites are drawn with a team-colour material built from the package's mask; unit
-    /// files without a mask are skipped with one warning. Failures leave the vanilla image and are logged once per site.</para>
+    /// <see cref="LordVariantSelector.IncludeHumans"/>). Within a stage packages sort by priority, then ordinal owner GUID and package name.
+    /// The first eligible package with a variant for the frame wins.</para>
+    /// <para><b>Owners.</b> Direct building or controlling unit owners take precedence. A package can opt into a
+    /// bounded nearest-owner search or provide a resolver for tiles without a building owner.</para>
+    /// <para><b>Paint rules.</b> Vanilla and explicitly allowed Script Extender overrides may be replaced when the
+    /// paint is unclaimed. The service leaves construction previews and simulation state untouched.</para>
     /// <para><b>Lifetime.</b> Register during plugin startup on the Unity main thread. Registrations last for the
     /// process; there is no unregistration, but <see cref="TrySetActive"/> switches an owner's packages off and on.</para>
     /// </remarks>
@@ -87,7 +105,7 @@ namespace APIShared.Presentation
 
         /// <summary>
         /// Loads and registers lord variant packages from a folder: the folder itself when it contains
-        /// <c>package.json</c> (or the legacy <c>gebaeude.json</c>), otherwise each subfolder that does. A package holds
+        /// <c>package.json</c>, otherwise each subfolder that does. A package holds
         /// one subfolder per graphics group, named like the Script Extender's groups (e.g. <c>tile_churches</c>), with
         /// <c>atlas.png</c>, <c>atlas.json</c> and optionally the team-colour mask <c>atlas_m.png</c>. Unit groups
         /// (<c>body_*</c>) without a mask are skipped with a warning. Unity main thread only.

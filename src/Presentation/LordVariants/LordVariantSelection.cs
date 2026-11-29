@@ -16,26 +16,26 @@ namespace APIShared.Presentation
         {
             var result = new List<T>();
             var taken = new bool[packages.Count];
-            bool hasCustom = !string.IsNullOrEmpty(who.CustomLord);
             for (int stage = 0; stage < 5; stage++)
                 for (int i = 0; i < packages.Count; i++)
                 {
                     if (taken[i]) continue;
-                    var s = selector(packages[i]);
-                    bool hit;
-                    switch (stage)
-                    {
-                        case 0: hit = hasCustom && Contains(s.CustomLords, who.CustomLord); break;
-                        case 1: hit = !hasCustom && !string.IsNullOrEmpty(who.AiLord) && Contains(s.AiLords, who.AiLord); break;
-                        case 2: hit = who.IsAi && who.GraphicsType >= 0 && Contains(s.LordGraphicsTypes, who.GraphicsType); break;
-                        case 3: hit = s.Cultures.Count > 0 && who.Culture != LordCulture.Unknown && (who.IsAi || s.IncludeHumans) && Contains(s.Cultures, who.Culture); break;
-                        default: hit = s.AllAi && (who.IsAi || s.IncludeHumans); break;
-                    }
-                    if (!hit) continue;
+                    if (Rank(selector(packages[i]), who) != stage) continue;
                     taken[i] = true;
                     result.Add(packages[i]);
                 }
             return result;
+        }
+
+        internal static int Rank(LordVariantSelector selector, LordIdentity who)
+        {
+            bool hasCustom = !string.IsNullOrEmpty(who.CustomLord);
+            if (hasCustom && Contains(selector.CustomLords, who.CustomLord)) return 0;
+            if (!hasCustom && !string.IsNullOrEmpty(who.AiLord) && Contains(selector.AiLords, who.AiLord)) return 1;
+            if (who.IsAi && who.GraphicsType >= 0 && Contains(selector.LordGraphicsTypes, who.GraphicsType)) return 2;
+            if (!who.IsAi && !selector.IncludeHumans) return int.MaxValue;
+            if (who.Culture != LordCulture.Unknown && Contains(selector.Cultures, who.Culture)) return 3;
+            return selector.AllAi ? 4 : int.MaxValue;
         }
 
         private static bool Contains(IReadOnlyList<string> list, string value)

@@ -4,13 +4,13 @@ using UnityEngine;
 namespace APIShared.Presentation
 {
     // The paint callbacks. Each returns early when the paint is claimed, no package is registered or the drawn
-    // sprite is not a vanilla sprite with a variant; only then is the owner resolved. Every callback claims before
+    // sprite has no eligible source frame; only then is the owner resolved. Every callback claims before
     // it writes, changes presentation only and never lets an exception escape into the broker.
     internal sealed partial class LordGraphicVariantService
     {
         private bool Prepare()
         {
-            if (packages.Length == 0) return false;
+            if (!spriteIndexReady || (!activePackages && layerRenderers.Count == 0)) return false;
             Sync();
             return true;
         }
@@ -18,15 +18,14 @@ namespace APIShared.Presentation
         // Building and ground tiles: visible paints only; the construction reference keeps the vanilla sprite.
         internal void OnTile(ref TileGraphicPaint paint)
         {
-            if (paint.Pass != TileGraphicPass.VisibleTile || paint.IsClaimed) return;
+            if (!activePackages || paint.Pass != TileGraphicPass.VisibleTile || paint.IsClaimed) return;
             GameMapTile tile = paint.Tile;
             if (ReferenceEquals(tile, null)) return;
             try
             {
                 if (!Prepare()) return;
-                long key = VanillaKey(tile.tileImage, paint.File);
-                if (key < 0) return;
-                Sprite variant = Pick(OwnerAt(tile.gameMapX, tile.gameMapY), key, false, out _);
+                if (!TryGetFrame(tile.tileImage, paint.File, out long key, out bool extenderOverride)) return;
+                Sprite variant = PickAt(tile.gameMapX, tile.gameMapY, key, extenderOverride, out _);
                 if (ReferenceEquals(variant, null) || !paint.TryClaim()) return;
                 tile.tileImage = variant;
             }
@@ -35,15 +34,14 @@ namespace APIShared.Presentation
 
         internal void OnChevron(ref ChevronPaint paint)
         {
-            if (paint.IsClaimed) return;
+            if (!activePackages || paint.IsClaimed) return;
             GameMapTile tile = paint.Tile;
             if (ReferenceEquals(tile, null)) return;
             try
             {
                 if (!Prepare()) return;
-                long key = VanillaKey(paint.NativeResult, paint.File);
-                if (key < 0) return;
-                Sprite variant = Pick(OwnerAt(tile.gameMapX, tile.gameMapY), key, false, out _);
+                if (!TryGetFrame(paint.NativeResult, paint.File, out long key, out bool extenderOverride)) return;
+                Sprite variant = PickAt(tile.gameMapX, tile.gameMapY, key, extenderOverride, out _);
                 if (!ReferenceEquals(variant, null)) paint.TryReplace(variant);
             }
             catch (Exception error) { Failed(FailedChevron, "chevron", error); }
@@ -65,42 +63,63 @@ namespace APIShared.Presentation
                     {
                         // Another registration owns this repaint: forget the renderer so the layer callback
                         // cannot replace over that claim later.
-                        if (paint.IsClaimed) Forget(LayerId(scope.Layer, scope.ObjectId), renderer);
-                        else Remember(scope, renderer, paint.File);
+                        if (paint.IsClaimed) RememberClaim(scope.Layer, scope.ObjectId, scope.Image, renderer);
+                        else Remember(scope.Layer, scope.ObjectId, scope.Image, renderer, paint.File);
                     }
                     return;
                 }
-                if (paint.IsClaimed) return;
-                if (!units.TryGet(renderer, out int unitId)) return;
-                long key = VanillaKey(world.GetSprite(renderer), paint.File);
-                if (key < 0) return;
-                Sprite variant = Pick(world.UnitOwner(unitId), key, true, out LordVariantEntry chosen);
+                if (!activePackages || paint.IsClaimed || !units.TryGet(renderer, out int unitId)) return;
+                if (!TryGetFrame(world.GetSprite(renderer), paint.File, out long key, out bool extenderOverride)) return;
+                Sprite variant = Pick(world.UnitOwner(unitId), key, true, extenderOverride, out LordVariantEntry chosen);
                 if (ReferenceEquals(variant, null)) return;
                 Material[] materials = MaterialsFor(chosen, paint.File);
-                if (materials == null || !paint.TryClaim()) return;
+                if (materials == null) return;
+                Color colour = default;
+                if (extenderOverride && !world.TryGetVariantColour(paint.File, paint.Colour, paint.Transparency, true, out colour)) return;
+                if (!paint.TryClaim()) return;
                 world.SetSprite(renderer, variant);
                 world.SetMaterial(renderer, materials[Math.Min(ChopIndex(paint.ChopFeet), materials.Length - 1)]);
+                if (extenderOverride) world.SetColour(renderer, colour);
             }
             catch (Exception error) { Failed(FailedBody, "body", error); }
         }
 
-        private void Remember(PaintLayerScope scope, SpriteRenderer renderer, int file)
+        private void Remember(PaintLayer layer, int objectId, int image, SpriteRenderer renderer, int file)
         {
-            long id = LayerId(scope.Layer, scope.ObjectId);
+            long id = LayerId(layer, objectId);
             Sprite current = world.GetSprite(renderer);
-            long key = VanillaKey(current, file);
+            bool valid = TryGetFrame(current, file, out long key, out bool extenderOverride);
             if (layerByRenderer.TryGetValue(renderer, out long previous) && previous != id) layerRenderers.Remove(previous);
-            if (key < 0) { Forget(id, renderer); return; }
+            if (!valid) { Forget(id, renderer); return; }
+            if (layerRenderers.TryGetValue(id, out LayerEntry replaced) && !ReferenceEquals(replaced.Renderer, renderer))
+                layerByRenderer.Remove(replaced.Renderer);
+            StoreLayer(id, new LayerEntry
+            {
+                Renderer = renderer, Source = current, Key = key, ExtenderOverride = extenderOverride,
+                Image = image, RetryAt = int.MinValue
+            });
+        }
+
+        private void RememberClaim(PaintLayer layer, int objectId, int image, SpriteRenderer renderer)
+        {
+            long id = LayerId(layer, objectId);
+            if (ReferenceEquals(renderer, null) && layerRenderers.TryGetValue(id, out LayerEntry existing))
+                renderer = existing.Renderer;
+            if (ReferenceEquals(renderer, null)) return;
+            if (layerByRenderer.TryGetValue(renderer, out long previous) && previous != id) layerRenderers.Remove(previous);
+            if (layerRenderers.TryGetValue(id, out LayerEntry replaced)) layerByRenderer.Remove(replaced.Renderer);
+            StoreLayer(id, new LayerEntry { Renderer = renderer, Image = image, Blocked = true });
+        }
+
+        private void StoreLayer(long id, LayerEntry entry)
+        {
             if (layerRenderers.Count >= MaxLayerEntries && !layerRenderers.ContainsKey(id))
             {
                 layerRenderers.Clear();
                 layerByRenderer.Clear();
             }
-            if (layerRenderers.TryGetValue(id, out LayerEntry replaced) && !ReferenceEquals(replaced.Renderer, renderer))
-                layerByRenderer.Remove(replaced.Renderer);
-            // A (re)paint starts unresolved; the layer callback resolves it once.
-            layerRenderers[id] = new LayerEntry { Renderer = renderer, Vanilla = current, Key = key, Image = scope.Image, RetryAt = int.MinValue };
-            layerByRenderer[renderer] = id;
+            layerRenderers[id] = entry;
+            layerByRenderer[entry.Renderer] = id;
         }
 
         private void Forget(long id, SpriteRenderer renderer)
@@ -109,33 +128,99 @@ namespace APIShared.Presentation
             layerByRenderer.Remove(renderer);
         }
 
-        // After the update: X/Y are tilemap coordinates of the current view rotation; invert them to the game tile.
-        // A resolution without a variant (no owner, foreign lord, incomplete identity) is not repeated for the same
-        // position until LordIdentityReader.RetryFrames frames have passed; a repaint (Remember) or a mission
-        // boundary or new registration (Sync clears the entries or the version differs) resolves again.
+        // Vanilla can update position without resetting the SpriteRenderer when the GM slot stays unchanged.
+        // Preserve the source pair while this service owns the replacement, including across activation changes.
         internal void OnLayer(ref LayerPaint paint)
         {
-            if (paint.IsClaimed) return;
             try
             {
                 if (!Prepare()) return;
-                long id = LayerId(paint.Layer, paint.ObjectId);
-                if (!layerRenderers.TryGetValue(id, out LayerEntry entry) || entry.Image != paint.Image) return;
-                int frame = now();
-                if (entry.Version == seenVersion && entry.X == paint.X && entry.Y == paint.Y && frame < entry.RetryAt) return;
-                if (!ReferenceEquals(world.GetSprite(entry.Renderer), entry.Vanilla)) return;
-                if (!world.TryGetTilemapView(out int size, out int quarterTurns)) return;
-                LordTilemapCoordinates.ToGameTile(paint.X, paint.Y, size, quarterTurns, out int gameX, out int gameY);
-                Sprite variant = Pick(OwnerAt(gameX, gameY), entry.Key, false, out _);
-                if (ReferenceEquals(variant, null))
+                if (paint.IsClaimed)
                 {
-                    entry.Version = seenVersion; entry.X = paint.X; entry.Y = paint.Y;
-                    entry.RetryAt = frame + LordIdentityReader.RetryFrames;
-                    layerRenderers[id] = entry;
+                    RememberClaim(paint.Layer, paint.ObjectId, paint.Image, paint.Renderer);
                     return;
                 }
-                if (!paint.TryClaim()) return;
-                world.SetSprite(entry.Renderer, variant);
+                long id = LayerId(paint.Layer, paint.ObjectId);
+                SpriteRenderer renderer = paint.Renderer;
+                if (!layerRenderers.TryGetValue(id, out LayerEntry entry) || entry.Image != paint.Image ||
+                    (!ReferenceEquals(renderer, null) && !ReferenceEquals(renderer, entry.Renderer)))
+                {
+                    if (ReferenceEquals(renderer, null) || !activePackages) return;
+                    Remember(paint.Layer, paint.ObjectId, paint.Image, renderer, paint.File);
+                    if (!layerRenderers.TryGetValue(id, out entry)) return;
+                }
+
+                if (entry.Blocked) return;
+                Sprite current = world.GetSprite(entry.Renderer);
+                bool applied = !ReferenceEquals(entry.Applied, null) && ReferenceEquals(current, entry.Applied);
+                if (!applied && !ReferenceEquals(current, entry.Source)) return;
+                int frame = now();
+                if (applied && (!ReferenceEquals(world.GetMaterial(entry.Renderer), entry.AppliedMaterial) ||
+                    (entry.HasAppliedColour && !world.GetColour(entry.Renderer).Equals(entry.AppliedColour)))) return;
+                if (entry.Version == seenVersion && entry.X == paint.X && entry.Y == paint.Y && frame < entry.RetryAt)
+                {
+                    if (applied) paint.TryClaim();
+                    return;
+                }
+
+                Sprite variant = null;
+                Material material = null;
+                Color colour = default;
+                bool setColour = false;
+                if (activePackages && world.TryGetTilemapView(out int size, out int quarterTurns))
+                {
+                    LordTilemapCoordinates.ToGameTile(paint.X, paint.Y, size, quarterTurns, out int gameX, out int gameY);
+                    variant = PickAt(gameX, gameY, entry.Key, entry.ExtenderOverride, out LordVariantEntry chosen);
+                    if (!ReferenceEquals(variant, null))
+                    {
+                        material = applied ? entry.SourceMaterial : world.GetMaterial(entry.Renderer);
+                        bool teamColour = chosen.Package.TeamMasks.ContainsKey(paint.File);
+                        if (teamColour)
+                        {
+                            Material[] materials = MaterialsFor(chosen, paint.File);
+                            if (materials == null) variant = null;
+                            else material = materials[0];
+                        }
+                        else if (!world.TryGetLayerMaterial(paint.File, out material))
+                            variant = null;
+                        if (!ReferenceEquals(variant, null) && entry.ExtenderOverride)
+                        {
+                            setColour = world.TryGetVariantColour(paint.File, paint.Colour, paint.Transparency, teamColour, out colour);
+                            if (!setColour) variant = null;
+                        }
+                    }
+                }
+                if (!ReferenceEquals(variant, null) || applied)
+                {
+                    if (!paint.TryClaim()) return;
+                    if (ReferenceEquals(variant, null))
+                    {
+                        world.SetSprite(entry.Renderer, entry.Source);
+                        world.SetMaterial(entry.Renderer, entry.SourceMaterial);
+                        if (entry.HasAppliedColour) world.SetColour(entry.Renderer, entry.SourceColour);
+                        entry.Applied = null;
+                    }
+                    else
+                    {
+                        if (!applied)
+                        {
+                            entry.SourceMaterial = world.GetMaterial(entry.Renderer);
+                            entry.SourceColour = world.GetColour(entry.Renderer);
+                        }
+                        world.SetSprite(entry.Renderer, variant);
+                        if (!ReferenceEquals(material, entry.SourceMaterial) || applied) world.SetMaterial(entry.Renderer, material);
+                        if (setColour) world.SetColour(entry.Renderer, colour);
+                        entry.Applied = variant;
+                        entry.AppliedMaterial = material;
+                        entry.AppliedColour = colour;
+                        entry.HasAppliedColour = setColour;
+                    }
+                }
+                entry.Version = seenVersion;
+                entry.X = paint.X;
+                entry.Y = paint.Y;
+                entry.RetryAt = frame + LordIdentityReader.RetryFrames;
+                layerRenderers[id] = entry;
             }
             catch (Exception error) { Failed(FailedLayer, "layer", error); }
         }
@@ -148,7 +233,7 @@ namespace APIShared.Presentation
         {
             if ((failedSites & site) != 0) return;
             failedSites |= site;
-            WarnOnce("callback:" + name, "Paint callback " + name + " failed; the vanilla image stays: " + error);
+            WarnOnce("callback:" + name, "Paint callback " + name + " failed: " + error);
         }
     }
 }

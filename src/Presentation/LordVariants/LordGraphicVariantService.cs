@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Threading;
+using APIShared.Internal;
 using BepInEx.Logging;
 using UnityEngine;
 
@@ -38,9 +39,8 @@ namespace APIShared.Presentation
     internal sealed partial class LordGraphicVariantService
     {
         internal const int MaxLayerEntries = 65536;
-        private const int VanillaRetryFrames = 30;
+        private static readonly TimeSpan SpriteReadRetry = TimeSpan.FromMilliseconds(500);
         private static readonly LordVariantEntry[] NoPackages = new LordVariantEntry[0];
-        private static readonly int[] NoFiles = new int[0];
 
         private static ManualLogSource log;
         private static LordGraphicVariantService instance;
@@ -50,6 +50,10 @@ namespace APIShared.Presentation
         private readonly LordIdentityReader identity;
         private readonly Func<int> now;
         private readonly Func<int, int, int> buildingOwnerAt;
+        private readonly bool live;
+        private IUiFrameWorkRegistration refreshWork;
+        private bool spriteIndexReady;
+        private bool activePackages;
 
         // Registration state, under the registration lock.
         private readonly object registration = new object();
@@ -60,7 +64,6 @@ namespace APIShared.Presentation
 
         // Published by registration, read by paints.
         private volatile LordVariantEntry[] packages = NoPackages;
-        private volatile int[] files = NoFiles;
         private volatile int packagesVersion;
         private int generation;
         // Largest owner radius of the active packages: how far the ring search looks at most.
@@ -68,12 +71,7 @@ namespace APIShared.Presentation
 
         // Main-thread paint state.
         private int seenGeneration, seenVersion;
-        private readonly Dictionary<Sprite, long> vanilla = new Dictionary<Sprite, long>(LordVariantReferenceComparer<Sprite>.Instance);
-        private readonly HashSet<int> vanillaFiles = new HashSet<int>();
-        private bool vanillaReady;
-        private int vanillaRetryAt = int.MinValue;
-        // The loader arrays each indexed file was read from; a mission boundary keeps the index while they stay the same.
-        private readonly Dictionary<int, VanillaSource> vanillaSources = new Dictionary<int, VanillaSource>();
+        private readonly HashSet<long> wantedFrames = new HashSet<long>();
         private readonly Dictionary<int, OrderCache> orders = new Dictionary<int, OrderCache>();
         private readonly Dictionary<long, LayerEntry> layerRenderers = new Dictionary<long, LayerEntry>();
         private readonly Dictionary<SpriteRenderer, long> layerByRenderer = new Dictionary<SpriteRenderer, long>(LordVariantReferenceComparer<SpriteRenderer>.Instance);
@@ -82,15 +80,22 @@ namespace APIShared.Presentation
         private readonly object warnGate = new object();
         private readonly HashSet<string> warned = new HashSet<string>(StringComparer.Ordinal);
 
-        // Order: the player's active packages in selection order; Radius: the largest owner radius among them.
-        private struct OrderCache { public LordIdentity Who; public LordVariantEntry[] Order; public int Radius; }
-        private struct VanillaSource { public object Main, Alternate; }
-        // RetryAt/Version/X/Y cache a resolution without a variant (OnLayer).
-        private struct LayerEntry { public SpriteRenderer Renderer; public Sprite Vanilla; public long Key; public int Image, RetryAt, Version, X, Y; }
+        private struct OrderCache { public LordIdentity Who; public LordVariantEntry[] Order; }
+        private struct LayerEntry
+        {
+            public SpriteRenderer Renderer;
+            public Sprite Source, Applied;
+            public Material SourceMaterial, AppliedMaterial;
+            public Color SourceColour, AppliedColour;
+            public long Key;
+            public bool ExtenderOverride, HasAppliedColour, Blocked;
+            public int Image, RetryAt, Version, X, Y;
+        }
 
         internal LordGraphicVariantService(ILordVariantWorld world, LordIdentitySources sources = null, Func<int> now = null)
         {
             this.world = world ?? throw new ArgumentNullException(nameof(world));
+            live = world is LordVariantGameWorld;
             this.now = now ?? (() => Time.frameCount);
             identity = new LordIdentityReader(sources, message => WarnOnce("identity:" + message, message), this.now);
             buildingOwnerAt = world.BuildingOwnerAt;
@@ -127,6 +132,7 @@ namespace APIShared.Presentation
         internal bool TryRegister(string ownerGuid, LordVariantPackage package, out string reason)
         {
             if (string.IsNullOrWhiteSpace(ownerGuid)) { reason = "Owner GUID is required."; return false; }
+            if (live && !UnityMainThreadDispatch.IsMainThread) { reason = "Register graphics packages on Unity."; return false; }
             if (package == null) { reason = "A package is required."; return false; }
             lock (registration)
             {
@@ -134,10 +140,14 @@ namespace APIShared.Presentation
                     if (existing.Owner == ownerGuid && existing.Package.Name == package.Name)
                     { reason = "This owner already registered a package named \"" + package.Name + "\"."; return false; }
                 LordVariantEntry entry = Index(ownerGuid, package);
-                if (entry.Sprites.Count == 0)
+                if (entry.Files.Count == 0)
                 { reason = "Package \"" + package.Name + "\" has no usable sprites."; return false; }
                 if (!started)
                 {
+                    if (live && refreshWork == null &&
+                        !ApiShared.ForMod(APISharedPlugin.PluginGuid).Ui.TryRegisterBeforeRender(
+                            "lord-variant-sprite-index", RefreshSprites, out refreshWork, out reason))
+                        return false;
                     string lifecycle = world.ObserveMissions(OnMissionBoundary);
                     if (lifecycle != null) { reason = "Lord graphic variants need the mission lifecycle: " + lifecycle; return false; }
                     started = true;
@@ -158,13 +168,12 @@ namespace APIShared.Presentation
                     else WarnOnce("unit-visuals", "Unit visual events unavailable; unit sprites stay vanilla: " + visuals);
                 }
                 var all = new List<LordVariantEntry>(packages) { entry };
-                var union = new SortedSet<int>(files);
-                union.UnionWith(entry.Files);
-                files = new List<int>(union).ToArray();
+                all.Sort(Compare);
                 packages = all.ToArray();
-                searchRadius = ActiveSearchRadius();
+                RefreshActivation();
                 packagesVersion++;
             }
+            RefreshSprites();
             reason = string.Empty;
             return true;
         }
@@ -174,6 +183,7 @@ namespace APIShared.Presentation
         internal bool TrySetActive(string ownerGuid, bool active, out string reason)
         {
             if (string.IsNullOrWhiteSpace(ownerGuid)) { reason = "Owner GUID is required."; return false; }
+            if (live && !UnityMainThreadDispatch.IsMainThread) { reason = "Register graphics packages on Unity."; return false; }
             lock (registration)
             {
                 bool found = false;
@@ -186,20 +196,32 @@ namespace APIShared.Presentation
                 if (!found) { reason = "No lord variant package is registered for \"" + ownerGuid + "\"."; return false; }
                 if (active) inactiveOwners.Remove(ownerGuid);
                 else inactiveOwners.Add(ownerGuid);
-                searchRadius = ActiveSearchRadius();
+                RefreshActivation();
                 packagesVersion++;
             }
             reason = string.Empty;
             return true;
         }
 
-        // Under the registration lock.
-        private int ActiveSearchRadius()
+        private static int Compare(LordVariantEntry left, LordVariantEntry right)
         {
-            int radius = 0;
+            int result = left.Package.Priority.CompareTo(right.Package.Priority);
+            if (result == 0) result = StringComparer.Ordinal.Compare(left.Owner, right.Owner);
+            return result != 0 ? result : StringComparer.Ordinal.Compare(left.Package.Name, right.Package.Name);
+        }
+
+        // Under the registration lock.
+        private void RefreshActivation()
+        {
+            activePackages = false;
+            searchRadius = 0;
             foreach (LordVariantEntry entry in packages)
-                if (entry.Active && entry.Package.OwnerRadius > radius) radius = entry.Package.OwnerRadius;
-            return radius;
+            {
+                if (!entry.Active) continue;
+                activePackages = true;
+                if (entry.Package.ResolveOwner == null && entry.Package.OwnerRadius > searchRadius)
+                    searchRadius = entry.Package.OwnerRadius;
+            }
         }
 
         private bool HasTileFiles(LordVariantEntry entry)
@@ -216,14 +238,15 @@ namespace APIShared.Presentation
             var entry = new LordVariantEntry(owner, package);
             var skippedUnits = new SortedSet<int>();
             bool outOfRange = false;
-            foreach (KeyValuePair<(int file, int image), Sprite> sprite in package.Sprites)
+            void AddFile(int file)
             {
-                int file = sprite.Key.file;
-                if ((uint)file >= PaintRegistry<BodySpritePaint>.FileTableSize) { outOfRange = true; continue; }
-                if (!package.TeamMasks.ContainsKey(file) && world.IsUnitFile(file)) { skippedUnits.Add(file); continue; }
-                entry.Sprites[Key(file, sprite.Key.image)] = sprite.Value;
+                if ((uint)file >= PaintRegistry<BodySpritePaint>.FileTableSize) { outOfRange = true; return; }
+                if (!package.TeamMasks.ContainsKey(file) && world.IsUnitFile(file)) { skippedUnits.Add(file); return; }
                 entry.Files.Add(file);
             }
+            foreach (var sprite in package.Sprites) AddFile(sprite.Key.file);
+            if (package.AtlasSprites != null)
+                foreach (var sprite in package.AtlasSprites) AddFile(sprite.Key.file);
             foreach (int file in skippedUnits)
                 WarnOnce("unit-mask:" + entry.Label + ":" + file,
                     "[" + entry.Label + "] unit sprites of file " + file + " skipped: no team-colour mask (atlas_m.png).");
@@ -284,6 +307,8 @@ namespace APIShared.Presentation
         {
             Interlocked.Increment(ref generation);
             identity.Clear();
+            if (live) refreshWork?.Request();
+            else RefreshSprites();
         }
 
         // Applies mission boundaries and new registrations to the main-thread caches.
@@ -297,145 +322,133 @@ namespace APIShared.Presentation
                 layerByRenderer.Clear();
                 units.Clear();
                 seenGeneration = g;
-                // The vanilla index survives a mission boundary while the loader still holds the same sprite arrays.
-                if (!VanillaSourcesUnchanged()) ResetVanilla();
             }
-            if (v != seenVersion)
-            {
-                ResetVanilla();
-                seenVersion = v;
-            }
+            seenVersion = v;
             orders.Clear();
         }
 
-        private void ResetVanilla()
-        {
-            vanilla.Clear();
-            vanillaFiles.Clear();
-            vanillaSources.Clear();
-            vanillaReady = false;
-            vanillaRetryAt = int.MinValue;
-        }
-
-        private bool VanillaSourcesUnchanged()
+        // Called from startup registration or the dormant Unity frame scheduler.
+        // The paint callbacks only read the prebuilt index.
+        internal void RefreshSprites()
         {
             try
             {
-                foreach (KeyValuePair<int, VanillaSource> indexed in vanillaSources)
+                spriteIndexReady = world.RefreshSpriteIndex();
+                if (spriteIndexReady)
                 {
-                    world.GetVanillaSources(indexed.Key, out object main, out object alternate);
-                    if (!ReferenceEquals(main, indexed.Value.Main) || !ReferenceEquals(alternate, indexed.Value.Alternate)) return false;
-                }
-                return true;
-            }
-            catch { return false; }
-        }
-
-        /// <summary>The package key of a sprite that is still a vanilla sprite of <paramref name="file"/> with a variant
-        /// in some package, or -1.</summary>
-        private long VanillaKey(Sprite current, int file)
-        {
-            if (ReferenceEquals(current, null)) return -1;
-            if (!vanillaReady) BuildVanilla();
-            return vanilla.TryGetValue(current, out long key) && FileOf(key) == file ? key : -1;
-        }
-
-        private void BuildVanilla()
-        {
-            int frame = now();
-            if (frame < vanillaRetryAt) return;
-            var wanted = new HashSet<long>();
-            foreach (LordVariantEntry entry in packages)
-                foreach (long key in entry.Sprites.Keys) wanted.Add(key);
-            // Files whose sprites are not loaded yet are retried every VanillaRetryFrames frames; the others are indexed
-            // once and serve paints meanwhile.
-            bool all = true;
-            foreach (int file in files)
-            {
-                if (vanillaFiles.Contains(file)) continue;
-                int f = file;
-                bool ready;
-                object main, alternate;
-                try
-                {
-                    world.GetVanillaSources(f, out main, out alternate);
-                    ready = world.VisitVanillaSprites(f, (sprite, image) =>
+                    wantedFrames.Clear();
+                    foreach (LordVariantEntry entry in packages)
                     {
-                        long key = Key(f, image);
-                        if (!ReferenceEquals(sprite, null) && wanted.Contains(key) && !vanilla.ContainsKey(sprite)) vanilla[sprite] = key;
-                    });
+                        entry.Sprites.Clear();
+                        foreach (var pair in entry.Package.Sprites)
+                            if (entry.Files.Contains(pair.Key.file))
+                                entry.Sprites[Key(pair.Key.file, pair.Key.image)] = pair.Value;
+                        if (entry.Package.AtlasSprites != null)
+                            foreach (var pair in entry.Package.AtlasSprites)
+                            {
+                                if (!entry.Files.Contains(pair.Key.file)) continue;
+                                if (world.TryResolveSpriteSlot(pair.Key.file, pair.Key.frame, out int slot))
+                                    entry.Sprites[Key(pair.Key.file, slot)] = pair.Value;
+                                else WarnOnce("atlas-frame:" + entry.Label + ":" + pair.Key.frame,
+                                    "[" + entry.Label + "] unresolved atlas frame: " + pair.Key.frame);
+                            }
+                        foreach (long key in entry.Sprites.Keys) wantedFrames.Add(key);
+                    }
                 }
-                catch (Exception error)
-                {
-                    // For example the loader's private arrays could not be reflected: nothing is retried before the
-                    // retry frame, and the cause is logged once.
-                    WarnOnce("vanilla-index", "Vanilla sprites unreadable; graphics stay vanilla until they can be read: " + error.Message);
-                    vanillaReady = false;
-                    vanillaRetryAt = frame + VanillaRetryFrames;
-                    return;
-                }
-                if (ready)
-                {
-                    vanillaFiles.Add(f);
-                    vanillaSources[f] = new VanillaSource { Main = main, Alternate = alternate };
-                }
-                else all = false;
+                else refreshWork?.RequestAfter(SpriteReadRetry);
             }
-            vanillaReady = all;
-            if (!all) vanillaRetryAt = frame + VanillaRetryFrames;
+            catch (Exception error)
+            {
+                spriteIndexReady = false;
+                WarnOnce("sprite-index", "Sprite index unavailable: " + error.Message);
+                refreshWork?.RequestAfter(SpriteReadRetry);
+            }
         }
 
-        /// <summary>Owner of a game tile: the building on it, otherwise the nearest building owner on rings up to the
-        /// largest active owner radius, accepted only when its ring lies within that owner's own radius (the largest
-        /// owner radius among the owner's active packages).</summary>
-        internal int OwnerAt(int gameX, int gameY)
+        private bool TryGetFrame(Sprite current, int file, out long key, out bool extenderOverride)
+        {
+            key = -1;
+            extenderOverride = false;
+            if (!spriteIndexReady || ReferenceEquals(current, null) ||
+                !world.TryIdentifySprite(current, file, out int slot, out extenderOverride)) return false;
+            key = Key(file, slot);
+            return wantedFrames.Contains(key);
+        }
+
+        private Sprite PickAt(int gameX, int gameY, long key, bool extenderOverride, out LordVariantEntry chosen)
         {
             int owner = world.BuildingOwnerAt(gameX, gameY);
-            if (owner > 0) return owner;
-            int radius = searchRadius;
-            if (radius <= 0) return -1;
-            owner = LordOwnerSearch.Nearest(gameX, gameY, radius, buildingOwnerAt, out int ring);
-            if (owner <= 0 || !identity.TryGet(owner, out LordIdentity who)) return -1;
-            return ring <= OrderFor(owner, who).Radius ? owner : -1;
+            if (owner > 0) return Pick(owner, key, false, extenderOverride, out chosen);
+
+            chosen = null;
+            Sprite result = null;
+            int bestRank = int.MaxValue;
+            int nearOwner = 0, ring = 0;
+            bool searched = false;
+            foreach (LordVariantEntry entry in packages)
+            {
+                if (!entry.Active || !TryVariant(entry, key, false, extenderOverride, out Sprite sprite)) continue;
+                if (entry.Package.ResolveOwner != null)
+                {
+                    try { owner = entry.Package.ResolveOwner(gameX, gameY); }
+                    catch (Exception error)
+                    {
+                        WarnOnce("resolver:" + entry.Label, "[" + entry.Label + "] owner resolver failed: " + error.Message);
+                        continue;
+                    }
+                }
+                else
+                {
+                    if (entry.Package.OwnerRadius == 0) continue;
+                    if (!searched)
+                    {
+                        nearOwner = LordOwnerSearch.Nearest(gameX, gameY, searchRadius, buildingOwnerAt, out ring);
+                        searched = true;
+                    }
+                    if (ring > entry.Package.OwnerRadius) continue;
+                    owner = nearOwner;
+                }
+                if (owner <= 0 || owner > 8 || !identity.TryGet(owner, out LordIdentity who)) continue;
+                int rank = LordVariantSelection.Rank(entry.Selector, who);
+                if (rank >= bestRank) continue;
+                bestRank = rank;
+                chosen = entry;
+                result = sprite;
+                if (rank == 0) break;
+            }
+            return result;
         }
 
-        /// <summary>The variant the owner's first matching package has for the key, or null. Unit paints skip packages
-        /// without a team-colour mask for the file.</summary>
-        private Sprite Pick(int owner, long key, bool unit, out LordVariantEntry chosen)
+        private Sprite Pick(int owner, long key, bool unit, bool extenderOverride, out LordVariantEntry chosen)
         {
             chosen = null;
             if (owner <= 0 || !identity.TryGet(owner, out LordIdentity who)) return null;
-            LordVariantEntry[] order = OrderFor(owner, who).Order;
-            for (int i = 0; i < order.Length; i++)
-            {
-                if (!order[i].Sprites.TryGetValue(key, out Sprite sprite)) continue;
-                if (unit && !order[i].Package.TeamMasks.ContainsKey(FileOf(key)))
-                {
-                    if (order[i].UnmaskedUnitFiles.Add(FileOf(key)))
-                        WarnOnce("unit-mask:" + order[i].Label + ":" + FileOf(key),
-                            "[" + order[i].Label + "] unit sprites of file " + FileOf(key) + " skipped: no team-colour mask (atlas_m.png).");
-                    continue;
-                }
-                chosen = order[i];
-                return sprite;
-            }
+            foreach (LordVariantEntry entry in OrderFor(owner, who).Order)
+                if (TryVariant(entry, key, unit, extenderOverride, out Sprite sprite))
+                { chosen = entry; return sprite; }
             return null;
         }
 
-        // Rebuilt after a mission boundary, a registration or an activation change (Sync clears the cache).
+        private bool TryVariant(LordVariantEntry entry, long key, bool unit, bool extenderOverride, out Sprite sprite)
+        {
+            sprite = null;
+            if (extenderOverride && !entry.Package.ReplaceExtenderOverrides) return false;
+            if (!entry.Sprites.TryGetValue(key, out sprite)) return false;
+            if (!unit || entry.Package.TeamMasks.ContainsKey(FileOf(key))) return true;
+            if (entry.UnmaskedUnitFiles.Add(FileOf(key)))
+                WarnOnce("unit-mask:" + entry.Label + ":" + FileOf(key),
+                    "[" + entry.Label + "] unit sprites of file " + FileOf(key) + " skipped: no team-colour mask.");
+            return false;
+        }
+
         private OrderCache OrderFor(int owner, LordIdentity who)
         {
             if (orders.TryGetValue(owner, out OrderCache cached) && Same(cached.Who, who)) return cached;
             IReadOnlyList<LordVariantEntry> ordered = LordVariantSelection.Order(packages, e => e.Selector, who);
             var order = new List<LordVariantEntry>(ordered.Count);
-            int radius = 0;
             foreach (LordVariantEntry entry in ordered)
-            {
-                if (!entry.Active) continue;
-                order.Add(entry);
-                if (entry.Package.OwnerRadius > radius) radius = entry.Package.OwnerRadius;
-            }
-            cached = new OrderCache { Who = who, Order = order.ToArray(), Radius = radius };
+                if (entry.Active) order.Add(entry);
+            cached = new OrderCache { Who = who, Order = order.ToArray() };
             orders[owner] = cached;
             return cached;
         }

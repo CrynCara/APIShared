@@ -356,7 +356,7 @@ Rounded fear coefficients and fixed contributions per signed level use [`Economy
 | `APIShared.Presentation.IngameMenuActions` | Named two-slot ESC rows, inline custom controls (`TryRegisterContent`), explicit takeovers, original-button overrides (`TryOverrideVanillaAction`) and conditional hiding on both pages (`TryRegisterVanillaSuppression`), cached occupancy, optional tooltips and a scrollable additional-actions page | Unity-thread registration/query/providers/commands; event-driven invalidation, permanent registrations; [contract](THIRD_PARTY_GUIDE.md#esc-menu-rows-and-additional-actions) |
 | `APIShared.Presentation.MissionOverEvents` | End-screen buttons, managed end state and game-over OST; ordered Pre/Accepted/Post with guarded at-most-once deferral | Caller thread; permanent hooks installed on demand; [contract](THIRD_PARTY_GUIDE.md#end-screen-presentation) |
 | `APIShared.Presentation.PaintEvents` | After-paint callbacks for body sprites, tile images, chevrons, tile colours and map draw-list layers; ordered claims to replace a result | Startup registration; painting thread (Unity); order/owner/ID; optional sprite-file filter; first registration hooks that site; no replay; process lifetime |
-| `APIShared.Presentation.LordGraphicVariants` | Per-lord replacement building, wall, ground, animation and unit graphics from sprite packages, drawn through the shared paint sites | Unity main-thread registration; package folders or code-built packages; selection by custom lord, AI lord, graphics type, culture, all AI; per-package owner radius; replaces vanilla sprites only, claim first; logical switch-off per owner (`TrySetActive`); local presentation; process lifetime; [guide](LORD_GRAPHIC_VARIANTS.md) |
+| `APIShared.Presentation.LordGraphicVariants` | Per-lord replacement building, wall, ground, animation and unit graphics from sprite packages, drawn through the shared paint sites | Unity main-thread registration; package folders or code-built packages; selection by custom lord, AI lord, graphics type, culture, all AI; per-package owner resolver, radius and priority; confirmed Extender overrides only with package opt-in; claim first; logical switch-off per owner (`TrySetActive`); local presentation; process lifetime; [guide](LORD_GRAPHIC_VARIANTS.md) |
 | `APIShared.Recruitment.RecruitmentRequestPolicy` | Pure recruitment ceilings and pending-reservation arithmetic | No hook or native affordability guarantee; consumers own reconciliation |
 | `APIShared.Recruitment.RecruitmentMaterialUi` | Shared European weapon-stock HUD bypass predicates | Validated 26-site IL contract; OR combination; process lifetime |
 | `APIShared.Recruitment.RecruitmentAvailability` | One shared pass that disables Vanilla recruit buttons by side-effect-free predicates, with one context per GUI check | Startup-thread registration; GUI-check Post on its Unity caller thread, only in Vanilla recruitment panel modes; already disabled buttons stay untouched; OR combination; process lifetime |
@@ -953,13 +953,13 @@ Not in packages up to 0.79.2; check the package you require. [LordGraphicVariant
 draws replacement building, wall, ground, animation and unit sprites per lord through the shared
 [paint sites](PAINT.md). Register package folders (`package.json` plus one atlas folder per
 graphics group) or code-built `LordVariantPackage` objects on the Unity main thread. Each package
-selects players by custom lord name, vanilla AI lord, graphics type, culture or all AI players, and
-the first matching package with a variant for an image wins. Each package sets its own owner
-radius for walls and ground without a building, and TrySetActive switches all packages of an
-owner off and on. The service replaces only vanilla sprites, claims first and never changes
-simulation state. Painting is local presentation. See
-[Lord graphic variants](LORD_GRAPHIC_VARIANTS.md) for the package format, selection order, owner
-fallback and limitations, and the [example](../examples/ThirdPartyMod/LordGraphicVariantExample.cs).
+selects players by custom lord, AI lord, graphics type, culture or all AI. The first
+eligible frame wins by selector stage, then package priority, owner GUID and package name.
+For tiles without a building, each package can opt into nearest-owner lookup or provide a
+custom resolver. Confirmed Script Extender overrides can be replaced only by opted-in packages.
+The service respects existing paint claims and leaves simulation state untouched.
+See [Lord graphic variants](LORD_GRAPHIC_VARIANTS.md) for the package format and
+[example](../examples/ThirdPartyMod/LordGraphicVariantExample.cs).
 
 ## Native market price queries
 

@@ -8,64 +8,69 @@ namespace Core.Tests
     public class LordVariantManifestTests
     {
         [TestMethod]
-        public void ReadsNewFieldNames()
+        public void ReadsSelectorsAndDescription()
         {
             const string json = @"{ ""customLords"": [""Bischof"", ""Abt""], ""aiLords"": [""SK_ABBOT""], ""lordGraphicsTypes"": [2, 7],
                 ""cultures"": [""European"", ""nonEuropean""], ""allAi"": true, ""includeHumans"": true, ""description"": ""Ruins"" }";
-            Assert.IsTrue(LordVariantManifest.TryReadPackage(json, out var s, out var description, out var error), error);
-            CollectionAssert.AreEqual(new[] { "Bischof", "Abt" }, new List<string>(s.CustomLords));
-            CollectionAssert.AreEqual(new[] { "SK_ABBOT" }, new List<string>(s.AiLords));
-            CollectionAssert.AreEqual(new[] { 2, 7 }, new List<int>(s.LordGraphicsTypes));
-            CollectionAssert.AreEqual(new[] { LordCulture.European, LordCulture.NonEuropean }, new List<LordCulture>(s.Cultures));
-            Assert.IsTrue(s.AllAi);
-            Assert.IsTrue(s.IncludeHumans);
+            Assert.IsTrue(LordVariantManifest.TryReadPackage(json, out var selector, out var description,
+                out _, out _, out _, out var error), error);
+            CollectionAssert.AreEqual(new[] { "Bischof", "Abt" }, new List<string>(selector.CustomLords));
+            CollectionAssert.AreEqual(new[] { "SK_ABBOT" }, new List<string>(selector.AiLords));
+            CollectionAssert.AreEqual(new[] { 2, 7 }, new List<int>(selector.LordGraphicsTypes));
+            CollectionAssert.AreEqual(new[] { LordCulture.European, LordCulture.NonEuropean }, new List<LordCulture>(selector.Cultures));
+            Assert.IsTrue(selector.AllAi);
+            Assert.IsTrue(selector.IncludeHumans);
             Assert.AreEqual("Ruins", description);
         }
 
         [TestMethod]
-        public void ReadsLegacyGebaeudeJson()
+        public void PackageDefaultsPreserveOverridesAndRequireDirectOwners()
         {
-            const string json = "{ \"lord\": \"SK_ABBOT\", \"customLords\": [ \"Bischof\" ], \"beschreibung\": \"Reconquista tile_ruins (HD x4plus -> x2) f\u00fcr Abt und Bischof\" }";
-            Assert.IsTrue(LordVariantManifest.TryReadPackage(json, out var s, out var description, out var error), error);
-            CollectionAssert.AreEqual(new[] { "SK_ABBOT" }, new List<string>(s.AiLords));
-            CollectionAssert.AreEqual(new[] { "Bischof" }, new List<string>(s.CustomLords));
-            Assert.IsFalse(s.AllAi);
-            StringAssert.Contains(description, "Reconquista");
-
-            Assert.IsTrue(LordVariantManifest.TryReadPackage(
-                @"{ ""lordTypen"": [ 2, 7 ], ""customLord"": ""X"", ""lords"": [""A""], ""alleSpieler"": true, ""beschreibung"": ""d"" }",
-                out s, out description, out error), error);
-            CollectionAssert.AreEqual(new[] { 2, 7 }, new List<int>(s.LordGraphicsTypes));
-            CollectionAssert.AreEqual(new[] { "X" }, new List<string>(s.CustomLords));
-            CollectionAssert.AreEqual(new[] { "A" }, new List<string>(s.AiLords));
-            Assert.IsTrue(s.IncludeHumans);
-            Assert.AreEqual("d", description);
+            const string json = @"{ ""aiLords"": ""SK_ABBOT"" }";
+            Assert.IsTrue(LordVariantManifest.TryReadPackage(json, out _, out _, out int radius, out int priority,
+                out bool replace, out string error), error);
+            Assert.AreEqual(0, radius);
+            Assert.AreEqual(0, priority);
+            Assert.IsFalse(replace);
         }
 
         [TestMethod]
-        public void OwnerRadiusDefaultsToThreeAndIsValidated()
+        public void ReadsExplicitPackagePolicy()
         {
-            Assert.IsTrue(LordVariantManifest.TryReadPackage("{ \"lord\": \"SK_ABBOT\" }", out _, out _, out int radius, out string error), error);
-            Assert.AreEqual(3, radius, "Legacy manifests and manifests without the field use 3.");
-            Assert.IsTrue(LordVariantManifest.TryReadPackage("{ \"allAi\": true, \"ownerRadius\": 0 }", out _, out _, out radius, out error), error);
-            Assert.AreEqual(0, radius);
-            Assert.IsTrue(LordVariantManifest.TryReadPackage("{ \"allAi\": true, \"ownerRadius\": 10 }", out _, out _, out radius, out error), error);
+            const string json = @"{ ""allAi"": true, ""ownerRadius"": 10, ""priority"": -2, ""replaceExtenderOverrides"": true }";
+            Assert.IsTrue(LordVariantManifest.TryReadPackage(json, out _, out _, out int radius, out int priority,
+                out bool replace, out string error), error);
             Assert.AreEqual(10, radius);
-            foreach (string bad in new[] { "11", "-1", "\"3\"", "2.5" })
-            {
-                Assert.IsFalse(LordVariantManifest.TryReadPackage("{ \"allAi\": true, \"ownerRadius\": " + bad + " }", out var s, out _, out radius, out error), bad);
-                Assert.IsNull(s);
-                StringAssert.Contains(error, "ownerRadius");
-                Assert.AreEqual(3, radius);
-            }
+            Assert.AreEqual(-2, priority);
+            Assert.IsTrue(replace);
+        }
+
+        [TestMethod]
+        [DataRow("ownerRadius", "11")]
+        [DataRow("ownerRadius", "-1")]
+        [DataRow("ownerRadius", "\"3\"")]
+        [DataRow("ownerRadius", "2.5")]
+        [DataRow("priority", "true")]
+        [DataRow("replaceExtenderOverrides", "\"true\"")]
+        public void InvalidPolicyRefusesThePackage(string key, string value)
+        {
+            string json = "{ \"" + key + "\": " + value + " }";
+            Assert.IsFalse(LordVariantManifest.TryReadPackage(json, out var selector, out _, out int radius,
+                out int priority, out bool replace, out string error));
+            Assert.IsNull(selector);
+            StringAssert.Contains(error, key);
+            Assert.AreEqual(0, radius);
+            Assert.AreEqual(0, priority);
+            Assert.IsFalse(replace);
         }
 
         [TestMethod]
         public void StarLordMeansAllAi()
         {
-            Assert.IsTrue(LordVariantManifest.TryReadPackage(@"{ ""lord"": ""*"" }", out var s, out _, out var error), error);
-            Assert.IsTrue(s.AllAi);
-            Assert.AreEqual(0, s.AiLords.Count);
+            Assert.IsTrue(LordVariantManifest.TryReadPackage(@"{ ""aiLords"": ""*"" }", out var selector, out _,
+                out _, out _, out _, out var error), error);
+            Assert.IsTrue(selector.AllAi);
+            Assert.AreEqual(0, selector.AiLords.Count);
         }
 
         [TestMethod]
@@ -73,17 +78,38 @@ namespace Core.Tests
         {
             const string json = @"{ ""frames"": [
                 { ""name"": ""tile_buildings2 1009"", ""rect"": { ""x"": 1, ""y"": 2, ""w"": 3, ""h"": 4 } },
-                { ""name"": ""anim_castle-12x"", ""rect"": { ""x"": 5, ""y"": 6, ""w"": 7, ""h"": 8 }, ""pivot"": { ""x"": 0.25, ""y"": 0.75 } } ] }";
+                { ""name"": ""tile_buildings2-0012x"", ""rect"": { ""x"": 5, ""y"": 6, ""w"": 7, ""h"": 8 }, ""pivot"": { ""x"": 0.25, ""y"": 0.75 } } ] }";
             var frames = LordVariantManifest.ReadAtlas(json, "tile_buildings2", _ => Assert.Fail("no warning expected"));
             Assert.AreEqual(2, frames.Count);
             Assert.AreEqual(1009, frames[0].VanillaImage);
             Assert.AreEqual("tile_buildings2", frames[0].Group);
-            Assert.AreEqual(1f, frames[0].X); Assert.AreEqual(2f, frames[0].Y);
-            Assert.AreEqual(3f, frames[0].W); Assert.AreEqual(4f, frames[0].H);
-            Assert.AreEqual(0.5f, frames[0].PivotX); Assert.AreEqual(0.5f, frames[0].PivotY);
+            Assert.AreEqual(1f, frames[0].X);
+            Assert.AreEqual(2f, frames[0].Y);
+            Assert.AreEqual(3f, frames[0].W);
+            Assert.AreEqual(4f, frames[0].H);
+            Assert.AreEqual(0.5f, frames[0].PivotX);
+            Assert.AreEqual(0.5f, frames[0].PivotY);
             Assert.AreEqual(64f, frames[0].PixelsPerUnit);
             Assert.AreEqual(12, frames[1].VanillaImage);
-            Assert.AreEqual(0.25f, frames[1].PivotX); Assert.AreEqual(0.75f, frames[1].PivotY);
+            Assert.AreEqual(0.25f, frames[1].PivotX);
+            Assert.AreEqual(0.75f, frames[1].PivotY);
+        }
+
+        [TestMethod]
+        public void GroupsSharingGmFileKeepDistinctFrameKeys()
+        {
+            const string json = @"{ ""frames"": [
+                { ""name"": ""tile_sea_new_01 7"", ""rect"": { ""x"": 0, ""y"": 0, ""w"": 2, ""h"": 2 } },
+                { ""name"": ""TILE_SEA_SHORE-007x"", ""rect"": { ""x"": 2, ""y"": 0, ""w"": 2, ""h"": 2 } } ] }";
+            var sea = LordVariantManifest.ReadAtlas(json, "tile_sea_new_01", _ => { });
+            var shore = LordVariantManifest.ReadAtlas(json, "tile_sea_shore", _ => { });
+            Assert.AreEqual(1, sea.Count);
+            Assert.AreEqual(1, shore.Count);
+            Assert.AreEqual(7, sea[0].VanillaImage);
+            Assert.AreEqual(7, shore[0].VanillaImage);
+            Assert.AreNotEqual(sea[0].SlotName, shore[0].SlotName);
+            Assert.AreEqual(LordVariantFrameNames.Normalize("tile_sea_shore 7"), shore[0].SlotName);
+            Assert.AreEqual(2f, shore[0].X);
         }
 
         [TestMethod]
@@ -120,19 +146,18 @@ namespace Core.Tests
         }
 
         [TestMethod]
-        public void MalformedPackageJsonReturnsError()
+        [DataRow("{ nope")]
+        [DataRow("[1]")]
+        [DataRow(@"{ ""cultures"": [""Martian""] }")]
+        [DataRow(@"{ ""lordGraphicsTypes"": [""x""] }")]
+        [DataRow(null)]
+        public void MalformedPackageJsonReturnsError(string json)
         {
-            Assert.IsFalse(LordVariantManifest.TryReadPackage("{ nope", out var s, out var description, out var error));
-            Assert.IsNull(s);
+            Assert.IsFalse(LordVariantManifest.TryReadPackage(json, out var selector, out var description,
+                out _, out _, out _, out var error));
+            Assert.IsNull(selector);
             Assert.AreEqual(string.Empty, description);
             Assert.IsFalse(string.IsNullOrEmpty(error));
-
-            Assert.IsFalse(LordVariantManifest.TryReadPackage("[1]", out _, out _, out error));
-            Assert.IsFalse(string.IsNullOrEmpty(error));
-            Assert.IsFalse(LordVariantManifest.TryReadPackage(@"{ ""cultures"": [""Martian""] }", out _, out _, out error));
-            Assert.IsFalse(string.IsNullOrEmpty(error));
-            Assert.IsFalse(LordVariantManifest.TryReadPackage(@"{ ""lordGraphicsTypes"": [""x""] }", out _, out _, out error));
-            Assert.IsFalse(LordVariantManifest.TryReadPackage(null, out _, out _, out error));
         }
     }
 }

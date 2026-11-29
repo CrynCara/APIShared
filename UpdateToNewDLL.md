@@ -1003,23 +1003,32 @@ and `setTileColour` under Script Extender) is then refused until the guard is up
 
 ### Lord graphic variants
 
-[LordGraphicVariants](docs/LORD_GRAPHIC_VARIANTS.md) uses the paint sites above and, beyond
-them, these managed contracts of the game and the Script Extender. None is a native address;
-after a game or Extender update re-check each one, because a change leaves graphics vanilla
-(with one warning) rather than failing loudly:
+[LordGraphicVariants](docs/LORD_GRAPHIC_VARIANTS.md) uses the paint sites above and the managed
+contracts below. Recheck these contracts after a game or Script Extender update. Missing
+provenance preserves the currently drawn sprite. A missing material or palette suppresses
+the replacement that needs it.
 
-- `spriteLoader.gmSprites` and `spriteLoader.gmAltSprites`: private instance fields of type
-  `Sprite[][]` (per sprite file, normal and alternate frames), read by name through reflection
-  (`LordVariantGameWorld`). The service compares the per-file arrays by reference to keep its
-  index across missions.
+- `spriteLoader.gmSprites` and `spriteLoader.gmAltSprites` are private `Sprite[][]` fields.
+  `spriteToFileMatch` is the private `Dictionary<string, string>` that the game fills with
+  its `Resources.LoadAll<Sprite>` paths. After `spritesLoaded` and the Extender's override
+  injection, the service builds its index on Unity outside the paint callbacks. Vanilla
+  requires the exact resource object in an actual GM slot. The index is bound to the live
+  loader instance.
+- The Extender exposes `TryGetCustomMaterials(int, out Material[], out SpriteMaterialMode)`
+  through its internal `SHCDESE.API.GameSpriteManagerAPI` singleton. The atlas and individual
+  replacement paths record the newly created sprite's instance ID in this registry. The
+  service checks registry membership only for non-resource objects in GM slots. If binding
+  fails, those objects are treated as unknown.
 - `SHCDESE.API.GameAtlasManagerAPI._gmFileNameToEnum`: private static readonly dictionary from
   graphics group name to `ValueTuple<GM, bool>` (file, dash format), read through reflection
   for group names; only `Item1` is used.
-- Vanilla sprite names `<group> <n>` or `<group>-<n>` with an optional trailing `x`; the
-  number is the image a package replaces. A group whose names no longer match falls back to array
-  indexes with a warning.
-- Shader `Unlit/TeamColour` with the properties `_TeamMask` (texture) and `_SpriteCutoff`
-  (float, chop feet), used for unit materials.
+- Sprite names `<group> <n>` or `<group>-<n>` with an optional trailing `x` map to the
+  actual GM slot. Group membership matters when multiple named groups share a file, such as
+  `tile_sea_new_01` and `tile_sea_shore`. A failed or ambiguous mapping omits that frame.
+- For plain layers the service checks that `gmMaterials[file]` is the game's
+  `plainMaterials` array. Team-colour replacements use `Unlit/TeamColour`,
+  `_TeamMask` and `_SpriteCutoff`. Recheck the private `gmColors` palette, the public
+  `SpriteMapping.remapColours` array and the colour remapping in `SetBodySprite`.
 - `GameMap.mapGameTileToTilemapCoord`, mirrored in `LordTilemapCoordinates`: centre with
   `(800 - tilemapSize) / 2`; rotate the local tile (a, b) per view as North (a, b),
   East (b - 1, size - a), South (size - 1 - a, size - 1 - b), West (size - b, a - 1); then

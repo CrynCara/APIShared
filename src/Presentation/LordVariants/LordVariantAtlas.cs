@@ -5,7 +5,7 @@ using UnityEngine;
 
 namespace APIShared.Presentation
 {
-    /// <summary>Loads a variant atlas PNG and cuts one sprite per manifest frame.</summary>
+    /// <summary>Loads a variant atlas PNG and cuts one sprite per normalized frame name.</summary>
     internal static class LordVariantAtlas
     {
         /// <summary>Sprite parameters of a frame (Unity Sprite.Create convention, rect origin bottom-left).</summary>
@@ -26,36 +26,39 @@ namespace APIShared.Presentation
             && spec.Rect.xMax <= width && spec.Rect.yMax <= height;
 
         /// <summary>
-        /// Loads the PNG and creates sprites keyed by vanilla image number. Unreadable files yield an empty
-        /// result; frames outside the texture are skipped. Unity main thread only.
+        /// Loads the PNG and creates sprites keyed by the normalized group and frame name. Unreadable files
+        /// yield an empty result; frames outside the texture are skipped. Unity main thread only.
         /// </summary>
-        public static IReadOnlyDictionary<int, Sprite> Load(string pngPath, IReadOnlyList<LordVariantFrame> frames)
+        public static IReadOnlyDictionary<string, Sprite> Load(string pngPath, IReadOnlyList<LordVariantFrame> frames,
+            out Texture2D texture)
         {
-            var result = new Dictionary<int, Sprite>();
-            if (string.IsNullOrEmpty(pngPath) || frames == null || frames.Count == 0) return result;
-            byte[] bytes;
-            try { bytes = File.ReadAllBytes(pngPath); }
-            catch (Exception) { return result; }
-
-            Texture2D texture = NewTexture(Path.GetFileNameWithoutExtension(pngPath));
-            if (!ImageConversion.LoadImage(texture, bytes))
+            texture = null;
+            var result = new Dictionary<string, Sprite>(StringComparer.Ordinal);
+            if (frames == null || frames.Count == 0) return result;
+            Texture2D candidate = LoadTexture(pngPath);
+            if (candidate == null) return result;
+            try
             {
-                UnityEngine.Object.Destroy(texture);
+                foreach (LordVariantFrame frame in frames)
+                {
+                    string slotName = frame.SlotName;
+                    SpriteSpec spec = Describe(frame);
+                    if (result.ContainsKey(slotName) || !FitsInto(spec, candidate.width, candidate.height)) continue;
+                    Sprite sprite = Sprite.Create(candidate, spec.Rect, spec.Pivot, spec.PixelsPerUnit, 0, SpriteMeshType.FullRect);
+                    result.Add(slotName, sprite);
+                    sprite.hideFlags = HideFlags.HideAndDontSave;
+                }
+                if (result.Count > 0) texture = candidate;
                 return result;
             }
-            bool any = false;
-            foreach (LordVariantFrame frame in frames)
+            finally
             {
-                SpriteSpec spec = Describe(frame);
-                if (result.ContainsKey(frame.VanillaImage) || !FitsInto(spec, texture.width, texture.height)) continue;
-                // FullRect like the Script Extender atlases and SkinTest: no outline generation, no clipped pixels.
-                Sprite sprite = Sprite.Create(texture, spec.Rect, spec.Pivot, spec.PixelsPerUnit, 0, SpriteMeshType.FullRect);
-                sprite.hideFlags = HideFlags.HideAndDontSave;
-                result[frame.VanillaImage] = sprite;
-                any = true;
+                if (texture == null)
+                {
+                    foreach (Sprite sprite in result.Values) UnityEngine.Object.Destroy(sprite);
+                    UnityEngine.Object.Destroy(candidate);
+                }
             }
-            if (!any) UnityEngine.Object.Destroy(texture);
-            return result;
         }
 
         /// <summary>Loads a PNG (e.g. a team-colour mask) as a process-lived texture, or null when unreadable.
@@ -66,9 +69,16 @@ namespace APIShared.Presentation
             try { bytes = File.ReadAllBytes(pngPath); }
             catch (Exception) { return null; }
             Texture2D texture = NewTexture(Path.GetFileNameWithoutExtension(pngPath));
-            if (ImageConversion.LoadImage(texture, bytes)) return texture;
-            UnityEngine.Object.Destroy(texture);
-            return null;
+            bool loaded = false;
+            try
+            {
+                loaded = ImageConversion.LoadImage(texture, bytes);
+                return loaded ? texture : null;
+            }
+            finally
+            {
+                if (!loaded) UnityEngine.Object.Destroy(texture);
+            }
         }
 
         // HideAndDontSave keeps the textures alive across scene changes and Resources.UnloadUnusedAssets.

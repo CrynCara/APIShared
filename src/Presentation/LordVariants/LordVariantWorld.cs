@@ -30,12 +30,9 @@ namespace APIShared.Presentation
         bool TryGetTilemapView(out int tilemapSize, out int quarterTurns);
         /// <summary>Controlling player of a unit, or a value &lt;= 0.</summary>
         int UnitOwner(int unitId);
-        /// <summary>Visits each loaded vanilla sprite (normal and alternate frames) of a sprite file with the image
-        /// number of its name. False while the sprite loader is not ready.</summary>
-        bool VisitVanillaSprites(int file, Action<Sprite, int> visit);
-        /// <summary>The sprite loader's current normal and alternate sprite arrays of a file (or null), compared by
-        /// reference to tell whether an index built from them is still valid.</summary>
-        void GetVanillaSources(int file, out object main, out object alternate);
+        bool RefreshSpriteIndex();
+        bool TryIdentifySprite(Sprite sprite, int file, out int realSlot, out bool extenderOverride);
+        bool TryResolveSpriteSlot(int file, string frame, out int realSlot);
         /// <summary>True for files of unit bodies (Script Extender group names starting with body_).</summary>
         bool IsUnitFile(int file);
         /// <summary>True for files of building and ground tiles (group names starting with tile_), and for every
@@ -46,7 +43,12 @@ namespace APIShared.Presentation
 
         Sprite GetSprite(SpriteRenderer renderer);
         void SetSprite(SpriteRenderer renderer, Sprite sprite);
+        Material GetMaterial(SpriteRenderer renderer);
         void SetMaterial(SpriteRenderer renderer, Material material);
+        Color GetColour(SpriteRenderer renderer);
+        void SetColour(SpriteRenderer renderer, Color colour);
+        bool TryGetVariantColour(int file, int colour, int transparency, bool teamColour, out Color result);
+        bool TryGetLayerMaterial(int file, out Material material);
         /// <summary>The seven chop-feet team-colour materials for a mask, or null with a reason.</summary>
         Material[] BuildTeamMaterials(Texture2D mask, out string reason);
 
