@@ -66,4 +66,6 @@
   <ItemGroup><Compile Include="NativeSiteExample.cs" /></ItemGroup>
   <ItemGroup><Compile Include="IngameMenuExample.cs" /></ItemGroup>
   <ItemGroup><Compile Include="PaintExample.cs" /></ItemGroup>
+  <ItemGroup><Compile Include="LordGraphicVariantExample.cs" /></ItemGroup>
+  <ItemGroup><None Include="LordVariantPackages\**\*" Link="LordVariantPackages\%(RecursiveDir)%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" /></ItemGroup>
 </Project>

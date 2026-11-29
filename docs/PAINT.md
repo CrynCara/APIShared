@@ -10,6 +10,7 @@ Contracts are documented at the declarations in
 [PaintEvents.cs](../src/Presentation/Paint/PaintEvents.cs) and
 [PaintContracts.cs](../src/Presentation/Paint/PaintContracts.cs). The compiled
 [PaintExample](../examples/ThirdPartyMod/PaintExample.cs) shows a registration with a diagnostic.
+For per-lord graphic packages built on these sites, see [Lord graphic variants](LORD_GRAPHIC_VARIANTS.md).
 
 ## Usage
 
@@ -44,7 +45,8 @@ broker, outside any lock.
 | `TileGraphic` | `SpriteMapping.setGenericBuildingTileGraphic` | After the tile's image was chosen | `Tile.tileImage` (claim first and preserve construction references when changing visible art) | Yes |
 | `Chevron` | `SpriteMapping.getChevronImage` | After the chevron sprite was looked up | The returned sprite, through `TryReplace` | Yes |
 | `TileColour` | `gameTile.setTileColour` | After the cell colour was written to the tile's tilemap, including Script Extender's visualizers | The cell colour on `Tile.tilemapRef`; claim it for exclusive use | No |
-| `PixieLayer`, `FlyLayer`, `OrgLayer`, `BuildingAnimLayer` | `GameMap.addUpdatePixie`, `addUpdateFly`, `addUpdateOrg`, `addUpdateBuildingAnim` | After the draw-list entry was added or updated, outside the update's scope | The entry's renderer (claim first) | Yes |
+| `PixieLayer`, `FlyLayer`, `OrgLayer`, `BuildingAnimLayer` | `GameMap.addUpdatePixie`, `addUpdateFly`, `addUpdateOrg`, `addUpdateBuildingAnim` | After the draw-list entry was added or updated, outside the update's scope | The entry's renderer (claim first) | Yes. For `BuildingAnimLayer`, `X`/`Y` are the tilemap coordinates of the current view rotation (as `processTestMap` passes them), and `TileX`/`TileY` carry the draw record's source-map offsets (`sourceMap[8]`, `-sourceMap[9]`), not tiles |
+| `WallFillinLayer` | `GameMap.addUpdateWallFillin` | After the wall fill-in entry was added or updated, outside the update's scope | The entry's renderer (claim first) | Fixed to file 54 (anim_castle): the game draws it with `SetBodySprite(renderer, 54, image, ...)` and the method has no file parameter. `LayerPaint` reports `File` 54, `Image`, `Height` and `ObjectId`; `X`/`Y` are the tilemap coordinates of the current view rotation, not game tiles (derive the game tile by inverting `GameMap.mapGameTileToTilemapCoord`); `TileX`/`TileY`, colour, transparency and delay are 0. The `xoffset` argument is not exposed |
 
 A file filter lists the sprite files (GM numbers, 0 to 1023) a registration wants. A paint of
 any other file never reaches it, and a paint whose file no registration asked for costs one

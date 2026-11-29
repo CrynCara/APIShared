@@ -256,9 +256,12 @@ namespace APISharedTests
                     { "APIShared.Presentation.FlySite`1", new[] { "Update", "Notify" } },
                     { "APIShared.Presentation.OrgSite`1", new[] { "Update", "Notify" } },
                     { "APIShared.Presentation.BuildingAnimSite`1", new[] { "Update", "Notify" } },
+                    { "APIShared.Presentation.WallFillinSite`1", new[] { "Update", "Notify" } },
                     { "APIShared.Presentation.PaintScope", new[] { "Enter", "Exit", "get_Current", "get_Tracked" } },
                     { "APIShared.Presentation.PaintRegistry`1", new[] { "ForFile", "ForAll", "Notify" } },
-                    { "APIShared.Presentation.PaintClaimState", new[] { "TryClaim", "ClaimOver", "Enter", "get_ClaimedBy" } } };
+                    { "APIShared.Presentation.PaintClaimState", new[] { "TryClaim", "ClaimOver", "Enter", "get_ClaimedBy" } },
+                    // The lord variant service's paint callbacks: fast returns must not allocate either.
+                    { "APIShared.Presentation.LordGraphicVariantService", new[] { "OnTile", "OnChevron", "OnBody", "OnLayer" } } };
                 int checkedMethods = 0;
                 foreach (var target in targets)
                 {
@@ -278,7 +281,7 @@ namespace APISharedTests
                         }
                     }
                 }
-                Assert.AreEqual(28, checkedMethods);
+                Assert.AreEqual(34, checkedMethods);
             }
         }
     }

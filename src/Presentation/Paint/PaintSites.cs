@@ -27,6 +27,7 @@ namespace APIShared.Presentation
         internal delegate void Fly(GameMap map, int objectId, int x, int y, int tileX, int tileY, float height, int file, int image, int colour, int transparency, int delay, int gameObjectType, int infoType, int infoData);
         internal delegate void Org(GameMap map, int objectId, int x, int y, float height, int file, int image, int colour, int transparency);
         internal delegate void BuildingAnim(GameMap map, int objectId, int x, int y, int tileX, int tileY, int animLayer, int file, int image, int colour, int transparency, int delay, bool hasSubSpecial, int halfPixelX, int halfPixelY);
+        internal delegate void WallFillin(GameMap map, int objectId, int x, int y, float heightAboveGround, int image, int xoffset);
 
         // Parameters including the receiver of an instance method.
         internal static readonly Type[] BodySignature = { typeof(SpriteRenderer), typeof(int), typeof(int), typeof(int), typeof(bool), typeof(int), typeof(int) };
@@ -37,6 +38,7 @@ namespace APIShared.Presentation
         internal static readonly Type[] FlySignature = { typeof(GameMap), typeof(int), typeof(int), typeof(int), typeof(int), typeof(int), typeof(float), typeof(int), typeof(int), typeof(int), typeof(int), typeof(int), typeof(int), typeof(int), typeof(int) };
         internal static readonly Type[] OrgSignature = { typeof(GameMap), typeof(int), typeof(int), typeof(int), typeof(float), typeof(int), typeof(int), typeof(int), typeof(int) };
         internal static readonly Type[] BuildingAnimSignature = { typeof(GameMap), typeof(int), typeof(int), typeof(int), typeof(int), typeof(int), typeof(int), typeof(int), typeof(int), typeof(int), typeof(int), typeof(int), typeof(bool), typeof(int), typeof(int) };
+        internal static readonly Type[] WallFillinSignature = { typeof(GameMap), typeof(int), typeof(int), typeof(int), typeof(float), typeof(int), typeof(int) };
     }
 
     // The method a slot hooks and the contract it must have. Production bindings name the game's declaring
@@ -215,7 +217,7 @@ namespace APIShared.Presentation
         internal static void Exit(PaintLayerScope outer) => current = outer;
     }
 
-    // The four GameMap draw-list updates: each has its own hook and registry; they share LayerPaint. The scope
+    // The five GameMap draw-list updates: each has its own hook and registry; they share LayerPaint. The scope
     // is published before the hook so the first tracked update is visible to nested body paints.
     internal static class PixieSite<TSlot> where TSlot : struct
     {
@@ -328,6 +330,39 @@ namespace APIShared.Presentation
         {
             var paint = new LayerPaint(PaintLayer.BuildingAnim, map, objectId, x, y, tileX, tileY, 0f, file, image, colour, transparency, delay, entries);
             paint.AnimLayer = animLayer; paint.HasSubSpecial = hasSubSpecial; paint.HalfPixelX = halfPixelX; paint.HalfPixelY = halfPixelY;
+            Registry.Notify(entries, ref paint);
+        }
+    }
+
+    // addUpdateWallFillin has no sprite-file parameter: the game always draws the fill-in with
+    // SetBodySprite(renderer, 54, image, ...), so the site's file is the constant 54 (anim_castle).
+    // x/y are tilemap coordinates (mapGameTileToTilemapCoord: offset and view rotation), not game tiles, so the
+    // tile coordinates stay 0 as for Org. The x offset is not part of LayerPaint and is not exposed.
+    internal static class WallFillinSite<TSlot> where TSlot : struct
+    {
+        internal const int File = 54;
+        private static readonly ManagedInterceptionHook<PaintCalls.WallFillin> hook = new ManagedInterceptionHook<PaintCalls.WallFillin>();
+        private static PaintCalls.WallFillin original;
+        private static PaintBinding binding;
+        internal static readonly PaintRegistry<LayerPaint> Registry = new PaintRegistry<LayerPaint>("WallFillinLayer", Install);
+        internal static void Bind(PaintBinding target) => binding = target;
+
+        private static string Install() =>
+            binding == null ? "site not bound" : binding.Install("WallFillinLayer", hook, Update, trampoline => original = trampoline, PaintScope.Track);
+
+        private static void Update(GameMap map, int objectId, int x, int y, float heightAboveGround, int image, int xoffset)
+        {
+            PaintLayerScope outer = PaintScope.Enter(PaintLayer.WallFillin, objectId, File, image);
+            try { original(map, objectId, x, y, heightAboveGround, image, xoffset); }
+            finally { PaintScope.Exit(outer); }
+            PaintEntry<LayerPaint>[] entries = Registry.ForFile(File);
+            if (entries.Length != 0) Notify(entries, map, objectId, x, y, heightAboveGround, image);
+        }
+
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        private static void Notify(PaintEntry<LayerPaint>[] entries, GameMap map, int objectId, int x, int y, float heightAboveGround, int image)
+        {
+            var paint = new LayerPaint(PaintLayer.WallFillin, map, objectId, x, y, 0, 0, heightAboveGround, File, image, 0, 0, 0, entries);
             Registry.Notify(entries, ref paint);
         }
     }

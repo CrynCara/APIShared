@@ -988,16 +988,49 @@ return type and parameter types (`PaintCalls` signatures in
 | FlyLayer | instance `GameMap.addUpdateFly` | 14 parameters: id, x, y, tile x, tile y, float height, file, image, colour, transparency, delay, object type, info type, info data |
 | OrgLayer | instance `GameMap.addUpdateOrg` | 8 parameters: id, x, y, float height, file, image, colour, transparency |
 | BuildingAnimLayer | instance `GameMap.addUpdateBuildingAnim` | 14 parameters: id, x, y, tile x, tile y, anim layer, file, image, colour, transparency, delay, bool hasSubSpecial, half-pixel x, half-pixel y |
+| WallFillinLayer | instance `GameMap.addUpdateWallFillin` | 6 parameters: id, x, y, float heightAboveGround, image, xoffset |
 
 A changed signature refuses that site only (`PAINT_SITE_REFUSED`) and consumers keep their
 own hooks. After a game update also re-check the documented effects consumers rely on: that
 `SetBodySprite` still sets the renderer's sprite, shared material and colour, that
 `setGenericBuildingTileGraphic` sets `tileImage`, that `setTileColour` writes the cell colour
-to `tilemapRef`, and that body paints still happen inside the `addUpdate*` calls. Re-check the
-Script Extender hooks beneath the broker on `SetBodySprite` and `setTileColour` after an
-Extender update. A BepInEx update that changes MonoMod.RuntimeDetour's private `Detour._DetourMap`
+to `tilemapRef`, and that body paints still happen inside the `addUpdate*` calls.
+`addUpdateWallFillin` must still paint through `SetBodySprite` with file 54 and receive tilemap
+(not game) coordinates. Re-check the Script Extender hooks beneath the broker on
+`SetBodySprite` and `setTileColour` after an Extender update. A BepInEx update that changes MonoMod.RuntimeDetour's private `Detour._DetourMap`
 makes the detour count unknown: on Mono every site whose entry is already hooked (`SetBodySprite`
 and `setTileColour` under Script Extender) is then refused until the guard is updated.
+
+### Lord graphic variants
+
+[LordGraphicVariants](docs/LORD_GRAPHIC_VARIANTS.md) uses the paint sites above and, beyond
+them, these managed contracts of the game and the Script Extender. None is a native address;
+after a game or Extender update re-check each one, because a change leaves graphics vanilla
+(with one warning) rather than failing loudly:
+
+- `spriteLoader.gmSprites` and `spriteLoader.gmAltSprites`: private instance fields of type
+  `Sprite[][]` (per sprite file, normal and alternate frames), read by name through reflection
+  (`LordVariantGameWorld`). The service compares the per-file arrays by reference to keep its
+  index across missions.
+- `SHCDESE.API.GameAtlasManagerAPI._gmFileNameToEnum`: private static readonly dictionary from
+  graphics group name to `ValueTuple<GM, bool>` (file, dash format), read through reflection
+  for group names; only `Item1` is used.
+- Vanilla sprite names `<group> <n>` or `<group>-<n>` with an optional trailing `x`; the
+  number is the image a package replaces. A group whose names no longer match falls back to array
+  indexes with a warning.
+- Shader `Unlit/TeamColour` with the properties `_TeamMask` (texture) and `_SpriteCutoff`
+  (float, chop feet), used for unit materials.
+- `GameMap.mapGameTileToTilemapCoord`, mirrored in `LordTilemapCoordinates`: centre with
+  `(800 - tilemapSize) / 2`; rotate the local tile (a, b) per view as North (a, b),
+  East (b - 1, size - a), South (size - 1 - a, size - 1 - b), West (size - b, a - 1); then
+  d = x + y - size / 2, e = size - d, tilemap X = x - d / 2 + e / 2 - 1 and
+  tilemap Y = e + size / 2 - (tilemap X + 1) - 1 (integer division truncates). Building
+  animations and wall fill-ins receive these coordinates.
+- `GameMap.tilemapSize` (static) and `GameMap.instance.CurrentRotation()` (`Enums.Dircs`
+  North, East, South, West) for that conversion.
+- `GameBuilding.r_PlayerIdOwner` (building owner, through `BuildingAccess`) and
+  `GameUnit.r_ControllableForPlayerId` (unit owner, through `UnitAccess`).
+
 ## Explicit gate-routing backend
 
 Native SHA-256: FBCB93195FC7EFCA9BDAC5204852EFDD76F9818F59A6711750D77C9CEF2831E2.

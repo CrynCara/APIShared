@@ -50,6 +50,7 @@ namespace APIShared.Presentation
             FlySite<GameSlot>.Bind(PaintBinding.Game(typeof(GameMap), nameof(GameMap.addUpdateFly), false, typeof(void), PaintCalls.FlySignature));
             OrgSite<GameSlot>.Bind(PaintBinding.Game(typeof(GameMap), nameof(GameMap.addUpdateOrg), false, typeof(void), PaintCalls.OrgSignature));
             BuildingAnimSite<GameSlot>.Bind(PaintBinding.Game(typeof(GameMap), nameof(GameMap.addUpdateBuildingAnim), false, typeof(void), PaintCalls.BuildingAnimSignature));
+            WallFillinSite<GameSlot>.Bind(PaintBinding.Game(typeof(GameMap), nameof(GameMap.addUpdateWallFillin), false, typeof(void), PaintCalls.WallFillinSignature));
         }
 
         /// <summary>Registers an after-paint callback for <c>SpriteMapping.SetBodySprite</c> (see the class remarks).</summary>
@@ -171,6 +172,7 @@ namespace APIShared.Presentation
                 case PaintSite.FlyLayer: return LayerRegistry(PaintLayer.Fly);
                 case PaintSite.OrgLayer: return LayerRegistry(PaintLayer.Org);
                 case PaintSite.BuildingAnimLayer: return LayerRegistry(PaintLayer.BuildingAnim);
+                case PaintSite.WallFillinLayer: return LayerRegistry(PaintLayer.WallFillin);
                 default: return null;
             }
         }
@@ -183,6 +185,7 @@ namespace APIShared.Presentation
                 case PaintLayer.Fly: return FlySite<GameSlot>.Registry;
                 case PaintLayer.Org: return OrgSite<GameSlot>.Registry;
                 case PaintLayer.BuildingAnim: return BuildingAnimSite<GameSlot>.Registry;
+                case PaintLayer.WallFillin: return WallFillinSite<GameSlot>.Registry;
                 default: return null;
             }
         }

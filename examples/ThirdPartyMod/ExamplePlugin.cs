@@ -32,6 +32,7 @@ namespace ThirdPartyMod
             TooltipExample.Register(Guid, context => "Example information", context => null, Log);
             SaveDataExample.Register(Guid, Log);
             PaintExample.Register(Guid, (int)Enums.GM.GM_BODY_PIKEMAN, Log);
+            LordGraphicVariantExample.Register(Guid, System.IO.Path.GetDirectoryName(Info.Location), Log);
             // Also opts this page into the explicit search catalog and local result navigation.
             APIShared.ModSettings.LobbyModSettingsPresetRegistration.Register(
                 this, log, "APIShared Example", Settings, "ScriptExtenderUI/APISharedExample.xaml");

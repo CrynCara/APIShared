@@ -22,7 +22,9 @@ namespace APIShared.Presentation
         /// <summary><c>GameMap.addUpdateOrg</c>.</summary>
         OrgLayer,
         /// <summary><c>GameMap.addUpdateBuildingAnim</c>.</summary>
-        BuildingAnimLayer
+        BuildingAnimLayer,
+        /// <summary><c>GameMap.addUpdateWallFillin</c>.</summary>
+        WallFillinLayer
     }
 
     /// <summary>The <c>GameMap.addUpdate*</c> draw-list update a paint belongs to.</summary>
@@ -37,7 +39,10 @@ namespace APIShared.Presentation
         /// <summary><c>GameMap.addUpdateOrg</c>.</summary>
         Org,
         /// <summary><c>GameMap.addUpdateBuildingAnim</c>.</summary>
-        BuildingAnim
+        BuildingAnim,
+        /// <summary><c>GameMap.addUpdateWallFillin</c>: the wall fill-in image between wall pieces. The game always
+        /// draws it from sprite file 54 (anim_castle).</summary>
+        WallFillin
     }
 
     /// <summary>Receives one completed paint by reference. Use its methods during the callback to claim
@@ -255,7 +260,10 @@ namespace APIShared.Presentation
     /// are 0 or false: only Pixie has <see cref="HiMode"/>; only Fly has <see cref="GameObjectType"/>,
     /// <see cref="InfoType"/> and <see cref="InfoData"/>; only BuildingAnim has <see cref="AnimLayer"/>,
     /// <see cref="HasSubSpecial"/>, <see cref="HalfPixelX"/> and <see cref="HalfPixelY"/>; Org has no tile
-    /// coordinates or delay. To replace what the update drew, claim first as for <see cref="BodySpritePaint"/>.</summary>
+    /// coordinates or delay; WallFillin always has file 54, no tile coordinates (0), and neither colour,
+    /// transparency nor delay; its x offset is not exposed. BuildingAnim and WallFillin report tilemap coordinates in
+    /// <see cref="X"/> and <see cref="Y"/> instead of screen coordinates. To replace what the update drew, claim first
+    /// as for <see cref="BodySpritePaint"/>.</summary>
     public struct LayerPaint : IPaintNotification
     {
         private PaintClaimState claim;
@@ -273,13 +281,16 @@ namespace APIShared.Presentation
         public GameMap Map { get; }
         /// <summary>The object ID of the updated draw-list entry.</summary>
         public int ObjectId { get; }
-        /// <summary>The requested screen X.</summary>
+        /// <summary>The requested X. BuildingAnim and WallFillin: the tilemap X of the current view rotation (what
+        /// <c>GameMap.processTestMap</c> passes), not a game tile.</summary>
         public int X { get; }
-        /// <summary>The requested screen Y.</summary>
+        /// <summary>The requested Y. BuildingAnim and WallFillin: the tilemap Y of the current view rotation, not a game tile.</summary>
         public int Y { get; }
-        /// <summary>The requested tile X; 0 for Org.</summary>
+        /// <summary>The requested tile X; 0 for Org and WallFillin. BuildingAnim: not a tile but the draw record's
+        /// source-map X offset (<c>sourceMap[8]</c>).</summary>
         public int TileX { get; }
-        /// <summary>The requested tile Y; 0 for Org.</summary>
+        /// <summary>The requested tile Y; 0 for Org and WallFillin. BuildingAnim: not a tile but the negated source-map
+        /// Y offset (<c>-sourceMap[9]</c>).</summary>
         public int TileY { get; }
         /// <summary>The requested height above ground; 0 for BuildingAnim.</summary>
         public float Height { get; }

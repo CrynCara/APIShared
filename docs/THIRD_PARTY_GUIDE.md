@@ -1636,6 +1636,7 @@ art. Keep your own hook only as the fallback when registration returns false (an
 APIShared, or a refused installation). Use `CallOriginalBodySprite` to restore a pooled
 renderer's native frame. The broker is presentation only and does not resolve unit identity.
 See [Shared paint sites](PAINT.md) and the [example](../examples/ThirdPartyMod/PaintExample.cs).
+For per-lord building, wall, ground and unit graphics see [Lord graphic variants](LORD_GRAPHIC_VARIANTS.md).
 
 ## Sharing native market price queries
 

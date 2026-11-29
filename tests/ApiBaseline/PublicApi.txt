@@ -3377,6 +3377,15 @@ APIShared.Presentation.LayerPaint | public int Transparency { get; }
 APIShared.Presentation.LayerPaint | public int X { get; }
 APIShared.Presentation.LayerPaint | public int Y { get; }
 APIShared.Presentation.LayerPaint | public string ClaimedBy { get; }
+APIShared.Presentation.LordCulture | public enum APIShared.Presentation.LordCulture : int
+APIShared.Presentation.LordCulture | European = 1
+APIShared.Presentation.LordCulture | NonEuropean = 2
+APIShared.Presentation.LordCulture | Unknown = 0
+APIShared.Presentation.LordGraphicVariants | public static class APIShared.Presentation.LordGraphicVariants
+APIShared.Presentation.LordGraphicVariants | public const int PaintOrder = 100
+APIShared.Presentation.LordGraphicVariants | public static bool TryRegister(string ownerGuid, APIShared.Presentation.LordVariantPackage package, out string reason)
+APIShared.Presentation.LordGraphicVariants | public static bool TryRegisterPackageFolder(string ownerGuid, string folder, out string reason)
+APIShared.Presentation.LordGraphicVariants | public static bool TrySetActive(string ownerGuid, bool active, out string reason)
 APIShared.Presentation.LordMessageAudio | public sealed class APIShared.Presentation.LordMessageAudio
 APIShared.Presentation.LordMessageAudio | public APIShared.Presentation.LordMessageSourceKind Kind { get; }
 APIShared.Presentation.LordMessageAudio | public bool IsReady { get; }
@@ -3432,6 +3441,21 @@ APIShared.Presentation.LordMessageVideo | public bool IsReady { get; }
 APIShared.Presentation.LordMessageVideo | public static APIShared.Presentation.LordMessageVideo FromModAsset(string providerGuid, string relativePath)
 APIShared.Presentation.LordMessageVideo | public static APIShared.Presentation.LordMessageVideo FromVanilla(APIShared.Presentation.VanillaLordMessage message)
 APIShared.Presentation.LordMessageVideo | public string Path { get; }
+APIShared.Presentation.LordVariantPackage | public sealed class APIShared.Presentation.LordVariantPackage
+APIShared.Presentation.LordVariantPackage | public .ctor(string name, APIShared.Presentation.LordVariantSelector selector, System.Collections.Generic.IReadOnlyDictionary<System.ValueTuple<int, int>, UnityEngine.Sprite> sprites, System.Collections.Generic.IReadOnlyDictionary<int, UnityEngine.Texture2D> teamMasks = null, int ownerRadius = 3)
+APIShared.Presentation.LordVariantPackage | public APIShared.Presentation.LordVariantSelector Selector { get; }
+APIShared.Presentation.LordVariantPackage | public System.Collections.Generic.IReadOnlyDictionary<System.ValueTuple<int, int>, UnityEngine.Sprite> Sprites { get; }
+APIShared.Presentation.LordVariantPackage | public System.Collections.Generic.IReadOnlyDictionary<int, UnityEngine.Texture2D> TeamMasks { get; }
+APIShared.Presentation.LordVariantPackage | public int OwnerRadius { get; }
+APIShared.Presentation.LordVariantPackage | public string Name { get; }
+APIShared.Presentation.LordVariantSelector | public sealed class APIShared.Presentation.LordVariantSelector
+APIShared.Presentation.LordVariantSelector | public .ctor(System.Collections.Generic.IEnumerable<string> customLords = null, System.Collections.Generic.IEnumerable<string> aiLords = null, System.Collections.Generic.IEnumerable<int> lordGraphicsTypes = null, System.Collections.Generic.IEnumerable<APIShared.Presentation.LordCulture> cultures = null, bool allAi = false, bool includeHumans = false)
+APIShared.Presentation.LordVariantSelector | public System.Collections.Generic.IReadOnlyList<APIShared.Presentation.LordCulture> Cultures { get; }
+APIShared.Presentation.LordVariantSelector | public System.Collections.Generic.IReadOnlyList<int> LordGraphicsTypes { get; }
+APIShared.Presentation.LordVariantSelector | public System.Collections.Generic.IReadOnlyList<string> AiLords { get; }
+APIShared.Presentation.LordVariantSelector | public System.Collections.Generic.IReadOnlyList<string> CustomLords { get; }
+APIShared.Presentation.LordVariantSelector | public bool AllAi { get; }
+APIShared.Presentation.LordVariantSelector | public bool IncludeHumans { get; }
 APIShared.Presentation.MapperSelectionCameraEvents | public static class APIShared.Presentation.MapperSelectionCameraEvents
 APIShared.Presentation.MapperSelectionCameraEvents | public static bool TryRegister(string ownerGuid, string id, System.Action<APIShared.Presentation.MapperSelectionCameraPreEventArgs> pre, System.Action<APIShared.Presentation.MapperSelectionCameraPostEventArgs> post, out string reason, int order = 0)
 APIShared.Presentation.MapperSelectionCameraPostEventArgs | public sealed class APIShared.Presentation.MapperSelectionCameraPostEventArgs
@@ -3527,6 +3551,7 @@ APIShared.Presentation.PaintLayer | Fly = 2
 APIShared.Presentation.PaintLayer | None = 0
 APIShared.Presentation.PaintLayer | Org = 3
 APIShared.Presentation.PaintLayer | Pixie = 1
+APIShared.Presentation.PaintLayer | WallFillin = 5
 APIShared.Presentation.PaintLayerScope | public struct APIShared.Presentation.PaintLayerScope
 APIShared.Presentation.PaintLayerScope | public APIShared.Presentation.PaintLayer Layer { get; }
 APIShared.Presentation.PaintLayerScope | public bool IsActive { get; }
@@ -3542,6 +3567,7 @@ APIShared.Presentation.PaintSite | OrgLayer = 6
 APIShared.Presentation.PaintSite | PixieLayer = 4
 APIShared.Presentation.PaintSite | TileColour = 3
 APIShared.Presentation.PaintSite | TileGraphic = 1
+APIShared.Presentation.PaintSite | WallFillinLayer = 8
 APIShared.Presentation.PresentationEvents | public static class APIShared.Presentation.PresentationEvents
 APIShared.Presentation.PresentationEvents | public static bool TryRegister(APIShared.Presentation.PresentationOperation operation, string ownerGuid, string registrationId, System.Action<APIShared.Presentation.PresentationPreEventArgs> pre, System.Action<APIShared.Presentation.PresentationPostEventArgs> post, out string reason, int order = 0)
 APIShared.Presentation.PresentationEvents | public static bool TryRegisterViewInputGuard(APIShared.Presentation.PresentationOperation operation, string ownerGuid, string registrationId, System.Func<CrusaderDE.MainViewModel, object, bool> allows, out string reason, int order = 0)
