@@ -17,7 +17,7 @@ using static Iced.Intel.AssemblerRegisters;
 
 // Executes the production emitted bridge in private memory. It never opens the
 // game process. This establishes backend/ABI behavior, not in-game acceptance.
-internal static unsafe class Program
+internal static unsafe partial class Program
 {
     [DllImport("kernel32", SetLastError = true)] private static extern IntPtr VirtualAlloc(IntPtr address, UIntPtr size, uint allocation, uint protection);
     [DllImport("kernel32", SetLastError = true)] private static extern bool VirtualFree(IntPtr address, UIntPtr size, uint mode);
@@ -79,7 +79,8 @@ internal static unsafe class Program
             EngineeringGateTests(file);
             ObserverEntryTests(file);
             RestoreFailureBranchTests(file);
-            Console.WriteLine("PASS: " + checks + " assertions; all 23 canonical spans and actual RedBird stubs; dormant/active/adjusted CPU paths, both stack alignments, GPR/XMM/flags preservation, shadow snapshot semantics.");
+            RaidAdmissionTests(file);
+            Console.WriteLine("PASS: " + checks + " assertions; canonical quota and raid spans, actual RedBird stubs, dormant/active CPU paths, original raid resolution, and register/flag preservation.");
         }
         finally { Marshal.FreeHGlobal(state); Marshal.FreeHGlobal(capture); VirtualFree(image, UIntPtr.Zero, 0x8000); }
     }

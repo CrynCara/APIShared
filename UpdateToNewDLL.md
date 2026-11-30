@@ -2891,6 +2891,26 @@ staging/live/staging split with repeated selectors. Verify identical
 selectors through tutorial reset, full queue rejection, native presentation
 without a custom subtitle, and original pass-through when a hook is invalid.
 
+## Additional AI raid classification
+
+The raid feature is tied to CrusaderDE.dll SHA-256
+`FBCB93195FC7EFCA9BDAC5204852EFDD76F9818F59A6711750D77C9CEF2831E2`.
+The two spans publish together. An unsupported image or foreign patch leaves the
+feature unavailable. There is no pattern fallback for the coupled code and layouts.
+
+| Span (half open) | Native contract |
+| --- | --- |
+| `[0x2B813, 0x2B821)` | Instruction lengths 3/6/5. After the type scan, EAX=28 is the miss; R9D is the current type and R10 points to the pending signed word. For a registered tunneler use EBX=184 and resume at 0x2B821. The stock last class uses EBX=185. An unresolved miss resumes at 0x2B8C0. |
+| `[0x199D2A, 0x199D3D)` | Instruction lengths 5/7/7 after the structural-exit predicate. RBX is the native unit row. Skip the two 0x6E setup writes only for a registered raid tunneler whose nonzero group identity matches its owner’s slot 184 and the live group record. Resume at the original epilogue. |
+
+Recheck the typed recruitment caller (0x292F0), both classifier operands, table
+length, slot ID/global ranges and stride, group allocator and membership path.
+Confirm the normal command-9 type dispatch and building damage (0x11E960,
+0x12E400), the structural exit reached from 0x196280 and the separate siege
+tunnel path (0x2B340). Decode the two full functions to exclude inbound branches
+inside our displaced spans. Run the native AI military fixture, including the full
+resolver with its controlled allocation boundary, before any gameplay acceptance.
+
 ## Shared unit relocation (0.79.0)
 
 The hash-bound native helper is19BA40, full281bytes through19BB59. One APIShared inline hook displaces the exact16-byte/six-instruction prologue and resumes at19BA50. Native source classification additionally validates the five-byte CALL at18300F and its target19BA40, identifying the original return183014 before any callback wrapper. Entry,265-byte continuation, generated stub, mapping and caller anchor are rechecked independently of diagnostic deduplication; loss permanently disables explicit requests. No executable code is restored. The native-site group claims the entry and observes continuation/caller.

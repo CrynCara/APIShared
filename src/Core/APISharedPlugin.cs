@@ -19,7 +19,7 @@ namespace APIShared
         /// <summary>Display name of the API plugin.</summary>
         public const string PluginName = "APIShared";
         /// <summary>Current API plugin version.</summary>
-        public const string PluginVersion = "0.79.4";
+        public const string PluginVersion = "0.79.5";
 
         // Services retain this forwarding logger after startup cleanup (failures via RuntimeHealth; Debug only with diagnostics).
         private BepInEx.Logging.ManualLogSource RuntimeLogger => Internal.DebugLogHelper.ForExternalCode(Logger);
@@ -39,6 +39,8 @@ namespace APIShared
             ScriptExtenderFixes.ScriptExtenderFixesRuntime.Initialize(Config, RuntimeLogger);
             ScriptExtenderFixes.LordMediaResolverRuntime.Initialize(RuntimeLogger);
             APIShared.Internal.UnityMainThreadDispatch.InitializeForCurrentThread();
+            try { Units.AiMilitary.AiRaidAdmission.RegisterAgreement(RuntimeLogger); }
+            catch (Exception error) { NativeApiLog.Error(RuntimeLogger, "AI raid agreement registration failed: " + error); }
             // A frame-service failure must not prevent independent managed/native publication.
             try { Presentation.UiWorkRuntime.Initialize(RuntimeLogger); }
             catch (Exception error) { NativeApiLog.Error(RuntimeLogger, "Shared Unity work initialization failed: " + error); }
@@ -166,6 +168,11 @@ namespace APIShared
                     nativeRegion: context.Region,
                     installAivBuildStep: true)),
                 // Needs the mission lifecycle published above; later APIShared spans are watched as they publish.
+                new NativeInitializationStep("AI raid admission", () =>
+                {
+                    Units.AiMilitary.Native.AiRaidAdmissionNative.Initialize(context, hash, RuntimeLogger);
+                    Units.AiMilitary.AiRaidAdmission.BindLifecycle();
+                }),
                 new NativeInitializationStep("native foreign-patch recheck", () => NativeForeignPatchGuard.SubscribeRecheck(RuntimeLogger)),
                 new NativeInitializationStep("native notification identity", () => Presentation.NotificationNativeRuntime.Initialize(context, hash, RuntimeLogger)),
                 new NativeInitializationStep("native simulation ticks", () => Simulation.SimulationTickEvents.Initialize(context, RuntimeLogger)),

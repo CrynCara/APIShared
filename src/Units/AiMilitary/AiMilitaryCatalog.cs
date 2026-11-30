@@ -108,7 +108,8 @@ namespace APIShared.Units.AiMilitary
                 case AiMilitaryRole.Intervention: return IsCombat(type);
                 case AiMilitaryRole.HomeMoat:
                 case AiMilitaryRole.SiegeMoat: return CanDig(type);
-                case AiMilitaryRole.Harassment: return IsCombat(type) || IsMobileMachine(type);
+                case AiMilitaryRole.Harassment:
+                    return IsCombat(type) || IsMobileMachine(type) || AiRaidAdmission.AllowsAdditionalType(type);
                 case AiMilitaryRole.HarassmentEngineers:
                 case AiMilitaryRole.SiegeEngineers: return type == eChimps.CHIMP_TYPE_ENGINEER;
                 case AiMilitaryRole.SiegeAssassins: return type == eChimps.CHIMP_TYPE_ARAB_ASSASIN;

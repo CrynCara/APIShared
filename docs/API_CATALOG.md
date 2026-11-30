@@ -78,6 +78,8 @@ authored maps use confirmed deterministic load data. See the
 
 `AiStrategicOrderEvents` and `AiGlobalTaskEvents` share process-owned native
 observations with diagnostic consumers without competing hooks.
+`AiRaidAdmission` lets several mods enable the same audited additional raid
+classification through one native resolver. See [raid type registration](AI_MILITARY.md#raid-type-registration).
 
 ## Staged values and maximum health
 

@@ -23,6 +23,7 @@ namespace APIShared.Multiplayer
             internal string Key;
             internal bool Required;
             internal Func<bool> Ready;
+            internal Func<bool> ReadyOnRestart;
             internal Action<bool> Apply;
         }
 
@@ -99,6 +100,12 @@ namespace APIShared.Multiplayer
         /// native admission or retirement and must only publish the supplied logical activation.
         /// </summary>
         public static void Register(string ownerGuid, string featureId, bool required, Func<bool> isReady, Action<bool> apply)
+            => Register(ownerGuid, featureId, required, isReady, apply, null);
+
+        // A restart reuses the accepted rules of the retired world. Opted-in features
+        // revalidate technical readiness independently of requests for the next lobby.
+        internal static void Register(string ownerGuid, string featureId, bool required, Func<bool> isReady,
+            Action<bool> apply, Func<bool> readyOnRestart)
         {
             if (!UnityMainThreadDispatch.IsMainThread)
                 throw new InvalidOperationException("Simulation agreement registration requires the Unity thread.");
@@ -109,7 +116,8 @@ namespace APIShared.Multiplayer
             if (Features.Count == 32 || Features.Any(item => item.Key == key) ||
                 key.StartsWith(SimulationAgreementPolicy.ResyncCohortKeyPrefix, StringComparison.Ordinal))
                 throw new InvalidOperationException("Simulation feature registration refused: " + key);
-            Features.Add(new Feature { Key = key, Required = required, Ready = isReady, Apply = apply });
+            Features.Add(new Feature { Key = key, Required = required, Ready = isReady,
+                ReadyOnRestart = readyOnRestart, Apply = apply });
             Features.Sort((left, right) => string.CompareOrdinal(left.Key, right.Key));
         }
 
@@ -182,8 +190,9 @@ namespace APIShared.Multiplayer
         private static bool ValidId(string value) => !string.IsNullOrEmpty(value) && value.Length <= 96 &&
             value.All(c => c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' || c == '-' || c == '_' || c == '.');
 
-        private static string CaptureManifest() => string.Join(";", Features.Select(item =>
-            item.Key + "=" + (item.Required ? "r" : "o") + (item.Ready() ? "1" : "0")));
+        private static string CaptureManifest(bool restarting = false) => string.Join(";", Features.Select(item =>
+            item.Key + "=" + (item.Required ? "r" : "o") +
+            ((restarting && item.ReadyOnRestart != null ? item.ReadyOnRestart() : item.Ready()) ? "1" : "0")));
 
         // Freeze only when a resolved multiplayer roster can actually capture a manifest.
         private static void FreezeResyncCohort()
@@ -444,7 +453,7 @@ namespace APIShared.Multiplayer
                 return "The multiplayer simulation safety boundary is unavailable.";
             try
             {
-                if (!SimulationAgreementPolicy.Accepts(CaptureManifest(), decision.Enabled))
+                if (!SimulationAgreementPolicy.Accepts(CaptureManifest(attempt.Epoch > 1), decision.Enabled))
                     return "Local simulation capability readiness changed after the multiplayer agreement.";
                 var enabled = new HashSet<string>(decision.Enabled.Split(';'), StringComparer.Ordinal);
                 foreach (var feature in Features) feature.Apply(enabled.Contains(feature.Key));

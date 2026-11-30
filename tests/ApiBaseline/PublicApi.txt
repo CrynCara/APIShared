@@ -4335,6 +4335,11 @@ APIShared.Units.AiMilitary.AiMilitaryRole | SiegeShock = 16
 APIShared.Units.AiMilitary.AiMilitaryRole | SiegeStorm = 14
 APIShared.Units.AiMilitary.AiMilitaryRole | SiegeTunnelers = 13
 APIShared.Units.AiMilitary.AiMilitaryRole | SiegeWall = 18
+APIShared.Units.AiMilitary.AiRaidAdmission | public static class APIShared.Units.AiMilitary.AiRaidAdmission
+APIShared.Units.AiMilitary.AiRaidAdmission | public static bool TryRegister(string ownerGuid, string registrationId, SHCDESE.Interop.eChimps unitType, APIShared.Units.AiMilitary.AiRaidProfile profile, System.Func<bool> isEnabled, out string reason)
+APIShared.Units.AiMilitary.AiRaidAdmission | public static bool TryUnregister(string ownerGuid, string registrationId)
+APIShared.Units.AiMilitary.AiRaidProfile | public enum APIShared.Units.AiMilitary.AiRaidProfile : int
+APIShared.Units.AiMilitary.AiRaidProfile | Melee = 1
 APIShared.Units.AiMilitary.AiRecruitmentMode | public enum APIShared.Units.AiMilitary.AiRecruitmentMode : int
 APIShared.Units.AiMilitary.AiRecruitmentMode | Additional = 1
 APIShared.Units.AiMilitary.AiRecruitmentMode | Regular = 0
