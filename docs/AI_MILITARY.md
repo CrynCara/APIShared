@@ -154,6 +154,30 @@ exception-isolated observations at shared process-owned boundaries. Their before
 after pair has an invocation ID and completion state; observers cannot cancel,
 rewrite or replay native work. Consumers must not hook the same native entries.
 
+### Observing melee building orders
+
+Register with `MeleeAttackPointEvents.TryRegister` during `LibraryLoaded` after
+APIShared initialization. Use a side-effect-free demand predicate that selects
+the group IDs the mod cares about. The result is captured at the audited
+decision used by the original, after Script Extender Pre processing. It reports
+the original order arguments and immutable group and building identities. A
+skipped original produces no observation.
+
+`NoAttackPoint` means one matching native search completed and supplied no
+usable first melee approach. A command that did not reach the observed search,
+an incomplete match and contradictory evidence report `Unknown`. A usable
+approach is not a guarantee of route assignment, movement or damage. Chore
+metadata describes the current native execution context and alone does not
+prove a command's origin.
+
+The observer runs on the engine caller thread. Do not touch UI, start another
+engine run or issue follow-up commands from the callbacks. Schedule any change
+at the consumer's own simulation boundary. Availability is established at
+registration. Once BepInEx identifies the selected BugfixesAndQoL DLL, legacy
+ownership is checked against that DLL. An unsupported game or a legacy
+BugfixesAndQoL owner at the native
+site leaves this API unavailable. No observation owns target selection.
+
 ## Additional troops
 
 `Regular` participates in the ordinary recruitment quota. `Additional` remains a

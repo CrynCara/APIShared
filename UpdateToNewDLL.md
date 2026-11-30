@@ -2920,3 +2920,31 @@ The callback bridge preserves incoming flags, volatile GP registers and full XMM
 Unit manager67E8400,10000 slots/IDs1..9999, stride490 and GameUnit bias65C remain hash-bound. Typed identity/life/controller/Current/Next/fineXY/height/substep offsets are checked. Occupancy heads4C559B0 contain signed16 IDs; native unit8FA is next. Actor Current packed/XY must agree; source/destination lists are jointly bounded/disjoint and actor membership is exact.19BA40 clears740 before186AD0 unlink, so the actor must occur in its Current list; neighbors' mid-step caches are not a universal membership predicate. Reject mounting9B0, portal8EC, transport8F6, hidden708 and unclassified DWORD auxiliary6B8. Destination height comes from4DDD350. Recheck all producers/consumers and occupancy186AD0/186AF0/180230/1802A0 before accepting a layout update. Native187110 is a different prepared-next/two-argument helper and is not this API's target. The helper does not normalize AI/job or resume orders.
 
 Cold installation occurs only by explicit consumer startup acquisition before native mission initialization; metadata binding alone installs no hook. Unknown existing owners are refused, including older private consumers that have not migrated. The service's generic policy contract contains no Lord or rescue rule. Existing public APIs are unchanged; the new entry points/types are additive.
+
+## Melee building attack point observation
+
+`MeleeAttackPointEvents` owns the inline span `[0x11FFA7, 0x11FFB8)` on the
+reference DLL. The effective target-order wrapper in Script Extender supplies
+the actual order arguments and return value. It already has one APIShared
+owner in the AI military order broker. A native order that bypasses the wrapped
+original has no confirmed observation frame.
+
+The inline stub calls the live filter at `0x123090` once, preserves Win64
+volatile registers and reruns the displaced first-building-field comparison
+against `0x60C89A8`. The failed branch continues at `0x121B20`. The fallthrough
+is `0x11FFB8`. EDI and R14D carry one-based group and building IDs. The
+500-record scratch list uses stride 12 at `0x60AD660 + 0x1B344`. The list
+terminator clears only the approach field. An empty list with a nonzero first
+building field remains unknown because the native comparison did not reject it.
+
+Validate both continuations, exact 17 displaced bytes, incoming edges, live
+ownership and the emitted stub. Validate the real installed RedBird backend
+before publishing; do not probe copied memory in the game. The production
+site remains hash-bound because a code signature cannot establish the
+scratch layout or caller contracts. A changed image or foreign writer leaves
+the observer unavailable and the original path intact. Keep legacy
+BugfixesAndQoL hook ownership during the consumer transition.
+
+The optional Chore metadata uses the shared native reader and the verified
+executed opcode-36 context. It is not an origin tag for the producer. Re-audit
+this dispatch context alongside command 9 before using it after a DLL change.

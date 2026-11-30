@@ -4370,6 +4370,24 @@ APIShared.Units.AiMilitary.IAiMilitaryCapability | public bool TryDeclareMapAssi
 APIShared.Units.AiMilitary.IAiMilitaryCapability | public bool TryGetState(APIShared.Units.AiMilitary.AiUnitRef unit, out APIShared.Units.AiMilitary.AiMilitaryAssignmentResult state)
 APIShared.Units.AiMilitary.IAiMilitarySpawnScope | public interface APIShared.Units.AiMilitary.IAiMilitarySpawnScope : System.IDisposable
 APIShared.Units.AiMilitary.IAiMilitarySpawnScope | public System.Collections.Generic.IReadOnlyList<APIShared.Units.AiMilitary.AiMilitaryAssignmentResult> Complete()
+APIShared.Units.AiMilitary.MeleeAttackPointEvents | public static class APIShared.Units.AiMilitary.MeleeAttackPointEvents
+APIShared.Units.AiMilitary.MeleeAttackPointEvents | public static bool TryRegister(string ownerGuid, string registrationId, System.Func<int, bool> wantsGroup, System.Action<APIShared.Units.AiMilitary.MeleeAttackPointObservation> observed, out string reason)
+APIShared.Units.AiMilitary.MeleeAttackPointObservation | public sealed class APIShared.Units.AiMilitary.MeleeAttackPointObservation
+APIShared.Units.AiMilitary.MeleeAttackPointObservation | public APIShared.Units.AiMilitary.MeleeAttackPointResult Result { get; }
+APIShared.Units.AiMilitary.MeleeAttackPointObservation | public SHCDESE.Interop.Enums.TribeAICommand Command { get; }
+APIShared.Units.AiMilitary.MeleeAttackPointObservation | public int BuildingId { get; }
+APIShared.Units.AiMilitary.MeleeAttackPointObservation | public int TribeId { get; }
+APIShared.Units.AiMilitary.MeleeAttackPointObservation | public int? ChoreCommandId { get; }
+APIShared.Units.AiMilitary.MeleeAttackPointObservation | public int? ChoreScheduledTick { get; }
+APIShared.Units.AiMilitary.MeleeAttackPointObservation | public int? ChoreSender { get; }
+APIShared.Units.AiMilitary.MeleeAttackPointObservation | public long InvocationId { get; }
+APIShared.Units.AiMilitary.MeleeAttackPointObservation | public long SessionId { get; }
+APIShared.Units.AiMilitary.MeleeAttackPointObservation | public uint BuildingGlobalId { get; }
+APIShared.Units.AiMilitary.MeleeAttackPointObservation | public uint TribeGlobalId { get; }
+APIShared.Units.AiMilitary.MeleeAttackPointResult | public enum APIShared.Units.AiMilitary.MeleeAttackPointResult : int
+APIShared.Units.AiMilitary.MeleeAttackPointResult | AttackPoint = 2
+APIShared.Units.AiMilitary.MeleeAttackPointResult | NoAttackPoint = 1
+APIShared.Units.AiMilitary.MeleeAttackPointResult | Unknown = 0
 APIShared.Units.AttackTargetCondition | public enum APIShared.Units.AttackTargetCondition : int
 APIShared.Units.AttackTargetCondition | Always = 0
 APIShared.Units.AttackTargetCondition | WhilePeaceTimeActive = 1

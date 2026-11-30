@@ -918,6 +918,13 @@ for observable row state, and supply `SetPreview(contexts, multiplayer)` or
 `SetMission(snapshot)` on the Unity UI thread. Consumers own policy and localization;
 the built-in compact legend has English and German fallbacks.
 
+## Observing a group building attack
+
+Use [`MeleeAttackPointEvents`](AI_MILITARY.md#observing-melee-building-orders)
+when observing whether an executed group order found a melee point around a
+building. Register during native startup and check the return value. The
+observer is shared with other mods and leaves the executed order intact.
+
 ## Agreeing on simulation features
 
 Register with `SimulationAgreement.Register` once on the Unity thread at plug-in
