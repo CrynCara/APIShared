@@ -18,9 +18,42 @@ namespace APIShared
         private readonly HashSet<MissionInitializationPhase> reached = new HashSet<MissionInitializationPhase>();
         private NativeClockState nativeClock;
         private long nativeWorldSequence;
+        private long nativeLoadBoundary;
+        private int nativeLoadWrappers;
         private int nativeLoadDepth;
         private bool nativeLoadFailed;
         internal NativeClockState NativeClock => Volatile.Read(ref nativeClock);
+        internal long LastAttemptId => Volatile.Read(ref sequence);
+        // A wrapper may execute Original before it can attach a published world to an attempt.
+        // An idle boundary identifies a gap in native loading even when NativeClock stays null.
+        internal long? IdleNativeLoadBoundary
+        {
+            get
+            {
+                long observed = Volatile.Read(ref nativeLoadBoundary);
+                return Volatile.Read(ref nativeLoadWrappers) == 0 &&
+                    Volatile.Read(ref nativeLoadBoundary) == observed ? (long?)observed : null;
+            }
+        }
+
+        internal NativeLoadWrapper EnterNativeLoadWrapper()
+        {
+            Interlocked.Increment(ref nativeLoadWrappers);
+            Interlocked.Increment(ref nativeLoadBoundary);
+            return new NativeLoadWrapper(this);
+        }
+
+        internal readonly struct NativeLoadWrapper : IDisposable
+        {
+            private readonly MissionLifecycleState owner;
+            internal NativeLoadWrapper(MissionLifecycleState owner) => this.owner = owner;
+            public void Dispose()
+            {
+                Interlocked.Increment(ref owner.nativeLoadBoundary);
+                Interlocked.Decrement(ref owner.nativeLoadWrappers);
+            }
+        }
+
         internal sealed class NativeClockState
         {
             internal readonly MissionContext Context;
@@ -92,7 +125,7 @@ namespace APIShared
             phase = MissionInitializationPhase.None;
             reached.Clear();
             if (old != null) Publish(new MissionLifecycleNotification(old, MissionLifecycleKind.End,
-                oldPhase, MissionEndReason.Replaced, started, pending));
+                oldPhase, MissionEndReason.Replaced, started, pending, IdleNativeLoadBoundary));
             return id;
         }
 
@@ -137,7 +170,8 @@ namespace APIShared
             var oldPhase = phase;
             phase = MissionInitializationPhase.None;
             reached.Clear();
-            Publish(new MissionLifecycleNotification(old, MissionLifecycleKind.End, oldPhase, reason, started));
+            Publish(new MissionLifecycleNotification(old, MissionLifecycleKind.End, oldPhase, reason, started,
+                replacement: null, idleNativeLoadBoundary: IdleNativeLoadBoundary));
         }
         private void Publish(MissionLifecycleNotification e)
         {

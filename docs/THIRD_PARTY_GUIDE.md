@@ -2742,6 +2742,30 @@ remain operation-time checks. Braziers have only a human-extra-cost identity. Ne
 back to unchecked SE cost methods when the service rejects a target. Unknown native
 hashes disable this service independently until its table/layout contract is re-audited.
 
+### Registered construction base costs
+
+Mods that maintain fixed construction costs register once with
+`ConstructionCostModifiers.TryRegister(ownerGuid, registrationId, out handle, out reason)`.
+Call on the Unity thread after native readiness. The process-lifetime handle starts
+disabled. `TrySetCosts` copies and replaces the entire configuration, keyed by
+`ConstructionCostTarget` and material. Omit an unchanged material. Zero is a valid
+fixed cost. Enable with `TrySetEnabled(true)` after setting the desired costs.
+
+For each material, the last matching registration wins in ascending order, ordinal
+owner GUID and ordinal registration ID. When a contribution ends, the next active
+contribution becomes effective. When the last contribution ends, APIShared restores
+each native or visual entry only while it still contains the value APIShared wrote.
+The service tracks the two entries independently. A distinguishable direct write
+becomes the restore value for that entry if the service reconciles an active rule
+over it. A direct writer can change either table between reconciliations.
+
+Use the same configuration on every peer at synchronized settings or mission
+boundaries. APIShared updates the current native and visual tables, reapplies active
+rules after a completed mission start and releases its writes at mission end.
+For settings that are scoped to one mission, clear the handle's configuration when
+that mission ends. Existing save settings decide the policy after a load; the service
+adds no save record. Use `HumanConstructionCosts` for separate human-only charges.
+
 ### Construction material stock and quarry piles
 
 While holding the game engine monitor in an active world, use

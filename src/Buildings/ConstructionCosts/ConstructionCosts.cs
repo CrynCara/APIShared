@@ -102,6 +102,27 @@ namespace APIShared.Buildings
             return current.TryWrite(target.Row, material, amount, out reason);
         }
 
+        /// <summary>Reports whether both validated current tables have a writable row for this target.</summary>
+        public static bool CanSetCurrent(ConstructionCostTarget target) => target.SupportsVanillaCosts &&
+            Volatile.Read(ref tables)?.HasVisualRow(target.Row) == true;
+
+        internal static bool TryReadCurrentCell(ConstructionCostTarget target, eGoods good,
+            out (int Native, int Visual) values, out string reason)
+        {
+            values = default;
+            var current = Volatile.Read(ref tables);
+            if (current == null) { reason = unavailableReason; return false; }
+            return current.TryReadCurrentCell(target.Row, ConstructionCostValues.MaterialIndex(good), out values, out reason);
+        }
+
+        internal static bool TryWriteCurrentCell(ConstructionCostTarget target, eGoods good,
+            int? native, int? visual, out string reason)
+        {
+            var current = Volatile.Read(ref tables);
+            if (current == null) { reason = unavailableReason; return false; }
+            return current.TryWriteCurrentCell(target.Row, ConstructionCostValues.MaterialIndex(good), native, visual, out reason);
+        }
+
         /// <summary>Reads the cost shown by Vanilla for this target in the local current mission.</summary>
         /// <returns>False if unavailable, unsupported, off the Unity thread, or no game state exists.</returns>
         public static bool TryGetDisplayCosts(ConstructionCostTarget target, out ConstructionCostValues values, out string reason)
@@ -187,15 +208,34 @@ namespace APIShared.Buildings
         }
         internal bool TryWrite(int row, int material, int amount, out string reason)
         {
+            if (amount < 0) { reason = "The target/material does not fit both native and visual cost tables."; return false; }
+            return TryWriteCurrentCell(row, material, amount, amount, out reason);
+        }
+        private bool TryGetCurrentCellIndex(int row, int material, out int index, out string reason)
+        {
+            index = 0;
             // Validate both destinations before either write. In particular, the valid native dock
             // row is absent from the managed table and cannot be written through SE's unsafe setter.
             if (row < 0 || row >= rows || current == IntPtr.Zero || !HasVisualRow(row) ||
-                material < 0 || material >= 5 || amount < 0)
+                material < 0 || material >= 5)
             { reason = "The target/material does not fit both native and visual cost tables."; return false; }
-            int index = checked(row * 5 + material);
-            Marshal.WriteInt32(current, checked(index * 4), amount);
-            visual[index] = amount;
+            index = checked(row * 5 + material);
             reason = string.Empty;
+            return true;
+        }
+        internal bool TryReadCurrentCell(int row, int material, out (int Native, int Visual) values, out string reason)
+        {
+            values = default;
+            if (!TryGetCurrentCellIndex(row, material, out int index, out reason)) return false;
+            values = (Marshal.ReadInt32(current, checked(index * 4)), visual[index]);
+            return true;
+        }
+        internal bool TryWriteCurrentCell(int row, int material, int? native, int? display, out string reason)
+        {
+            if (!TryGetCurrentCellIndex(row, material, out int index, out reason)) return false;
+            // The modifier chooses a nonnegative contribution or the exact previous signed cell value.
+            if (native.HasValue) Marshal.WriteInt32(current, checked(index * 4), native.Value);
+            if (display.HasValue) visual[index] = display.Value;
             return true;
         }
     }

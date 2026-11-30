@@ -468,6 +468,11 @@ APIShared.Buildings.BuildingStateValueAccess | OwnerRequest = 0
 APIShared.Buildings.BuildingStateValueAccess | Simulation = 1
 APIShared.Buildings.BuildingStates | public static class APIShared.Buildings.BuildingStates
 APIShared.Buildings.BuildingStates | public static bool TryRegister(APIShared.Buildings.BuildingStateRegistration registration, out APIShared.Buildings.BuildingStateTable table, out string reason)
+APIShared.Buildings.ConstructionCostModifierHandle | public sealed class APIShared.Buildings.ConstructionCostModifierHandle
+APIShared.Buildings.ConstructionCostModifierHandle | public bool TrySetCosts(System.Collections.Generic.IReadOnlyDictionary<APIShared.Buildings.ConstructionCostTarget, System.Collections.Generic.IReadOnlyDictionary<SHCDESE.Interop.eGoods, int>> costs, out string reason)
+APIShared.Buildings.ConstructionCostModifierHandle | public bool TrySetEnabled(bool enabled, out string reason)
+APIShared.Buildings.ConstructionCostModifiers | public static class APIShared.Buildings.ConstructionCostModifiers
+APIShared.Buildings.ConstructionCostModifiers | public static bool TryRegister(string ownerGuid, string registrationId, out APIShared.Buildings.ConstructionCostModifierHandle handle, out string reason, int order = 0)
 APIShared.Buildings.ConstructionCostTarget | public struct APIShared.Buildings.ConstructionCostTarget : System.IEquatable<APIShared.Buildings.ConstructionCostTarget>
 APIShared.Buildings.ConstructionCostTarget | public APIShared.Buildings.ConstructionCostTargetKind Kind { get; }
 APIShared.Buildings.ConstructionCostTarget | public SHCDESE.Interop.eMappers Mapper { get; }
@@ -501,6 +506,7 @@ APIShared.Buildings.ConstructionCostValues | public int Wood { get; }
 APIShared.Buildings.ConstructionCostValues | public override bool Equals(object obj)
 APIShared.Buildings.ConstructionCostValues | public override int GetHashCode()
 APIShared.Buildings.ConstructionCosts | public static class APIShared.Buildings.ConstructionCosts
+APIShared.Buildings.ConstructionCosts | public static bool CanSetCurrent(APIShared.Buildings.ConstructionCostTarget target)
 APIShared.Buildings.ConstructionCosts | public static bool IsAvailable { get; }
 APIShared.Buildings.ConstructionCosts | public static bool TryGetCurrent(APIShared.Buildings.ConstructionCostTarget target, out APIShared.Buildings.ConstructionCostValues values, out string reason)
 APIShared.Buildings.ConstructionCosts | public static bool TryGetDefault(APIShared.Buildings.ConstructionCostTarget target, out APIShared.Buildings.ConstructionCostValues values, out string reason)

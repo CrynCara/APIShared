@@ -89,8 +89,8 @@ namespace APIShared.Economy
                 !UnitAccess.TryGetById(workerId, out GameUnit* worker, out _) || worker != expectedWorker || worker->r_GlobalId != workerGid)
             { reason = "The native worker slot or pointer was replaced."; return false; }
             var buildings = GameBuildingManagerAPI.Instance;
-            if (homeId < 1 || homeId > 3999 || homeGid == 0 || buildings == null || !buildings.IsValidId(homeId) ||
-                !buildings.TryGetBuildingById(homeId, out GameBuilding* home) || home == null || home->r_GlobalId != homeGid)
+            if (homeId < 1 || homeId > 3999 || homeGid == 0 ||
+                !BuildingAccess.TryGetById(buildings, homeId, out GameBuilding* home, out _) || home->r_GlobalId != homeGid)
             { reason = "The native workshop was replaced."; return false; }
             actor = new NativeStorageDeliveryActor(worker, workerId, workerGid, home, homeId, homeGid);
             reason = string.Empty; return true;

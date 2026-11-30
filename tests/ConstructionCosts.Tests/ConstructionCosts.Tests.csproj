@@ -6,6 +6,7 @@
     <Compile Include="../../src/Buildings/ConstructionCosts/ConstructionCostTarget.cs" />
     <Compile Include="../../src/Buildings/ConstructionCosts/ConstructionCostValues.cs" />
     <Compile Include="../../src/Buildings/ConstructionCosts/ConstructionCosts.cs" />
+    <Compile Include="../../src/Buildings/ConstructionCosts/ConstructionCostModifierTable.cs" />
     <Compile Include="../../src/Buildings/ConstructionCosts/ConstructionMaterialStock.cs" />
     <Compile Include="Program.cs" /><Compile Include="Boundary.cs" />
   </ItemGroup>

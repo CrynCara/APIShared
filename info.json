@@ -3,7 +3,7 @@
   "Author": "Serpens66",
   "Name": "APIShared",
   "Description": "Shared typed native infrastructure and extensible lobby ModSettings preset API for Serps and third-party mods.",
-  "Version": "0.79.6",
+  "Version": "0.81.0",
   "Website": "https://github.com/SHCDE-APIShared/APIShared",
   "MinimumScriptExtenderVersion": "2.14.0",
   "MaximumScriptExtenderVersion": "",
@@ -11,7 +11,7 @@
   "NetworkMode": 1,
   "SerpChangelog": [
     {
-      "Version": "0.79.6",
+      "Version": "0.81.0",
       "Changes": [
         "Let mods observe whether an executed AI group attack on a building found a melee attack point, with the order and target identities."
       ]

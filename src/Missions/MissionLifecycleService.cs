@@ -55,6 +55,8 @@ namespace APIShared
         // observer sees it regardless of observer order.
         internal static bool HasStartedMission => published?.state.Current != null;
         internal static MissionContext ActiveContext => published?.state.Context;
+        internal static long LastAttemptId => published?.state.LastAttemptId ?? 0;
+        internal static long? IdleNativeLoadBoundary => published?.state.IdleNativeLoadBoundary;
         // Capture only while this caller is synchronously executing a tracked mission attempt.
         // Pending context is installed before replacement End observers run, even before op.Id
         // receives Begin's return value. A ready/outside context never lends its identity to a load.
@@ -281,20 +283,23 @@ namespace APIShared
             });
             multiplayerInit = Hook<MultiplayerInit>(typeof(EngineInterface), nameof(EngineInterface.initMultiplayerGame), (skirmishGame, restart, coop, mission, test, custom, extreme) =>
             {
-                Safe(() =>
+                using (state.EnterNativeLoadWrapper())
                 {
-                    if (executing == null) return;
-                    executing.CoopTrail = coop;
-                    if (coop > 0) { executing.Intent = GameModeKind.CoopTrail; executing.MissionIndex = mission; }
-                    else if (custom && executing.Intent == GameModeKind.CustomGame) executing.Intent = GameModeKind.CustomTrail;
-                });
-                // Vanilla's Coop branch uploads AI castles right after this call; collect the plans first.
-                if (executing != null && coop > 0)
-                    Safe(() => CoopAiStartImportService.NotifyCoopInitialization(coop, mission));
-                // Lobby settings received during this start must reach the models before the map loads.
-                if (executing != null && executing.Multiplayer)
-                    Safe(ModSettings.LobbySettingsReceiveRuntime.FlushBeforeMultiplayerStart);
-                return multiplayerInit(skirmishGame, restart, coop, mission, test, custom, extreme);
+                    Safe(() =>
+                    {
+                        if (executing == null) return;
+                        executing.CoopTrail = coop;
+                        if (coop > 0) { executing.Intent = GameModeKind.CoopTrail; executing.MissionIndex = mission; }
+                        else if (custom && executing.Intent == GameModeKind.CustomGame) executing.Intent = GameModeKind.CustomTrail;
+                    });
+                    // Vanilla's Coop branch uploads AI castles right after this call; collect the plans first.
+                    if (executing != null && coop > 0)
+                        Safe(() => CoopAiStartImportService.NotifyCoopInitialization(coop, mission));
+                    // Lobby settings received during this start must reach the models before the map loads.
+                    if (executing != null && executing.Multiplayer)
+                        Safe(ModSettings.LobbySettingsReceiveRuntime.FlushBeforeMultiplayerStart);
+                    return multiplayerInit(skirmishGame, restart, coop, mission, test, custom, extreme);
+                }
             });
             message = Hook<Message>(typeof(Platform_Multiplayer), "processMessage", ProcessMessage);
             postLoad = Hook<PostLoad>(typeof(EditorDirector), nameof(EditorDirector.postLoading), (self, data, thread, fromSave) =>
@@ -585,6 +590,12 @@ namespace APIShared
         }
 
         private EngineInterface.LoadMapReturnData CaptureNative(Func<EngineInterface.LoadMapReturnData> original)
+        {
+            using (state.EnterNativeLoadWrapper())
+                return CaptureNativeCore(original);
+        }
+
+        private EngineInterface.LoadMapReturnData CaptureNativeCore(Func<EngineInterface.LoadMapReturnData> original)
         {
             var op = executing;
             if (op?.DirectMultiplayerRestart == true)

@@ -1361,6 +1361,8 @@ Native and managed table bounds are independent; decorations without a native ro
 indexed into either table. No existing SE cost method is patched. See
 [typed cost access](THIRD_PARTY_GUIDE.md#typed-construction-costs).
 
+Use `ConstructionCostModifiers` for [registered fixed base costs](THIRD_PARTY_GUIDE.md#registered-construction-base-costs), with ordered contributions and ownership-aware restoration.
+
 Human-only extras, saved payments and exact refunds: [HumanConstructionCosts](HUMAN_CONSTRUCTION_COSTS.md). ConstructionRefundPolicies shares action percentages with optional mods. ConstructionDemolition attributes authenticated custom demolition.
 
 `ConstructionCosts.TryGetPlayerMaterialStock` (0.61.0) snapshots the five live materials
