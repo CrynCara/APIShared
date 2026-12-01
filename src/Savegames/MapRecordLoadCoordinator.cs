@@ -67,6 +67,7 @@ namespace APIShared
         internal static NativeAdmissionTicket CurrentAdmission =>
             System.Threading.Volatile.Read(ref admission);
         internal static bool HasPendingPreparation => pending != null;
+        internal static string PendingPreparationToken => pending?.Token;
 
         // Read-only authority for the shared lobby-packet staging service. A published
         // start can precede its P2P release; it still needs this authenticated proposal.
@@ -701,6 +702,14 @@ namespace APIShared
         {
             if (Internal.UnityMainThreadDispatch.IsMainThread) loading = false;
             Abort(reason);
+        }
+
+        internal static bool RejectNativeAdmission(string operation, string reason, bool receivedFromPeer = false)
+        {
+            if (!Internal.UnityMainThreadDispatch.IsMainThread || operation == null || pending?.Token != operation ||
+                (receivedFromPeer ? !acknowledged && !released : !loading)) return false;
+            Abort(reason, notify: !receivedFromPeer, phase: "native admission");
+            return true;
         }
 
         private static void ReportUnscoped(string reason, string token) => LobbyLaunchStatus.ReportPreparationBlocked(log, reason,

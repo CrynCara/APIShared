@@ -544,6 +544,15 @@ namespace APIShared
             Abort("Save selection cancelled.", notify: true, showError: false, endReason: MultiplayerSavePreparationEndReason.Cancelled);
             return true;
         }
+        internal static bool RejectNativeAdmission(string operation, string reason, bool receivedFromPeer = false)
+        {
+            if (!Internal.UnityMainThreadDispatch.IsMainThread || operation == null || pending?.Token != operation ||
+                (receivedFromPeer ? !acknowledged && !released : !loading)) return false;
+            if (loading) SavegameModSettings.ClearRejectedNativeLoadRecord();
+            Abort(reason, notify: !receivedFromPeer, phase: "native-start");
+            return true;
+        }
+
         private static void Abort(string reason, bool notify = true, bool showError = true, string phase = "preparation",
             string saveName = null, string logDetails = null,
             MultiplayerSavePreparationEndReason endReason = MultiplayerSavePreparationEndReason.Rejected)

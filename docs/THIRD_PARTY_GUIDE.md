@@ -2766,6 +2766,39 @@ For settings that are scoped to one mission, clear the handle's configuration wh
 that mission ends. Existing save settings decide the policy after a load; the service
 adds no save record. Use `HumanConstructionCosts` for separate human-only charges.
 
+### AI building access exemptions
+
+Register once on the Unity thread using your mod GUID and a stable local ID:
+
+```csharp
+if (AiBuildingAccessExemptions.TryRegister(ownerGuid, "ai-stable-access", out var handle, out var reason))
+    handle.TrySetTypes(new[] { eStructs.STRUCT_STABLES }, out reason);
+```
+
+Keep the handle for the life of your mod. Publish your synchronized selection before
+world admission. `TrySetTypes` replaces your selection and an empty collection
+withdraws it. Invalid selections leave the old contribution intact. The effective
+selection is the union of all contributions for the admitted world. A change to a
+contribution is considered for the next world. A direct multiplayer restart
+reuses the selection that the peers agreed to for the source world.
+
+Use the native structure enum, for example `STRUCT_STABLES`. Stables, wells,
+inns and healers have audited single-record construction paths. Supported native
+types already exempt in Vanilla, including hovels and trade posts, are no-ops.
+Compound candidates and menu aliases are rejected. The exemption covers AI
+construction access and inaccessible-building demolition. Worker movement and
+other building rules still apply. In particular, allowing a building that needs
+workers to be placed does not make it operational without those workers.
+
+`IsAvailable` and `UnavailableReason` describe local native readiness independently
+of successful registration. In multiplayer, configuration is validated with the
+existing simulation agreement before AI castles are constructed. Supply the same
+list on all peers, including during save admission. If peers report different
+native readiness before confirming the same list, they agree on the Vanilla
+policy for that world. If a peer can no longer apply the confirmed rules at
+native admission, APIShared rejects the affected load and reports the failure
+to the other peers in that preparation.
+
 ### Construction material stock and quarry piles
 
 While holding the game engine monitor in an active world, use

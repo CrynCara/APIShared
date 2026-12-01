@@ -101,8 +101,11 @@ public sealed class NativeForeignPatchGuardTests
         IntPtr occupied = page + 0x100;
         WriteJump(occupied + 5);
         byte[] before = Read(occupied, 15);
+        byte[] cleanBefore = Read(page, 15);
+        var clean = new HookHandle<X64InlineHook>();
         var handle = new HookHandle<X64InlineHook>();
-        HookTransaction transaction = Inline(image + 0x100, handle);
+        HookTransaction transaction = Inline(image, clean);
+        transaction.AddInline(handle, HookTarget.FromAddress(image + 0x100), (assembler, original, back) => { }, 14);
         CommitResult result = transaction.Commit();
         var publication = new NativeHookPublicationState();
         bool validated = false;
@@ -111,6 +114,7 @@ public sealed class NativeForeignPatchGuardTests
         StringAssert.Contains(failure.Message, "NATIVE_FOREIGN_PATCH:");
         Assert.IsFalse(publication.HasStarted, "A refused candidate began publication and can no longer be rolled back.");
         Assert.IsTrue(!handle.IsInstalled && !validated && before.SequenceEqual(Read(occupied, 15)), "The occupied span was written.");
+        Assert.IsTrue(!clean.IsInstalled && cleanBefore.SequenceEqual(Read(page, 15)), "The clean sibling was published after the pair was refused.");
         Assert.IsTrue(errors.Count == 1 && errors[0].Contains("Jump at +5") && errors[0].Contains("RVA 0x100"),
             "The refusal did not log one Error with RVA and jump hint: " + string.Join(Environment.NewLine, errors));
         bool released = false;

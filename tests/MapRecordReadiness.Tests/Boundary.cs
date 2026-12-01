@@ -268,6 +268,7 @@ namespace APIShared
         internal static SavegameModSettingsRecord PrepareHostSave(string path) => null;
         internal static void PublishPreparedHostValues() { }
         internal static void CancelLoadChoice() { }
+        internal static void ClearRejectedNativeLoadRecord() { }
         internal static void AcceptPreparedClient(string path, SavegameModSettingsRecord record) { }
         internal static bool TryDeserialize(byte[] bytes, out SavegameModSettingsRecord record) { record = null; return false; }
     }

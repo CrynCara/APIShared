@@ -19,7 +19,7 @@ namespace APIShared
         /// <summary>Display name of the API plugin.</summary>
         public const string PluginName = "APIShared";
         /// <summary>Current API plugin version.</summary>
-        public const string PluginVersion = "0.81.0";
+        public const string PluginVersion = "0.82.0";
 
         // Services retain this forwarding logger after startup cleanup (failures via RuntimeHealth; Debug only with diagnostics).
         private BepInEx.Logging.ManualLogSource RuntimeLogger => Internal.DebugLogHelper.ForExternalCode(Logger);
@@ -104,6 +104,11 @@ namespace APIShared
                 new NativeInitializationStep("Vanilla AutoTrade option", () => Economy.AutoTrade.Initialize(context, hash, RuntimeLogger)),
                 new NativeInitializationStep("map filename policy", () => Maps.MapLoadPolicy.Initialize(hash, RuntimeLogger)),
                 new NativeInitializationStep("typed construction costs", () => Buildings.ConstructionCosts.Initialize(context.ModuleHandle, context.Memory, hash, RuntimeLogger)),
+                new NativeInitializationStep("AI building access exemptions", () =>
+                {
+                    Buildings.AiBuildingAccessNativeRuntime.Initialize(context, hash, RuntimeLogger);
+                    Buildings.AiBuildingAccessExemptions.SubscribeNativeRecheck();
+                }),
                 new NativeInitializationStep("quarry pile placement", () => Buildings.QuarryPilePlacement.Initialize(context, hash, RuntimeLogger)),
                 new NativeInitializationStep("path-component refresh", () => Pathfinding.PathComponentRefresh.Initialize(context, hash, RuntimeLogger)),
                 new NativeInitializationStep("human construction transactions", () => Buildings.HumanConstructionRuntime.Initialize(context, hash, RuntimeLogger)),

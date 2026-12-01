@@ -89,4 +89,56 @@ public sealed class SimulationAgreementTests
         Assert.IsFalse(SimulationAgreementPolicy.Accepts(legacy, enabled));
         Assert.IsFalse(SimulationAgreementPolicy.Accepts(ready, "world"));
     }
+
+    [TestMethod]
+    public void AiBuildingAccessUsesOneAgreedListEvenWhenOnePeerCannotInstallIt()
+    {
+        const string baseline = "world=r1";
+        string key = SimulationAgreementPolicy.AiBuildingAccessKey(new string('a', 64));
+        string ready = baseline + ";" + key + "=o1";
+        string unavailable = baseline + ";" + key + "=o0";
+        string changed = baseline + ";" + SimulationAgreementPolicy.AiBuildingAccessKey(new string('b', 64)) + "=o1";
+
+        Assert.IsTrue(SimulationAgreementPolicy.TryDecide(ready, new[] { ready, ready }, out string enabled, out _));
+        Assert.IsTrue(SimulationAgreementPolicy.Accepts(ready, enabled));
+        Assert.IsFalse(SimulationAgreementPolicy.Accepts(unavailable, enabled));
+        Assert.IsTrue(SimulationAgreementPolicy.TryDecide(ready, new[] { ready, unavailable }, out string fallback, out _));
+        var fallbackEntries = fallback.Split(';');
+        Assert.IsTrue(System.Array.Exists(fallbackEntries, SimulationAgreementPolicy.IsVanillaAiBuildingAccessDecision));
+        CollectionAssert.DoesNotContain(fallbackEntries, key);
+        Assert.IsTrue(SimulationAgreementPolicy.Accepts(ready, fallback));
+        Assert.IsTrue(SimulationAgreementPolicy.Accepts(unavailable, fallback));
+        Assert.IsFalse(SimulationAgreementPolicy.Accepts(changed, fallback));
+        Assert.IsFalse(SimulationAgreementPolicy.Accepts(baseline, fallback));
+        Assert.IsTrue(SimulationAgreementPolicy.MatchesAiBuildingAccessDecision(unavailable, enabled));
+        Assert.IsTrue(SimulationAgreementPolicy.MatchesAiBuildingAccessDecision(unavailable, fallback));
+        Assert.IsFalse(SimulationAgreementPolicy.MatchesAiBuildingAccessDecision(changed, fallback));
+        Assert.IsFalse(SimulationAgreementPolicy.MatchesAiBuildingAccessDecision(baseline, fallback));
+        Assert.IsFalse(SimulationAgreementPolicy.Accepts(ready, "world"));
+        Assert.IsFalse(SimulationAgreementPolicy.Accepts(ready, fallback + ";" + key));
+    }
+
+    [TestMethod]
+    public void AiBuildingAccessRequiresReportsAndRejectsUnequalOrMalformedLists()
+    {
+        const string baseline = "world=o1";
+        string key = SimulationAgreementPolicy.AiBuildingAccessKey(new string('a', 64));
+        string ready = baseline + ";" + key + "=o1";
+        string changedKey = SimulationAgreementPolicy.AiBuildingAccessKey(new string('b', 64));
+        string changed = baseline + ";" + changedKey + "=o1";
+
+        Assert.IsFalse(SimulationAgreementPolicy.TryDecide(ready, new[] { ready, null }, out _, out _, out bool waiting));
+        Assert.IsTrue(waiting);
+        Assert.IsFalse(SimulationAgreementPolicy.TryDecide(ready, new[] { ready, changed }, out _, out string reason, out waiting));
+        Assert.AreEqual(SimulationAgreementPolicy.AiBuildingAccessMismatch, reason);
+        Assert.IsFalse(waiting);
+        Assert.IsFalse(SimulationAgreementPolicy.TryDecide(baseline, new[] { baseline, ready }, out _, out reason));
+        Assert.AreEqual(SimulationAgreementPolicy.AiBuildingAccessMismatch, reason);
+        Assert.IsTrue(SimulationAgreementPolicy.HaveDifferentAiBuildingAccessReports(baseline, ready));
+        Assert.IsFalse(SimulationAgreementPolicy.HaveDifferentAiBuildingAccessReports(ready, baseline + ";" + key + "=o0"));
+        Assert.IsFalse(SimulationAgreementPolicy.Accepts(ready + ";" + changedKey + "=o1", key));
+        Assert.IsFalse(SimulationAgreementPolicy.Accepts(baseline + ";" + key + "=r1", key));
+        Assert.IsFalse(SimulationAgreementPolicy.Accepts(baseline + ";" + key + "x=o1", key));
+    }
+
 }

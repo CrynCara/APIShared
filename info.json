@@ -3,13 +3,21 @@
   "Author": "Serpens66",
   "Name": "APIShared",
   "Description": "Shared typed native infrastructure and extensible lobby ModSettings preset API for Serps and third-party mods.",
-  "Version": "0.81.0",
+  "Version": "0.82.0",
   "Website": "https://github.com/SHCDE-APIShared/APIShared",
   "MinimumScriptExtenderVersion": "2.14.0",
   "MaximumScriptExtenderVersion": "",
   "Manifest": 1,
   "NetworkMode": 1,
   "SerpChangelog": [
+    {
+      "Version": "0.82.0",
+      "Changes": [
+        "Let mods declare which AI buildings can be built, rebuilt, and kept without a route to the keep, including in completed starting castles.",
+        "Agree on AI building access rules across multiplayer peers before native map initialization.",
+        "Notify multiplayer peers when a confirmed AI building access rule cannot be activated during loading, so they can end the same load attempt."
+      ]
+    },
     {
       "Version": "0.81.0",
       "Changes": [

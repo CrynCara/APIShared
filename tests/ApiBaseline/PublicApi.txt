@@ -390,6 +390,12 @@ APIShared.BuildingRepairQuote | public int Panel { get; }
 APIShared.BuildingRepairQuote | public int Pitch { get; }
 APIShared.BuildingRepairQuote | public int Stone { get; }
 APIShared.BuildingRepairQuote | public int Wood { get; }
+APIShared.Buildings.AiBuildingAccessExemptionHandle | public sealed class APIShared.Buildings.AiBuildingAccessExemptionHandle
+APIShared.Buildings.AiBuildingAccessExemptionHandle | public bool TrySetTypes(System.Collections.Generic.IReadOnlyCollection<SHCDESE.Interop.eStructs> types, out string reason)
+APIShared.Buildings.AiBuildingAccessExemptions | public static class APIShared.Buildings.AiBuildingAccessExemptions
+APIShared.Buildings.AiBuildingAccessExemptions | public static bool IsAvailable { get; }
+APIShared.Buildings.AiBuildingAccessExemptions | public static bool TryRegister(string ownerGuid, string registrationId, out APIShared.Buildings.AiBuildingAccessExemptionHandle handle, out string reason)
+APIShared.Buildings.AiBuildingAccessExemptions | public static string UnavailableReason { get; }
 APIShared.Buildings.BuildMenuAvailability | public static class APIShared.Buildings.BuildMenuAvailability
 APIShared.Buildings.BuildMenuAvailability | public const int MaximumMapper = 511
 APIShared.Buildings.BuildMenuAvailability | public static bool IsAvailable { get; }

@@ -24,6 +24,7 @@ namespace APIShared
         private bool nativeLoadFailed;
         internal NativeClockState NativeClock => Volatile.Read(ref nativeClock);
         internal long LastAttemptId => Volatile.Read(ref sequence);
+        internal bool IsLatestAttempt(long id) => id > 0 && LastAttemptId == id;
         // A wrapper may execute Original before it can attach a published world to an attempt.
         // An idle boundary identifies a gap in native loading even when NativeClock stays null.
         internal long? IdleNativeLoadBoundary

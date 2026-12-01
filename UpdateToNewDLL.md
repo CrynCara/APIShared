@@ -13,6 +13,7 @@
 - [Synchronized-save archive context](#synchronized-save-archive-context)
 - [Native field knowledge](#native-field-knowledge)
 - [AI market sell policies](#ai-market-sell-policies)
+- [AI building access exemptions](#ai-building-access-exemptions)
 - [Fixes wheat-sale startup correction](#fixes-wheat-sale-startup-correction)
 - [Pathfinding table replacements](#pathfinding-table-replacements)
 - [Group-move exclusion mark](#group-move-exclusion-mark)
@@ -2948,3 +2949,30 @@ BugfixesAndQoL hook ownership during the consumer transition.
 The optional Chore metadata uses the shared native reader and the verified
 executed opcode-36 context. It is not an origin tag for the producer. Re-audit
 this dispatch context alongside command 9 before using it after a DLL change.
+
+## AI building access exemptions
+
+Canonical SHA-256 `FBCB93195FC7EFCA9BDAC5204852EFDD76F9818F59A6711750D77C9CEF2831E2`.
+APIShared owns both hook spans under `Buildings.AiBuildingAccessExemptions`.
+
+| Site | Original bytes | Behavior and continuation |
+|---|---|---|
+| `0xC3BF0` | `4883EC384963C04C8D1502C4F3FF` | Native signed structure type in R8D. For a registered type return EAX=1 before the original prologue. Otherwise replay the stack adjustment, sign extension and image-base load, then resume at `0xC3BFE`. |
+| `0xC8FB6` | `480FBF430241833C84000F857E000000` | RBX already points to the owner-matched record's alive word. The type is at +2 and the group DWORD is at +0x1D8. For a registered ungrouped record continue at the next-record branch `0xC9044`. Otherwise replay the table test and continue at `0xC8FC6` or `0xC9044` as selected by Vanilla. |
+
+`0xC3BF0` has five AI construction callers, including the AIV executor
+`0x51790`. Both normal construction and the free completed-castle pass
+`0x55F50` reach that executor. The sweep `0xC8F50` is called by the AI
+scheduler at `0x57330`. A failing accessibility result can mark linked group
+records, so the new exemption covers audited standalone types. The Vanilla
+type-exemption table at `0x2E4FE0` also feeds general entrance consumers and is
+read-only for this service. The existing narrower BugfixesAndQoL hook at
+`0xC8FD7` owns the later sweep result decision.
+
+Recheck the enumerated native type catalog against the installed Extender.
+Audit complete caller sets and group writers, compare both spans and their
+continuations with the canonical executable and live image, and replay both
+accepted and original native branches against the real RedBird backend.
+Publish the pair transactionally. A changed image or a conflicting patch leaves
+the feature unavailable. There is no pattern fallback because the type catalog,
+group layout and caller scope are all hash-bound.
