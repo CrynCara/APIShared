@@ -56,6 +56,9 @@ namespace Core.Tests
             var before = Capture(state);
             Assert.AreEqual(GoodsTransactionStatus.Applied, state.PrepareExchange(good, 1, building, 3, -7, out var abandoned, out string reason), reason);
             Assert.IsTrue(abandoned.IsPrepared);
+            Assert.IsFalse(state.TryRetire(good, out var retirement, out var retired, out _));
+            Assert.IsNull(retirement); Assert.AreEqual(0, retired.Length);
+            Assert.IsTrue(abandoned.IsPrepared, "Retirement invalidated the existing exchange preparation.");
             Assert.AreEqual(0, state.GetOccupied(1, 10, 1, StoragePool.Armory));
             abandoned.Dispose();
             EqualSnapshot(before, state);
@@ -355,6 +358,157 @@ namespace Core.Tests
             Assert.IsFalse(source.Reconcile(_ => default, out var candidate, out string reason));
             Assert.AreSame(source, candidate); Assert.IsFalse(string.IsNullOrEmpty(reason));
             EqualSnapshot(before, source);
+            object publication = source.PublicationIdentity;
+            Assert.IsFalse(source.TryRetire(good, out candidate, out var retired, out reason));
+            Assert.IsNull(candidate); Assert.AreEqual(0, retired.Length);
+            Assert.IsFalse(string.IsNullOrEmpty(reason));
+            Assert.AreSame(publication, source.PublicationIdentity);
+            EqualSnapshot(before, source);
+        }
+
+        [TestMethod]
+        public void RetirementDrainsOnlyTheExactDormantGoodAndReturnsIndependentBuildingValues()
+        {
+            var source = new NativeStorageState();
+            CustomGoodId target = Register(source, "target.owner"), sibling = Register(source, "target.owner", "other"),
+                foreign = Register(source, "foreign.owner");
+            NativeStorageProbe first = Probe(), second = Probe(2, 20, 2);
+            Apply(source, target, 1, first, 3); Apply(source, target, 2, second, 4);
+            Apply(source, sibling, 3, first, 2); Apply(source, foreign, 1, first, 5);
+            var saved = Capture(source);
+            var registrations = source.GetRegistrations().Where(entry => !entry.Good.Equals(target)).ToArray();
+            Assert.IsTrue(NativeStorageState.TryRestore(registrations, saved.Goods, saved.Stores, out var loaded, out string reason), reason);
+            var before = Capture(loaded);
+            object publication = loaded.PublicationIdentity, cargoPublication = loaded.CargoPublicationIdentity;
+
+            Assert.IsTrue(loaded.TryRetire(target, out var candidate, out var retired, out reason), reason);
+            Assert.AreNotSame(loaded, candidate);
+            Assert.IsTrue(retired.Select(row => (row.Good, row.Slot, row.GlobalId, row.Player, row.Kind, row.Quantity)).SequenceEqual(new[] {
+                (target, 1, 10u, 1, StoragePool.Armory, 3), (target, 2, 20u, 2, StoragePool.Armory, 4) }));
+            Assert.AreSame(publication, loaded.PublicationIdentity);
+            Assert.AreSame(cargoPublication, loaded.CargoPublicationIdentity);
+            EqualSnapshot(before, loaded); EqualSnapshot(saved, source);
+            Assert.AreEqual(0, Balance(candidate, target, 1).Quantity);
+            Assert.AreEqual(0, Balance(candidate, target, 2).Quantity);
+            Assert.AreEqual(2, Balance(candidate, sibling).Quantity);
+            Assert.AreEqual(5, Balance(candidate, foreign).Quantity);
+            Assert.AreEqual(7, candidate.GetOccupied(1, 10, 1, StoragePool.Armory));
+            Assert.AreEqual(0, candidate.GetOccupied(2, 20, 2, StoragePool.Armory));
+            Assert.AreEqual(4L, candidate.GetLastSequence(target.OwnerGuid));
+            Assert.AreEqual(1L, candidate.GetLastSequence(foreign.OwnerGuid));
+            Assert.AreEqual(3, candidate.GetRegistrations(false).Length);
+            Assert.AreEqual(2, candidate.GetRegistrations().Length);
+            Assert.IsFalse(candidate.TryGetQuantity(target, first, out _, out _), "Retirement activated the dormant target.");
+            Assert.AreEqual(GoodsTransactionStatus.AlreadyApplied,
+                candidate.PrepareExchange(sibling, 3, first, 2, 0, out var replay, out _));
+            Assert.IsNull(replay);
+            Assert.AreEqual(GoodsTransactionStatus.AlreadyApplied,
+                candidate.PrepareExchange(foreign, 1, first, 5, 0, out replay, out _));
+            Assert.IsNull(replay);
+
+            var retiredSave = Capture(candidate);
+            Assert.IsTrue(NativeStorageState.TryRestore(candidate.GetRegistrations(), retiredSave.Goods, retiredSave.Stores,
+                out var restored, out reason), reason);
+            EqualSnapshot(retiredSave, restored);
+            Assert.IsTrue(candidate.TryRetire(target, out var empty, out var noRows, out reason), reason);
+            Assert.AreSame(candidate, empty); Assert.AreEqual(0, noRows.Length);
+            Assert.AreEqual(4L, empty.GetLastSequence(target.OwnerGuid));
+            retired[0] = default; // The caller owns these values, never either state's published rows.
+            EqualSnapshot(retiredSave, candidate); EqualSnapshot(before, loaded);
+        }
+
+        [TestMethod]
+        public void RetirementOfAKnownEmptyGoodIsANoOpAndUnknownGoodsCannotInventAuthority()
+        {
+            var state = new NativeStorageState();
+            CustomGoodId good = Register(state, "third.party");
+            var before = Capture(state);
+            object publication = state.PublicationIdentity, cargoPublication = state.CargoPublicationIdentity;
+            Assert.IsTrue(state.TryRetire(good, out var candidate, out var retired, out string reason), reason);
+            Assert.AreSame(state, candidate); Assert.AreEqual(0, retired.Length);
+            Assert.AreEqual(0L, state.GetLastSequence(good.OwnerGuid));
+            foreach (CustomGoodId unknown in new[] { default(CustomGoodId), new CustomGoodId(good.OwnerGuid, "unknown") })
+            {
+                Assert.IsFalse(state.TryRetire(unknown, out candidate, out retired, out reason));
+                Assert.IsNull(candidate); Assert.AreEqual(0, retired.Length); Assert.IsFalse(string.IsNullOrEmpty(reason));
+            }
+            Assert.AreSame(publication, state.PublicationIdentity);
+            Assert.AreSame(cargoPublication, state.CargoPublicationIdentity);
+            EqualSnapshot(before, state);
+        }
+
+        [TestMethod]
+        public void RetirementRefusesPreparedAndUndeliveredCargoEvenWithoutPhysicalRows()
+        {
+            var state = new NativeStorageState();
+            CustomGoodId good = Register(state, "third.party");
+            var empty = Capture(state);
+            Assert.AreEqual(GoodsTransactionStatus.Applied,
+                state.PrepareCreateCargo(good, 1, 1, 8, out var create, out var lot, out string reason), reason);
+            Assert.IsFalse(state.TryRetire(good, out var candidate, out var retired, out _));
+            Assert.IsNull(candidate); Assert.AreEqual(0, retired.Length); Assert.IsTrue(create.IsPrepared);
+            create.Dispose(); EqualSnapshot(empty, state);
+
+            Assert.AreEqual(GoodsTransactionStatus.Applied,
+                state.PrepareCreateCargo(good, 1, 1, 8, out create, out lot, out reason), reason);
+            using (create) create.Publish();
+            var issued = Capture(state);
+            Assert.AreEqual(0, state.RowCount);
+            Assert.IsFalse(state.TryRetire(good, out candidate, out retired, out reason));
+            Assert.IsNull(candidate); Assert.AreEqual(0, retired.Length); Assert.IsFalse(string.IsNullOrEmpty(reason));
+            EqualSnapshot(issued, state);
+            Assert.AreEqual(0L, state.GetLastSequence(good.OwnerGuid));
+            Assert.IsTrue(state.TryGetCargo(good.OwnerGuid, 1, out var retained)); Assert.AreEqual(8, retained.Remaining);
+
+            Assert.AreEqual(GoodsTransactionStatus.Applied, state.PrepareDiscardCargo(lot, out var discard, out _, out reason), reason);
+            using (discard) discard.Publish();
+            var terminal = Capture(state);
+            Assert.IsTrue(state.TryRetire(good, out candidate, out retired, out reason), reason);
+            Assert.AreSame(state, candidate); Assert.AreEqual(0, retired.Length);
+            Assert.IsTrue(candidate.HasCargoHistory); Assert.AreEqual(1L, candidate.GetLastCargoSequence(good.OwnerGuid));
+            Assert.IsTrue(NativeStorageState.TryRestore(candidate.GetRegistrations(), terminal.Goods, terminal.Stores,
+                out var restored, out reason), reason);
+            EqualSnapshot(terminal, restored);
+        }
+
+        [TestMethod]
+        public void RetirementKeepsTerminalAndForeignCargoReplayThroughThePairedCodec()
+        {
+            var source = new NativeStorageState();
+            CustomGoodId target = Register(source, "target.owner"), foreign = Register(source, "foreign.owner");
+            Apply(source, target, 1, Probe(), 3);
+            Assert.AreEqual(GoodsTransactionStatus.Applied,
+                source.PrepareCreateCargo(target, 1, 1, 8, out var create, out var targetLot, out string reason), reason);
+            using (create) create.Publish();
+            Assert.AreEqual(GoodsTransactionStatus.Applied, source.PrepareDiscardCargo(targetLot, out var discard, out _, out reason), reason);
+            using (discard) discard.Publish();
+            Assert.AreEqual(GoodsTransactionStatus.Applied,
+                source.PrepareCreateCargo(foreign, 1, 1, 8, out create, out var foreignLot, out reason), reason);
+            using (create) create.Publish();
+            Assert.AreEqual(GoodsTransactionStatus.Applied,
+                source.PrepareDepositCargo(foreignLot, Probe(), 3, out var deposit, out _, out reason), reason);
+            using (deposit) deposit.Publish();
+            var saved = Capture(source);
+            var registrations = new[] { new NativeStorageGoodRegistration(foreign, StoragePool.Armory) };
+            Assert.IsTrue(NativeStorageState.TryRestore(registrations, saved.Goods, saved.Stores, out var loaded, out reason), reason);
+            Assert.IsTrue(loaded.TryRetire(target, out var candidate, out var retired, out reason), reason);
+            Assert.AreEqual(1, retired.Length); Assert.AreEqual(3, retired[0].Quantity);
+            Assert.AreEqual(2, candidate.GetRegistrations(false).Length); Assert.AreEqual(1, candidate.GetRegistrations().Length);
+            Assert.IsTrue(candidate.HasCargoHistory); Assert.AreEqual(2, candidate.StoresSchema);
+            Assert.AreEqual(2, candidate.CargoRecordCount);
+            Assert.AreEqual(1L, candidate.GetLastCargoSequence(target.OwnerGuid));
+            Assert.AreEqual(1L, candidate.GetLastCargoSequence(foreign.OwnerGuid));
+            Assert.IsTrue(candidate.TryGetCargo(target.OwnerGuid, 1, out var terminal));
+            Assert.AreEqual(0, terminal.Remaining); Assert.AreEqual(NativeStorageState.CargoReceiptKind.Discard, terminal.Receipt.Kind);
+            var retiredSave = Capture(candidate);
+            Assert.AreEqual(GoodsTransactionStatus.AlreadyApplied,
+                candidate.PrepareDepositCargo(foreignLot, Probe(), 3, out var replay, out var retained, out reason), reason);
+            Assert.IsNull(replay); Assert.AreEqual(5, retained.Remaining); Assert.AreEqual(3, Balance(candidate, foreign).Quantity);
+            Assert.AreEqual(0, Balance(candidate, target).Quantity);
+            EqualSnapshot(retiredSave, candidate); EqualSnapshot(saved, loaded); EqualSnapshot(saved, source);
+            Assert.IsTrue(NativeStorageState.TryRestore(candidate.GetRegistrations(), retiredSave.Goods, retiredSave.Stores,
+                out var restored, out reason), reason);
+            EqualSnapshot(retiredSave, restored);
         }
 
         [TestMethod]

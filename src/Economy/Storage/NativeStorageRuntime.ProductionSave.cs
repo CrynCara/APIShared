@@ -85,6 +85,29 @@ namespace APIShared.Economy
         internal void FreezeProductionSave() => FreezeProductionSave(false);
         internal void FreezeProductionSave(bool protectedCapture)
         {
+            if (retirementOnlyStartup)
+            {
+                if (!RetirementContext(out object retirementWorld, out NativeStorageState retirementState, out string retirementReason))
+                    throw new InvalidOperationException(retirementReason);
+                // Freeze the exact selected pair; no activation or foreign-owner loss maintenance.
+                var checkpoint = new NativeStorageProductionSave(retirementState, retirementWorld, protectedCapture);
+                var source = RetirementSource;
+                CriticalImportCommitLease lease;
+                // The existing critical writer opens its factory frame before this freeze.
+                // Use its established joined-world publication guard, never the retirement
+                // mutation gate (which must continue to refuse every factory frame).
+                bool acquired = criticalEnrollmentRequested
+                    ? source.Registry.TryAcquireCriticalWorldPublication(source, preparedStorageOrigin, null,
+                        retirementWorld, stagedSession, out lease, out retirementReason)
+                    : source.Registry.TryAcquireStorageRetirementCommit(source, preparedStorageOrigin, retirementWorld,
+                        stagedSession, false, out lease, out retirementReason);
+                if (!acquired) throw new InvalidOperationException(retirementReason);
+                using (lease)
+                {
+                    state = retirementState; Volatile.Write(ref boundWorld, retirementWorld); staged = null; productionSave = checkpoint;
+                }
+                preparedLoad.ReleaseState(); return;
+            }
             if (engine == null || !Monitor.IsEntered(engine) || !ready)
                 throw new InvalidOperationException("Custom production saving needs the active protected storage owner.");
             if (productionSave != null) throw new InvalidOperationException("A production storage checkpoint is already frozen.");

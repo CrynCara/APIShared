@@ -11,8 +11,9 @@ physical allocations.
 Register once on initialized Unity startup, after API readiness and before the
 first mission. Both owner GUIDs and local IDs follow the printable-ASCII limits of
 [`CustomGoodId`](CUSTOM_GOODS.md). Choose stable IDs rather than translated labels.
-The first registration installs one process-lived capacity cohort and versioned
-save handler; merely obtaining the client does nothing.
+The first active-good registration installs one process-lived capacity cohort and
+versioned save handler; merely obtaining the client does nothing. Saved-good
+[retirement](#retire-one-saved-good) has a separate persistence-only startup path.
 
 ```csharp
 if (!api.NativeStorage.TryRegisterGood("medium-armor", NativeStoragePool.Armory,
@@ -454,6 +455,81 @@ the old ledger or hooks can retire. An older raw-record consumer cannot interpre
 a new versioned envelope; document that material downgrade limit. This API does
 not establish native route, live coexistence, multiplayer import, UI, audio or
 visual acceptance.
+
+## Retire one saved good
+
+An owner leaving shared storage can declare its exact saved local good ID without
+registering a placeholder `NativeStoredGood` or guessing its former pool. During
+initialized Unity startup, after API readiness and before any world, call:
+
+```csharp
+if (!api.NativeStorage.TryRegisterRetirement("medium-armor",
+        out NativeStorageRetirement retirement, out string reason))
+    Log(reason);
+```
+
+The handle and declaration last for the process. An active registration for the
+same owner/good, duplicate declaration or late registration refuses. Retirement-only
+startup registers persistence but installs no capacity hooks or reconciliation
+tick. It does not unregister an existing capacity owner, certify competing private
+hooks or supply a live toggle. See the [declarations](../src/Economy/Storage/NativeStorageRetirement.Contracts.cs)
+and the alternative startup helper in the [existing example](../examples/ThirdPartyMod/NativeStorageExample.cs).
+
+After the complete matching load, hold the actual engine monitor in a confirmed
+known single-player/editor world and call `retirement.TryPrepare(out plan, out reason)`.
+The exact readable completed source, archive window and native world must match;
+a session ID or missing callback cannot establish that association. A correctly
+associated `NoRecord` or absent target can produce an empty plan without inventing
+a catalog entry, stock or sequence. Unknown, corrupt, too-new or passive records
+refuse. Preparation and refusal do not activate storage or reconcile other owners'
+losses. No preview or abandoned plan authorizes private stock credit.
+
+`NativeStorageRetirementPlan` exposes `OwnerGuid`, `GoodId`, diagnostic
+`MissionSessionId` and immutable `Allocations`. Each owned value contains
+`BuildingId`, unsigned `GlobalId`, `PlayerId`, `Pool` and positive `Quantity` in
+saved allocation order. Only that complete owner/good identity is selected;
+same-named foreign goods and the owner's sibling goods remain separate. Every
+target building must still match its live identity, owner and pool. An unavailable
+validated native reader refuses; declaration does not bypass native validation.
+
+Preallocate and validate the consumer's destination before committing. While
+retaining the engine boundary, call:
+
+```csharp
+if (retirement.TryPrepare(out NativeStorageRetirementPlan plan, out reason))
+{
+    // Preallocate and validate the qualified consumer replacement here.
+    if (retirement.TryCommit(plan, out GoodsTransactionStatus status, out reason))
+    {
+        // Applied: publish that replacement by nonthrowing assignment.
+        // AlreadyApplied: no additional quantity was retired or granted for private credit.
+    }
+}
+```
+
+The framework publishes its private ledger debit and physical-row removal together
+after final source/world/publication and save-idle checks. It writes no native
+goods or gold and invokes no consumer callback. Prepared exchanges/cargo, pending
+imports, frozen or capturing saves and native add-goods chains refuse. Reused,
+captured or destroyed target buildings also refuse, without maintenance as a side
+effect. Exact immediate retry of the same plan returns `AlreadyApplied`; changed
+source, world or state publications require fresh preparation. Plans cannot cross
+a load/unload or become a general withdrawal capability.
+
+Outstanding target cargo (`Remaining > 0`) refuses physical-only retirement.
+Dormant catalog identities, owner watermarks, terminal cargo and replay history
+remain serializable. Ordinary maintenance debits consume owner sequences and can
+expire bounded terminal receipts, including another owner's receipt; their
+watermarks prevent execution again. Exhaustion or failed clone/save validation
+leaves the original pair intact. A known empty target is an inert no-op.
+
+Existing cargo/protected checkpoint certification remains required for the shared
+world and related consumer records; retirement cannot downgrade its marker or
+minimum reader. Framework stock publication does not make a private-ledger cutover
+or its saves atomic. The consumer must qualify its preallocated replacement,
+cancellation/retry handling, every stock caller and complete joint save/restore
+path before enabling its private authority. A retained terminal history is not
+proof that shared save obligations or competing-hook restrictions disappeared.
 
 ## Public limits
 

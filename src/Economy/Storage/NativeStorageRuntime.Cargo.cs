@@ -10,7 +10,7 @@ namespace APIShared.Economy
         // Bound/staged cargo history and unclassified passive records need the critical save
         // owner, even without native production demand. A provable legacy schema-1 failure
         // retains the existing manual-storage save policy; it does not imply unknown cargo.
-        internal bool HasExternalCargoSaveDemand => CargoSaveCheckpointRequired(ready, blocked && passiveCargoRecord, state, staged);
+        internal bool HasExternalCargoSaveDemand => CargoSaveCheckpointRequired(ready || RetirementPersistenceReady, blocked && passiveCargoRecord, state, staged);
         internal static bool CargoSaveCheckpointRequired(bool initialized, bool passive,
             NativeStorageState current, NativeStorageState pending) => initialized &&
             (passive || current != null && current.HasCargoHistory || pending != null && pending.HasCargoHistory);
