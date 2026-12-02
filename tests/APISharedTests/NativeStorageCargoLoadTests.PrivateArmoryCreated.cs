@@ -126,6 +126,7 @@ namespace APISharedTests
         {
             var effects = new ArmoryStartupEffects();
             NativeStoredGood last = null;
+            CriticalSaveParticipant participant = null;
             using (var fixture = new RuntimeBinding(true, false, protectedStorage: true, activate: false,
                 retirementOnly: true, checkpointAvailable: true, armoryStartup: effects, configure: binding =>
                 {
@@ -135,7 +136,7 @@ namespace APISharedTests
                         for (int index = 0; index < NativeStorageState.MaximumGoods; index++)
                             last = RegisterEditorCatalogGood(binding, index);
                     });
-                    var participant = new PrivateRestoreMember(binding, "full-editor-catalog", 0).Participant;
+                    participant = new PrivateRestoreMember(binding, "full-editor-catalog", 0).Participant;
                     Assert.IsFalse(binding.Runtime.TryRegisterPrivateArmoryCapacity(binding.Retirement, participant,
                         out var owner, out string reason));
                     Assert.IsNull(owner);
@@ -146,8 +147,11 @@ namespace APISharedTests
                 }))
             lock (fixture.Gate)
             using (new PrivateRestoreEngineScope(fixture.Gate))
+            using (new CreatedArmoryUnityScope(fixture.Registry))
             {
-                Assert.IsTrue(fixture.Runtime.TryGetStock(last.Key, 1, out _, out string reason), reason);
+                Assert.IsTrue(CriticalSaveRuntime.TryConfirmCreatedWorld(participant.OwnerGuid, participant,
+                    MissionLifecycleService.ActiveContext, out string reason), reason);
+                Assert.IsTrue(fixture.Runtime.TryGetStock(last.Key, 1, out _, out reason), reason);
                 Assert.AreEqual(NativeStorageState.MaximumGoods, fixture.CurrentState.GetRegistrations().Length);
                 AssertEditorCatalog(fixture.CurrentState, NativeStorageState.MaximumGoods);
             }
