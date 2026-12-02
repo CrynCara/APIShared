@@ -215,7 +215,7 @@ namespace APIShared.Economy
             PrivateRestoreSet selected, PrivateRestoreSelection current, object expectedState, object replacementState,
             ReadOnlySpan<NativeStoragePrivateArmoryOccupancy.Claim> changes, out string reason)
         {
-            // Both entrances validate their exact token before reaching this path.
+            // Each entrance validates its exact token before reaching this path.
             // The common witness pins that selection, its actual origin pair and
             // the shared NativeStorage publication through the final assignment.
             if (current.ArmoryClaims == null || !ReferenceEquals(current.ConsumerSource, owner.Participant.PreparedSource) ||

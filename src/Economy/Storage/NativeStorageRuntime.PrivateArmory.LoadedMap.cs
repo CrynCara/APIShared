@@ -18,11 +18,21 @@ namespace APIShared.Economy
                 VersionedSavePreparedOrigin origin, long session)
             { Owner = owner; State = state; Origin = origin; Session = session; }
 
+            // Permit the empty capacity needed by foreign imports in this map.
+            // The detached state becomes readable only after typed publication.
+            internal bool TryPublishCapacityOnly(out string reason) =>
+                Owner.Retirement.Runtime.TryPublishEmptyPrivateArmoryCapacity(Owner, Origin, Session, out reason);
+
             internal bool TryPublish(out GoodsTransactionStatus status, out string reason) =>
                 Owner.Retirement.Runtime.TryPublishPrivateArmoryLoadedMap(this, out status, out reason);
 
             internal bool TryReadCurrent(out TState state, out string reason) =>
                 Owner.Retirement.Runtime.TryReadPrivateArmoryLoadedMap(this, out state, out reason);
+
+            internal bool TryReplaceCurrent(TState expectedState, TState replacementState,
+                ReadOnlySpan<NativeStoragePrivateArmoryOccupancy.Claim> changes, out string reason) =>
+                Owner.Retirement.Runtime.TryReplacePrivateArmoryLoadedMap(this, expectedState, replacementState,
+                    changes, out reason);
         }
 
         private bool TryPreparePrivateArmoryLoadedMap<TState>(PrivateArmoryCapacityOwner owner, VersionedSaveLoad load,
@@ -120,15 +130,34 @@ namespace APIShared.Economy
             out TState current, out string reason) where TState : class
         {
             current = null;
+            if (!TryReadPrivateArmoryLoadedMapSelection(token, out _, out var selection, out reason)) return false;
+            current = (TState)selection.State;
+            return true;
+        }
+
+        private bool TryReplacePrivateArmoryLoadedMap<TState>(PrivateArmoryLoadedMap<TState> token,
+            TState expectedState, TState replacementState, ReadOnlySpan<NativeStoragePrivateArmoryOccupancy.Claim> changes,
+            out string reason) where TState : class
+        {
+            if (!TryReadPrivateArmoryLoadedMapSelection(token, out var selected, out var current, out reason) ||
+                !CanPreparePrivateArmoryReplacement(expectedState, replacementState, changes.Length, out reason)) return false;
+            return TryReplaceSelectedPrivateArmoryState(token.Owner, selected, current, expectedState, replacementState,
+                changes, out reason);
+        }
+
+        private bool TryReadPrivateArmoryLoadedMapSelection<TState>(PrivateArmoryLoadedMap<TState> token,
+            out PrivateRestoreSet selected, out PrivateRestoreSelection selection, out string reason) where TState : class
+        {
+            selection = null;
             var owner = token.Owner;
-            var selected = Volatile.Read(ref privateRestoreSet);
+            selected = Volatile.Read(ref privateRestoreSet);
             if (!ReferenceEquals(owner, Volatile.Read(ref privateArmoryCapacityOwner)) || !OwnsRetirement(owner.Retirement) ||
                 selected == null || selected.Generation != token.Origin.Generation ||
                 !selected.Selections.TryGetValue(owner.Retirement, out var entry) || !ReferenceEquals(entry.Token, token) ||
                 !ReferenceEquals(entry.ConsumerOrigin, token.Origin) ||
                 !IsCurrentPrivateRestoreSelection(selected, entry, owner.NativeSource, token.Session, null))
             { reason = "This loaded-map Armory state is not currently selected."; return false; }
-            current = (TState)entry.State;
+            selection = entry;
             reason = string.Empty;
             return true;
         }

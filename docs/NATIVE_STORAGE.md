@@ -683,6 +683,12 @@ slot. Initialization then leaves shared storage and any verified empty Armory
 capacity selection intact. The first protected save after successful
 initialization can reopen through the paired archive path.
 
+A token for the exact map may publish capacity before the detached state
+is selected. This permits foreign imports to account for the same Armory
+while both origins still identify that load. After selection, the token
+can replace private state and rack claims together. Repeating publication
+keeps the latest accepted state and the next protected save captures it.
+
 Public enrollment remains future work.
 
 Core fixtures execute the production state and codec. After warm-up, 1,000
