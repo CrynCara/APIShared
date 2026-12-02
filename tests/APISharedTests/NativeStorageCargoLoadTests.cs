@@ -201,7 +201,8 @@ namespace APISharedTests
             internal string StartupFailure => (string)typeof(NativeStorageRuntime).GetField("failure", Fields).GetValue(Runtime);
 
             internal RuntimeBinding(bool editorCreated, bool cargo = true, bool protectedStorage = false,
-                Action<RuntimeBinding> configure = null, bool activate = true, Action<bool> demandSink = null, bool retirementOnly = false, Action<NativeStorageState, CustomGoodId> seedStock = null, bool checkpointAvailable = false)
+                Action<RuntimeBinding> configure = null, bool activate = true, Action<bool> demandSink = null, bool retirementOnly = false, Action<NativeStorageState, CustomGoodId> seedStock = null, bool checkpointAvailable = false,
+                ArmoryStartupEffects armoryStartup = null)
             {
                 // Demand updates would write native fixture memory if a process-wide cohort
                 // existed. Preserve it; do not clear/replace it to make this fixture run.
@@ -216,7 +217,9 @@ namespace APISharedTests
                     execution = (MissionExecutionSession)typeof(MissionLifecycleService).GetField("executionSession", Fields).GetValue(service);
                     executing = typeof(MissionLifecycleService).GetField("executing", Fields);
                     Published.SetValue(null, service);
-                    Runtime = retirementOnly
+                    Runtime = armoryStartup != null
+                        ? armoryStartup.Create(() => checkpointAvailable)
+                        : retirementOnly
                         ? new NativeStorageRuntime(demandSink ?? (_ => { }), () => checkpointAvailable)
                         : demandSink == null
                         ? (NativeStorageRuntime)Activator.CreateInstance(typeof(NativeStorageRuntime), true)

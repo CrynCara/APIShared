@@ -22,6 +22,12 @@ namespace APIShared.Economy
         private readonly NativeStorageExchangeEngine exchanges;
         private readonly NativeStorageDeliveryEngine deliveries;
         private readonly Action<bool> publishNativeCapacityDemand;
+        internal delegate bool NativeCapacitySetup(out string reason);
+        internal delegate bool CapacityTickRegistration(Action<int> callback, out string reason);
+        private readonly Func<bool> privateArmoryStartupReady;
+        private readonly NativeCapacitySetup ensureNativeCapacity;
+        private readonly CapacityTickRegistration registerCapacityTick;
+        private bool nativeCapacityInstalled, capacityTickRegistered;
         private object engine, boundWorld;
         private NativeStorageState state;
         private NativeStorageState staged;
@@ -52,9 +58,18 @@ namespace APIShared.Economy
         // Controlled runtime fixtures replace only trusted process leaves. Public callers
         // cannot supply checkpoint authority; the process instance reads its real writer.
         internal NativeStorageRuntime(Action<bool> publishNativeCapacityDemand, Func<bool> retirementCheckpointAvailable)
+            : this(publishNativeCapacityDemand, retirementCheckpointAvailable, IsPrivateArmoryStartupReady,
+                NativeStorageNativeRuntime.EnsureInstalled, RegisterCapacityTick) { }
+
+        internal NativeStorageRuntime(Action<bool> publishNativeCapacityDemand, Func<bool> retirementCheckpointAvailable,
+            Func<bool> privateArmoryStartupReady, NativeCapacitySetup ensureNativeCapacity,
+            CapacityTickRegistration registerCapacityTick)
         {
             this.retirementCheckpointAvailable = retirementCheckpointAvailable ?? throw new ArgumentNullException(nameof(retirementCheckpointAvailable));
             this.publishNativeCapacityDemand = publishNativeCapacityDemand ?? throw new ArgumentNullException(nameof(publishNativeCapacityDemand));
+            this.privateArmoryStartupReady = privateArmoryStartupReady ?? throw new ArgumentNullException(nameof(privateArmoryStartupReady));
+            this.ensureNativeCapacity = ensureNativeCapacity ?? throw new ArgumentNullException(nameof(ensureNativeCapacity));
+            this.registerCapacityTick = registerCapacityTick ?? throw new ArgumentNullException(nameof(registerCapacityTick));
             readProbe = ReadProbe; exchanges = new NativeStorageExchangeEngine(GoodsWalletNative.Instance);
             deliveries = new NativeStorageDeliveryEngine(GoodsWalletNative.Instance);
         }
@@ -143,6 +158,7 @@ namespace APIShared.Economy
         private bool EnsureInitialized(out string reason)
         {
             if (ready) { reason = string.Empty; return true; }
+            if (privateArmoryStartupInProgress) { reason = "Private Armory capacity startup is in progress."; return false; }
             if (retirementStartupFailed) { reason = failure ?? "Retirement persistence startup failed; do not promote a partial source."; return false; }
             if (attempted) { reason = failure; return false; }
             attempted = true; retirementOnlyStartup = false;
@@ -150,11 +166,9 @@ namespace APIShared.Economy
             {
                 engine = GoodsWalletNative.Instance.EngineMonitor ?? throw new InvalidOperationException("The wallet/engine boundary is unavailable.");
                 if (!GoodsWalletNative.Instance.IsReady) throw new InvalidOperationException("The checked native wallet is unavailable.");
-                NativeStorageState.WarmPublication();
-                if (!NativeStorageNativeRuntime.EnsureInstalled(out reason)) throw new InvalidOperationException(reason);
+                if (!EnsureCapacityInstallation(out reason)) throw new InvalidOperationException(reason);
                 InitializePersistence();
-                if (!SimulationTickEvents.TryRegister(APISharedPlugin.PluginGuid, "native-storage/reconcile", Tick, out reason, -1000))
-                    throw new InvalidOperationException(reason);
+                if (!EnsureCapacityTick(out reason)) throw new InvalidOperationException(reason);
                 PublishCapacityDemand(false);
                 // Joining adds permanent demand: publish it only after every other
                 // fallible startup operation. Tick remains inert until ready=true.
@@ -169,6 +183,26 @@ namespace APIShared.Economy
                     "Native storage unavailable; no stored-good registrations were published: " + error);
                 return false;
             }
+        }
+
+        private static bool RegisterCapacityTick(Action<int> callback, out string reason) =>
+            SimulationTickEvents.TryRegister(APISharedPlugin.PluginGuid, "native-storage/reconcile", callback, out reason, -1000);
+
+        private bool EnsureCapacityInstallation(out string reason)
+        {
+            if (nativeCapacityInstalled) { reason = string.Empty; return true; }
+            NativeStorageState.WarmPublication();
+            if (!ensureNativeCapacity(out reason)) return false;
+            nativeCapacityInstalled = true;
+            return true;
+        }
+
+        private bool EnsureCapacityTick(out string reason)
+        {
+            if (capacityTickRegistered) { reason = string.Empty; return true; }
+            if (!registerCapacityTick(Tick, out reason)) return false;
+            capacityTickRegistered = true;
+            return true;
         }
 
         private bool Context(bool mutation, out object world, out string reason)

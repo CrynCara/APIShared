@@ -633,8 +633,12 @@ and reachability search. See [the native update contract](../UpdateToNewDLL.md#n
 
 The protected restore owner can carry an immutable private Armory capacity index
 with the selected state. NativeStorage rechecks the archive generation and world
-for elected capacity reads and prepared commits. This internal provider work
-prepares startup registration and consumer-owned rack updates.
+for elected capacity reads and prepared commits. A protected retirement owner
+can prepare the existing native capacity hooks and reconciliation tick during
+Unity startup. The final registry lease validates the exact participant and
+source before publishing the internal owner. Failed or interrupted preparation
+leaves retirement and checkpoint capture available. Consumer rack updates and
+public startup enrollment are future work.
 
 Core fixtures execute the production state and codec. After warm-up, 1,000
 unchanged reconciliations with two marked-index reads each allocate zero bytes;

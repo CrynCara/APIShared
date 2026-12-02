@@ -30,6 +30,7 @@ namespace APISharedTests
 
             internal readonly string Identifier;
             internal CriticalSaveParticipant Participant => participant;
+            internal NativeStorageRuntime.PrivateArmoryCapacityOwner ArmoryOwner;
             internal NativeStoragePrivateArmoryOccupancy.Claim[] ArmoryClaims;
             internal byte[] ArmoryFingerprintOverride;
             internal bool CaptureSelectedState;
@@ -63,7 +64,10 @@ namespace APISharedTests
 
                 Detached = new PrivateRestoreStock(load.Entries["quantity"][0]);
                 bool accepted;
-                if (ArmoryClaims == null)
+                if (ArmoryOwner != null)
+                    accepted = ArmoryOwner.TryStageRestore(load, ArmoryFingerprintOverride ?? load.Entries["companion"],
+                        Detached, ArmoryClaims, out Token, out StageFailure);
+                else if (ArmoryClaims == null)
                     accepted = fixture.Retirement.TryPreparePrivateRestore(participant, load, load.Entries["companion"],
                         Detached, out Token, out StageFailure);
                 else
