@@ -637,8 +637,15 @@ for elected capacity reads and prepared commits. A protected retirement owner
 can prepare the existing native capacity hooks and reconciliation tick during
 Unity startup. The final registry lease validates the exact participant and
 source before publishing the internal owner. Failed or interrupted preparation
-leaves retirement and checkpoint capture available. Consumer rack updates and
-public startup enrollment are future work.
+leaves retirement and checkpoint capture available.
+
+For a selected paired archive, the owner can publish a detached replacement
+state together with changed rack claims. The shared and private publication
+identities must match through capacity probes and the final registry lease.
+A claim increase checks the current Armory identity and combined capacity.
+Decreases can drain stock after the pool becomes overfull. The current
+snapshot stays immutable and only touched claim pages are copied.
+Public enrollment and initial empty-world producer state are future work.
 
 Core fixtures execute the production state and codec. After warm-up, 1,000
 unchanged reconciliations with two marked-index reads each allocate zero bytes;

@@ -15,8 +15,33 @@ namespace APIShared.Economy
             { Slot = slot; GlobalId = globalId; Player = player; Quantity = quantity; }
         }
 
-        private readonly NativeStorageState.BuildingIndex[] slots;
-        private NativeStoragePrivateArmoryOccupancy(NativeStorageState.BuildingIndex[] slots) => this.slots = slots;
+        // Each immutable page covers 64 slots. A live replacement copies only the
+        // page directory and changed pages; unrelated claims are shared by value.
+        private const int PageShift = 6, PageSize = 1 << PageShift, PageMask = PageSize - 1;
+        private const int PageCount = (NativeStorageState.BuildingSlots + PageMask) >> PageShift;
+        internal const int MaximumLiveChanges = NativeStorageState.BuildingSlots - 1;
+        private readonly NativeStorageState.BuildingIndex[][] pages;
+
+        private NativeStoragePrivateArmoryOccupancy(NativeStorageState.BuildingIndex[][] pages) => this.pages = pages;
+
+        private NativeStorageState.BuildingIndex GetSlot(int slot)
+        {
+            var page = pages[slot >> PageShift];
+            return page == null ? default : page[slot & PageMask];
+        }
+
+        internal int GetQuantity(Claim claim)
+        {
+            var earlier = GetSlot(claim.Slot);
+            return earlier.GlobalId == claim.GlobalId && earlier.Player == claim.Player ? earlier.Quantity : 0;
+        }
+
+        private static bool HasValidIdentity(Claim claim) =>
+            claim.Slot > 0 && claim.Slot < NativeStorageState.BuildingSlots && claim.GlobalId != 0 &&
+            claim.Player >= 1 && claim.Player <= 8;
+
+        private static NativeStorageState.BuildingIndex CreateEntry(Claim claim, int quantity) =>
+            new NativeStorageState.BuildingIndex(claim.GlobalId, claim.Player, StoragePool.Armory, quantity);
 
         // Take a value snapshot, not a reference to the input. Several claims for
         // one exact Armory sum, but a reused slot cannot bind two identities. An
@@ -29,24 +54,72 @@ namespace APIShared.Economy
             if (claims.Length > NativeStorageState.MaximumRows)
             { reason = "The detached Armory capacity claim count exceeds its bound."; return false; }
 
-            var next = new NativeStorageState.BuildingIndex[NativeStorageState.BuildingSlots];
+            var next = new NativeStorageState.BuildingIndex[PageCount][];
             int limit = NativeStorageState.PoolCapacity(StoragePool.Armory);
             foreach (var claim in claims)
             {
-                if (claim.Slot <= 0 || claim.Slot >= next.Length || claim.GlobalId == 0 ||
-                    claim.Player < 1 || claim.Player > 8 || claim.Quantity <= 0)
+                if (!HasValidIdentity(claim) || claim.Quantity <= 0)
                 { reason = "The detached Armory capacity claim has an invalid identity or quantity."; return false; }
 
-                var existing = next[claim.Slot];
+                int pageIndex = claim.Slot >> PageShift, offset = claim.Slot & PageMask;
+                var page = next[pageIndex] ?? (next[pageIndex] = new NativeStorageState.BuildingIndex[PageSize]);
+                var existing = page[offset];
                 if (existing.Quantity != 0 && (existing.GlobalId != claim.GlobalId || existing.Player != claim.Player))
                 { reason = "The detached Armory capacity claims disagree about a building slot's identity."; return false; }
                 if (claim.Quantity > limit - existing.Quantity)
                 { reason = "The detached Armory capacity claims exceed the fixed pool limit."; return false; }
 
-                next[claim.Slot] = new NativeStorageState.BuildingIndex(claim.GlobalId,
-                    claim.Player, StoragePool.Armory, existing.Quantity + claim.Quantity);
+                page[offset] = CreateEntry(claim, existing.Quantity + claim.Quantity);
             }
             index = new NativeStoragePrivateArmoryOccupancy(next);
+            return true;
+        }
+
+        // Every live change carries the final quantity for exactly one slot. A zero
+        // clears only its existing identity, including a deleted/reused building.
+        // Archive claims retain their separate aggregation semantics.
+        internal static bool TryApplyLiveChanges(NativeStoragePrivateArmoryOccupancy previous, ReadOnlySpan<Claim> changes,
+            out NativeStoragePrivateArmoryOccupancy index, out string reason)
+        {
+            index = null; reason = string.Empty;
+            if (changes.Length == 0) { index = previous; return true; }
+            if (changes.Length > MaximumLiveChanges)
+            { reason = "The live Armory replacement exceeds the number of supported slots."; return false; }
+
+            var original = previous?.pages;
+            var next = original;
+            Span<ulong> touched = stackalloc ulong[PageCount];
+            touched.Clear();
+            int limit = NativeStorageState.PoolCapacity(StoragePool.Armory);
+            foreach (var claim in changes)
+            {
+                if (!HasValidIdentity(claim) || claim.Quantity < 0 || claim.Quantity > limit)
+                { reason = "The live Armory change has an invalid identity or quantity."; return false; }
+                int pageIndex = claim.Slot >> PageShift, offset = claim.Slot & PageMask;
+                ulong bit = 1UL << offset;
+                if ((touched[pageIndex] & bit) != 0)
+                { reason = "The live Armory change contains a duplicate slot."; return false; }
+                touched[pageIndex] |= bit;
+
+                int earlier = previous?.GetQuantity(claim) ?? 0;
+                if (claim.Quantity == 0 && earlier == 0)
+                { reason = "The zero Armory claim does not match a selected rack."; return false; }
+                if (claim.Quantity == earlier) continue;
+
+                if (ReferenceEquals(next, original))
+                    next = original == null ? new NativeStorageState.BuildingIndex[PageCount][]
+                        : (NativeStorageState.BuildingIndex[][])original.Clone();
+                var oldPage = original?[pageIndex];
+                var page = next[pageIndex];
+                if (ReferenceEquals(page, oldPage))
+                {
+                    page = oldPage == null ? new NativeStorageState.BuildingIndex[PageSize]
+                        : (NativeStorageState.BuildingIndex[])oldPage.Clone();
+                    next[pageIndex] = page;
+                }
+                page[offset] = claim.Quantity == 0 ? default : CreateEntry(claim, claim.Quantity);
+            }
+            index = ReferenceEquals(next, original) ? previous : new NativeStoragePrivateArmoryOccupancy(next);
             return true;
         }
 
@@ -72,7 +145,7 @@ namespace APIShared.Economy
             int privateOccupied = 0;
             if (index != null && building.Kind == StoragePool.Armory)
             {
-                var entry = index.slots[building.Slot];
+                var entry = index.GetSlot(building.Slot);
                 if (entry.Matches(building)) privateOccupied = entry.Quantity;
             }
 

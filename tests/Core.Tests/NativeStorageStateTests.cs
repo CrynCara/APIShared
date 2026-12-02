@@ -218,6 +218,60 @@ namespace Core.Tests
         }
 
         [TestMethod]
+        public void LivePrivateArmoryClaimsReplaceAcrossPagesWithAllocationFreeQuotes()
+        {
+            // Adjacent slots and a distant control catch page-boundary mixups. Keep
+            // the assertions on quote behavior so alternative index layouts can pass.
+            var left = Probe(slot: 63, globalId: 1063, nativeUsed: 39);
+            var right = Probe(slot: 64, globalId: 1064, nativeUsed: 39);
+            var untouched = Probe(slot: 62, globalId: 1062, nativeUsed: 39);
+            var distant = Probe(slot: 150, globalId: 1150, nativeUsed: 39);
+            var archived = new[] { Claim(left, 2), Claim(right, 3), Claim(untouched, 4), Claim(distant, 1) };
+            Assert.IsTrue(NativeStoragePrivateArmoryOccupancy.TryBuild(archived, out var original, out string reason), reason);
+            var changes = new[] { Claim(left, 5), Claim(right, 0) };
+            Assert.IsTrue(NativeStoragePrivateArmoryOccupancy.TryApplyLiveChanges(original, changes, out var current, out reason), reason);
+            changes[0] = Claim(left, 9);
+            changes[1] = Claim(right, 2);
+
+            Assert.AreEqual(2, QuoteArmoryRepeatedly(left, original, 1));
+            Assert.AreEqual(3, QuoteArmoryRepeatedly(right, original, 1));
+            Assert.AreEqual(5, QuoteArmoryRepeatedly(left, current, 1));
+            Assert.AreEqual(0, QuoteArmoryRepeatedly(right, current, 1));
+            Assert.AreEqual(4, QuoteArmoryRepeatedly(untouched, current, 1));
+            Assert.AreEqual(1, QuoteArmoryRepeatedly(distant, current, 1));
+
+            const int count = 20000;
+            QuoteArmoryRepeatedly(left, current, count);
+            QuoteArmoryRepeatedly(left, null, count);
+            long before = GC.GetAllocatedBytesForCurrentThread();
+            int electedTotal = QuoteArmoryRepeatedly(left, current, count);
+            long electedBytes = GC.GetAllocatedBytesForCurrentThread() - before;
+            before = GC.GetAllocatedBytesForCurrentThread();
+            int dormantTotal = QuoteArmoryRepeatedly(left, null, count);
+            long dormantBytes = GC.GetAllocatedBytesForCurrentThread() - before;
+
+            Assert.AreEqual(5 * count, electedTotal);
+            Assert.AreEqual(0, dormantTotal);
+            Assert.AreEqual(0L, electedBytes);
+            Assert.AreEqual(0L, dormantBytes);
+        }
+
+        private static NativeStoragePrivateArmoryOccupancy.Claim Claim(NativeStorageProbe probe, int quantity) =>
+            new NativeStoragePrivateArmoryOccupancy.Claim(probe.Slot, probe.GlobalId, probe.PlayerId, quantity);
+
+        private static int QuoteArmoryRepeatedly(NativeStorageProbe probe, NativeStoragePrivateArmoryOccupancy occupancy, int count)
+        {
+            const int shared = 2;
+            int total = 0;
+            for (int index = 0; index < count; index++)
+            {
+                if (!NativeStoragePrivateArmoryOccupancy.TryQuote(probe, shared, occupancy, out var quote)) return -1;
+                total += quote.VirtualQuantity - shared;
+            }
+            return total;
+        }
+
+        [TestMethod]
         public void DetachedArmoryIndexRefusesConflictingOrUnboundedClaims()
         {
             var initial = new NativeStoragePrivateArmoryOccupancy.Claim(1, 17, 2, 28);
