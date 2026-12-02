@@ -40,6 +40,15 @@ deleted from the save, so a destroyed building disappears with its entry. Writin
 still writes an empty record, which replaces older data. Return false to write nothing for
 this save; the Extender then keeps the entry its archive already holds.
 
+Call `writer.UseVersion(recordVersion, minimumReader)` inside Capture when the
+entries need a different compatible record version or reader minimum. Each new
+capture starts with the registration's versions. Select a record version between
+1 and the registration's current version, and a reader minimum between its declared
+floor and the selected version. Encode the entries for that schema. Capturing an
+older schema while unknown entries are retained refuses replacement. A protected
+capture refuses versions below its enrolled reader floor and writes a minimum reader
+at least as high as that floor.
+
 **Loaded** runs once at the end of every Extender archive load (`OnLoadSave` or `OnLoadMap`,
 in their Post notification) with that load's result for your record, including `NoRecord`
 when the save has none. Store the entries and apply them when your mission state is ready.
