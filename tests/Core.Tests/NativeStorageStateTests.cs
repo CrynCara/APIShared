@@ -659,6 +659,33 @@ namespace Core.Tests
         }
 
         [TestMethod]
+        public void CreatedArmoryCatalogIdentityRoundTripsDormantWithoutChangingForeignStock()
+        {
+            var source = new NativeStorageState();
+            var target = new CustomGoodId("created.private.owner", "armor");
+            var foreign = Register(source, "foreign.owner");
+            var building = Probe();
+            Apply(source, foreign, 1, building, 2);
+
+            Assert.IsTrue(source.TryRegisterDormantArmory(target, out string reason), reason);
+            Assert.IsTrue(source.TryRegisterDormantArmory(target, out reason), reason);
+            Assert.IsFalse(source.TryRegisterDormantArmory(foreign, out _));
+            var saved = Capture(source);
+            Assert.IsTrue(NativeStorageState.TryRestore(source.GetRegistrations(), saved.Goods, saved.Stores,
+                out var reopened, out reason), reason);
+
+            Assert.IsTrue(reopened.TryValidateRetiredTarget(target, out reason), reason);
+            Assert.AreEqual(StoragePool.Armory, reopened.GetRegistrations(false).Single(row => row.Good.Equals(target)).Kind);
+            Assert.IsFalse(reopened.GetRegistrations().Any(row => row.Good.Equals(target)));
+            Assert.IsFalse(reopened.TryGetQuantity(target, building, out _, out _));
+            Assert.AreEqual(0, Balance(reopened, target, 1).Quantity);
+            Assert.AreEqual(0L, reopened.GetLastSequence(target.OwnerGuid));
+            Assert.AreEqual(2, Balance(reopened, foreign, 1).Quantity);
+            Assert.AreEqual(1L, reopened.GetLastSequence(foreign.OwnerGuid));
+            EqualSnapshot(saved, reopened);
+        }
+
+        [TestMethod]
         public void RetirementOfAKnownEmptyGoodIsANoOpAndUnknownGoodsCannotInventAuthority()
         {
             var state = new NativeStorageState();

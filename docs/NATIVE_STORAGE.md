@@ -656,8 +656,34 @@ transaction also blocks the update until that transaction ends.
 
 Previously returned objects can be retained as immutable snapshots. Resolve the
 current selection before taking action. The provider copies only touched claim
-pages. Public startup enrollment and initial empty-world producer state remain
-future work.
+pages.
+
+An explicitly editor-created world uses the current NativeStorage and
+consumer created origins to publish detached empty Armory state. Its first
+protected checkpoint records the selected retired good as a zero-stock dormant
+Armory catalog identity. On a later load the paired archive follows the same
+identity and fingerprint rules as other protected restores. Private election
+requires one available catalog entry for that checkpoint. Its reservation covers
+native setup and the elected owner. Ordinary storage can use all 128 entries
+when neither is present.
+
+Before the first save, an owner can update detached state and rack claims
+using the same capacity checks as a paired archive. Publication requires
+the exact selected state and both current created origins. Repeating the
+initial publication preserves the accepted replacement.
+
+A completed map loaded into a new single-player mission or the editor can
+initialize an empty, detached Armory state when the enrolled consumer has no
+record in the exact readable map. Both prepared origins must belong to that
+load. An existing catalog identity, a pending import or a save-game
+`NoRecord` does not qualify. The same publication lease adds the dormant
+zero-stock Armory identity and preserves foreign stock and cargo. Historical
+catalog identities can fill all 128 entries even with a reserved startup
+slot. Initialization then leaves shared storage and any verified empty Armory
+capacity selection intact. The first protected save after successful
+initialization can reopen through the paired archive path.
+
+Public enrollment remains future work.
 
 Core fixtures execute the production state and codec. After warm-up, 1,000
 unchanged reconciliations with two marked-index reads each allocate zero bytes;

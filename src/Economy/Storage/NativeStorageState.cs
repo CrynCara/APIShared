@@ -83,9 +83,29 @@ namespace APIShared.Economy
                 if (prior.Kind != kind) { reason = "The storage pool for this good changed."; return false; }
                 catalog[good] = new CatalogEntry(kind, true); reason = string.Empty; return true;
             }
+            return TryAddCatalogGood(good, kind, true, out reason);
+        }
+
+        // A freshly created protected world can checkpoint an exact retired identity
+        // with zero stock. A dormant identity confers no active exchange or cargo handle.
+        internal bool TryRegisterDormantArmory(CustomGoodId good, out string reason)
+        {
+            if (HasPreparedPublication || !ValidGood(good))
+            { reason = "A valid retired Armory identity and idle storage state are required."; return false; }
+            if (catalog.TryGetValue(good, out var prior))
+            {
+                if (prior.Active || prior.Kind != StoragePool.Armory)
+                { reason = "An active or different pool already owns this Armory identity."; return false; }
+                reason = string.Empty; return true;
+            }
+            return TryAddCatalogGood(good, StoragePool.Armory, false, out reason);
+        }
+
+        private bool TryAddCatalogGood(CustomGoodId good, StoragePool kind, bool active, out string reason)
+        {
             if (catalog.Count >= MaximumGoods) { reason = "The storage-good catalog is full."; return false; }
             if (!ledger.ForOwner(good.OwnerGuid).TryRegister(good.LocalId, int.MaxValue, out _, out reason)) return false;
-            catalog.Add(good, new CatalogEntry(kind, true)); reason = string.Empty; return true;
+            catalog.Add(good, new CatalogEntry(kind, active)); reason = string.Empty; return true;
         }
 
         internal long GetLastSequence(string owner) => ledger.ForOwner(owner).LastAcceptedSequence;

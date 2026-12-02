@@ -36,6 +36,8 @@ namespace APIShared.Economy
         {
             internal readonly object Token, State;
             internal readonly VersionedSavePreparedOrigin NativeOrigin, ConsumerOrigin;
+            internal readonly VersionedSaveCriticalCreatedWorldOrigin NativeCreatedOrigin, ConsumerCreatedOrigin;
+            internal VersionedSavePreparedSource ConsumerSource => ConsumerOrigin?.Source ?? ConsumerCreatedOrigin.Source;
             internal readonly WeakReference<object> World;
             internal readonly long NativeEpoch;
             internal readonly PrivateArmoryRestoreClaims ArmoryClaims;
@@ -48,10 +50,19 @@ namespace APIShared.Economy
                 World = new WeakReference<object>(world); NativeEpoch = nativeEpoch;
             }
 
+            internal PrivateRestoreSelection(object token, object state, VersionedSaveCriticalCreatedWorldOrigin nativeOrigin,
+                VersionedSaveCriticalCreatedWorldOrigin consumerOrigin, object world, long nativeEpoch)
+            {
+                Token = token; State = state; ArmoryClaims = new PrivateArmoryRestoreClaims(null);
+                NativeCreatedOrigin = nativeOrigin; ConsumerCreatedOrigin = consumerOrigin;
+                World = new WeakReference<object>(world); NativeEpoch = nativeEpoch;
+            }
+
             internal PrivateRestoreSelection(PrivateRestoreSelection previous, object state, PrivateArmoryRestoreClaims armoryClaims)
             {
                 Token = previous.Token; State = state; ArmoryClaims = armoryClaims;
                 NativeOrigin = previous.NativeOrigin; ConsumerOrigin = previous.ConsumerOrigin;
+                NativeCreatedOrigin = previous.NativeCreatedOrigin; ConsumerCreatedOrigin = previous.ConsumerCreatedOrigin;
                 World = previous.World; NativeEpoch = previous.NativeEpoch;
             }
         }
@@ -182,15 +193,34 @@ namespace APIShared.Economy
             if (token == null || !ReferenceEquals(owner, Volatile.Read(ref privateArmoryCapacityOwner)) ||
                 !ReferenceEquals(owner.Retirement, token.Handle) || !OwnsRetirement(token.Handle))
             { reason = "The elected Armory owner, exact token and actual engine monitor are required."; return false; }
+            if (!CanPreparePrivateArmoryReplacement(expectedState, replacementState, changes.Length, out reason) ||
+                !TryReadPrivateRestoreSelection(token, out var selected, out var current, out reason)) return false;
+            return TryReplaceSelectedPrivateArmoryState(owner, selected, current, expectedState, replacementState,
+                changes, out reason);
+        }
+
+        private bool CanPreparePrivateArmoryReplacement(object expectedState, object replacementState, int changeCount,
+            out string reason)
+        {
             if (privateArmoryReplacementInProgress || !CanReplacePrivateArmoryState())
             { reason = "Replace private Armory state only in an idle, bound world outside native add-goods."; return false; }
             if (expectedState == null || replacementState == null || ReferenceEquals(expectedState, replacementState) ||
-                changes.Length > NativeStoragePrivateArmoryOccupancy.MaximumLiveChanges)
+                changeCount > NativeStoragePrivateArmoryOccupancy.MaximumLiveChanges)
             { reason = "A distinct detached state and bounded rack changes are required."; return false; }
-            if (!TryReadPrivateRestoreSelection(token, out var selected, out var current, out reason)) return false;
-            if (current.ArmoryClaims == null || !ReferenceEquals(current.ConsumerOrigin.Source, owner.Participant.PreparedSource) ||
+            reason = string.Empty;
+            return true;
+        }
+
+        private bool TryReplaceSelectedPrivateArmoryState(PrivateArmoryCapacityOwner owner,
+            PrivateRestoreSet selected, PrivateRestoreSelection current, object expectedState, object replacementState,
+            ReadOnlySpan<NativeStoragePrivateArmoryOccupancy.Claim> changes, out string reason)
+        {
+            // Both entrances validate their exact token before reaching this path.
+            // The common witness pins that selection, its actual origin pair and
+            // the shared NativeStorage publication through the final assignment.
+            if (current.ArmoryClaims == null || !ReferenceEquals(current.ConsumerSource, owner.Participant.PreparedSource) ||
                 !ReferenceEquals(current.State, expectedState))
-            { reason = "The elected paired archive must still select the expected state."; return false; }
+            { reason = "The exact elected source must still select the expected state."; return false; }
 
             var world = MissionLifecycleService.NativeWorld;
             var shared = state;
@@ -266,13 +296,16 @@ namespace APIShared.Economy
         private bool IsCurrentPrivateRestoreSelection(PrivateRestoreSet selected, PrivateRestoreSelection entry,
             VersionedSavePreparedSource nativeSource, long sessionId, object expectedWorld)
         {
-            var consumer = entry.ConsumerOrigin;
-            return !blocked && TryGetPrivateRestoreClock(sessionId, out var clock) &&
-                (expectedWorld == null || ReferenceEquals(expectedWorld, clock.World)) &&
-                MatchesPrivateRestoreWorld(entry, clock.World, WorkerProductionWorldSafety.Generation) &&
-                ReferenceEquals(entry.NativeOrigin, preparedStorageOrigin) &&
-                consumer.Completed && entry.NativeOrigin.Completed &&
-                ReferenceEquals(clock, MissionLifecycleService.NativeClock) &&
+            if (blocked || !TryGetPrivateRestoreClock(sessionId, out var clock) ||
+                (expectedWorld != null && !ReferenceEquals(expectedWorld, clock.World)) ||
+                !MatchesPrivateRestoreWorld(entry, clock.World, WorkerProductionWorldSafety.Generation))
+                return false;
+            bool originsCurrent = entry.NativeCreatedOrigin == null
+                ? ReferenceEquals(entry.NativeOrigin, preparedStorageOrigin) && entry.ConsumerOrigin.Completed && entry.NativeOrigin.Completed
+                : preparedCreatedWorld && clock.Context.StartKind == MissionStartKind.EditorCreated &&
+                    ReferenceEquals(entry.NativeCreatedOrigin, preparedCreatedOrigin) &&
+                    entry.ConsumerCreatedOrigin.IsCurrent && entry.NativeCreatedOrigin.IsCurrent;
+            return originsCurrent && ReferenceEquals(clock, MissionLifecycleService.NativeClock) &&
                 selected.Generation == nativeSource.Registry.CurrentGeneration;
         }
 
