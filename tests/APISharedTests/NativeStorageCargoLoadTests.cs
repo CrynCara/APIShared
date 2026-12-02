@@ -51,10 +51,10 @@ namespace APISharedTests
             }
             internal byte[] SaveCurrent() => Save(new VersionedSaveContext(true, false, "cargo.sav"));
         }
-        private static NativeStorageState State(bool cargo, out CustomGoodId good)
+        private static NativeStorageState State(bool cargo, out CustomGoodId good, StoragePool pool = StoragePool.Granary)
         {
             var state = new NativeStorageState(); good = new CustomGoodId("fish.owner", "fish");
-            Assert.IsTrue(state.TryRegister(good, StoragePool.Granary, out _));
+            Assert.IsTrue(state.TryRegister(good, pool, out _));
             if (cargo)
             {
                 Assert.AreEqual(GoodsTransactionStatus.Applied, state.PrepareCreateCargo(good, 1, 1, 8, out var plan, out _, out _));
@@ -185,6 +185,7 @@ namespace APISharedTests
             internal readonly VersionedSaveDataRegistry Registry;
             internal readonly VersionedSaveDataHandle Handle;
             internal readonly CustomGoodId Good;
+            internal readonly StoragePool GoodPool;
             internal readonly NativeStoredGood StoredGood;
             internal NativeStorageRetirement Retirement;
             internal long Session;
@@ -202,7 +203,8 @@ namespace APISharedTests
 
             internal RuntimeBinding(bool editorCreated, bool cargo = true, bool protectedStorage = false,
                 Action<RuntimeBinding> configure = null, bool activate = true, Action<bool> demandSink = null, bool retirementOnly = false, Action<NativeStorageState, CustomGoodId> seedStock = null, bool checkpointAvailable = false,
-                ArmoryStartupEffects armoryStartup = null, bool markManagedReady = true)
+                ArmoryStartupEffects armoryStartup = null, bool markManagedReady = true,
+                StoragePool goodPool = StoragePool.Granary)
             {
                 // Demand updates would write native fixture memory if a process-wide cohort
                 // existed. Preserve it; do not clear/replace it to make this fixture run.
@@ -226,13 +228,14 @@ namespace APISharedTests
                         : ImportRuntimeWithDemandSink(demandSink);
                     typeof(NativeStorageRuntime).GetField("engine", Fields).SetValue(Runtime, Gate);
                     typeof(NativeStorageRuntime).GetField("ready", Fields).SetValue(Runtime, true);
-                    var stock = State(cargo, out Good);
+                    GoodPool = goodPool;
+                    var stock = State(cargo, out Good, GoodPool);
                     seedStock?.Invoke(stock, Good);
                     if (!retirementOnly) Assert.IsFalse(stock.HasRows, "Ordinary fixture activation must never enter native building-probe reconciliation.");
                     else Assert.IsFalse(activate, "Retirement fixtures select staged state; they must not run ordinary native activation.");
                     var definitions = (List<NativeStorageGoodRegistration>)typeof(NativeStorageRuntime).GetField("definitions", Fields).GetValue(Runtime);
                     if (!retirementOnly) definitions.AddRange(stock.GetRegistrations());
-                    StoredGood = new NativeStoredGood(Good, StoragePool.Granary);
+                    StoredGood = new NativeStoredGood(Good, GoodPool);
                     if (!retirementOnly) typeof(NativeStorageRuntime).GetField("registeredHandles", Fields).SetValue(Runtime, new[] { StoredGood });
                     var capture = (VersionedSaveCapture)Delegate.CreateDelegate(typeof(VersionedSaveCapture), Runtime,
                         typeof(NativeStorageRuntime).GetMethod("Capture", Fields));

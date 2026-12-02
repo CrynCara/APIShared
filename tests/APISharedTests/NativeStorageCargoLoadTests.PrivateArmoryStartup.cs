@@ -95,7 +95,7 @@ namespace APISharedTests
         public void NativeStorageArmoryStartupUsesBoundTypedRestoreBeforeCapacityBecomesVisible()
         {
             (byte[] Native, byte[] Primary, byte[] Alternate) archive;
-            using (var original = BindPrivateRestoreMembers(out var saved, out var savedAlternate))
+            using (var original = BindPrivateRestoreMembers(out var saved, out var savedAlternate, armoryCatalog: true))
             lock (original.Gate)
             using (new PrivateRestoreEngineScope(original.Gate))
             {

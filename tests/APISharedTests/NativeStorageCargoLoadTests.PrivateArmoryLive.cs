@@ -40,7 +40,7 @@ namespace APISharedTests
         private static void WithLiveArmory(int nativeUsed, Action<LiveArmoryFixture> exercise)
         {
             (byte[] Native, byte[] Primary, byte[] Alternate) archive;
-            using (var source = BindPrivateRestoreMembers(out var saved, out var savedAlternate))
+            using (var source = BindPrivateRestoreMembers(out var saved, out var savedAlternate, armoryCatalog: true))
             lock (source.Gate)
             using (new PrivateRestoreEngineScope(source.Gate))
                 archive = CheckpointRetiredStock(source, saved, savedAlternate);

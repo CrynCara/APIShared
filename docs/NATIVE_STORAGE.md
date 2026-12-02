@@ -655,7 +655,10 @@ Before the first save, an owner can update detached state and rack claims
 using the same capacity checks as a paired archive. Publication requires
 the exact selected state and both current created origins. Repeating the
 initial publication preserves the accepted replacement.
-Public enrollment remains future work.
+Armory-bearing protected claims require the retired target to belong to
+the Armory in both the original saved catalog and the bound catalog.
+Ordinary retirement can still restore a saved Granary target through its
+usual path. Public enrollment remains future work.
 
 Core fixtures execute the production state and codec. After warm-up, 1,000
 unchanged reconciliations with two marked-index reads each allocate zero bytes;
