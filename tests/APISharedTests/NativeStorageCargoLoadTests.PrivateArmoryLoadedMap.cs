@@ -81,6 +81,86 @@ namespace APISharedTests
         }
 
         [TestMethod]
+        public void NativeStorageArmoryLoadedMapCapacityCannotBorrowAReplacementMapsAbsence()
+        {
+            WithCreatedArmory(false, true, fixture =>
+            {
+                var stale = PrepareLoadedMap(fixture, MissionStartKind.NewGame, VersionedSaveLoadSource.MapToPlay, null);
+                Assert.IsFalse(stale.TryPublishCapacityOnly(out _));
+                fixture.Binding.Ready();
+                Assert.IsTrue(stale.TryPublishCapacityOnly(out string reason), reason);
+
+                var current = PrepareLoadedMap(fixture, MissionStartKind.NewGame, VersionedSaveLoadSource.MapToPlay, null);
+                fixture.Binding.Ready();
+                Assert.IsTrue(fixture.Binding.Runtime.TryGetNativeOccupied(RetirementBuilding(11), out _));
+                Assert.IsFalse(stale.TryPublishCapacityOnly(out _));
+                Assert.IsFalse(fixture.Binding.Runtime.TryGetNativeOccupied(fixture.Armory, out _),
+                    "The stale token cannot use a different map's completed NoRecord delivery.");
+
+                Assert.IsTrue(current.TryPublishCapacityOnly(out reason), reason);
+                Assert.IsTrue(current.TryPublishCapacityOnly(out reason), reason);
+                Assert.IsTrue(fixture.Binding.Runtime.TryGetNativeOccupied(fixture.Armory, out int occupied));
+                Assert.AreEqual(0, occupied);
+                Assert.IsFalse(current.TryReadCurrent(out _, out _));
+                Assert.IsTrue(current.TryPublish(out var status, out reason), reason);
+                Assert.AreEqual(GoodsTransactionStatus.Applied, status);
+                Assert.IsFalse(current.TryPublishCapacityOnly(out _), "Capacity-only cannot replace typed state.");
+            });
+        }
+
+        [TestMethod]
+        [DataRow(false)]
+        [DataRow(true)]
+        public void NativeStorageArmoryLoadedMapLiveUpdatePreservesTypedReplayAndFirstCheckpoint(bool editorMap)
+        {
+            WithCreatedArmory(false, true, fixture =>
+            {
+                var source = editorMap ? VersionedSaveLoadSource.EditorMap : VersionedSaveLoadSource.MapToPlay;
+                var kind = editorMap ? MissionStartKind.EditorLoaded : MissionStartKind.NewGame;
+                var token = PrepareLoadedMap(fixture, kind, source, MapWithForeignStock());
+                var armory = fixture.Armory;
+                var granary = RetirementBuilding(11);
+                var accepted = new PrivateRestoreStock(4);
+                var claims = new[] { ClaimFor(armory, 4) };
+                Assert.IsFalse(token.TryReplaceCurrent(new PrivateRestoreStock(0), accepted, claims, out _));
+                fixture.Binding.Ready();
+
+                RetirementProbes(fixture.Binding, slot => slot == armory.Slot ? armory : RetirementBuilding(slot));
+                Assert.IsTrue(fixture.Binding.Runtime.TryGetNativeOccupied(granary, out int foreignBefore));
+                Assert.AreEqual(9, foreignBefore);
+                Assert.IsTrue(token.TryPublish(out _, out string reason), reason);
+                var shared = fixture.Binding.CurrentState;
+                Assert.IsTrue(token.TryReadCurrent(out var initial, out reason), reason);
+                Assert.AreEqual((byte)0, initial.Quantity);
+                Assert.IsTrue(token.TryReplaceCurrent(initial, accepted, claims, out reason), reason);
+                claims[0] = ClaimFor(armory, 1);
+
+                Assert.IsFalse(token.TryReplaceCurrent(initial, new PrivateRestoreStock(1), claims, out _));
+                Assert.IsTrue(token.TryPublish(out var status, out reason), reason);
+                Assert.AreEqual(GoodsTransactionStatus.AlreadyApplied, status);
+                Assert.IsTrue(token.TryReadCurrent(out var winner, out reason), reason);
+                Assert.AreSame(accepted, winner);
+                Assert.AreSame(shared, fixture.Binding.CurrentState);
+                Assert.IsTrue(fixture.Binding.Runtime.TryGetNativeOccupied(armory, out int occupied));
+                Assert.AreEqual(4, occupied);
+
+                fixture.Member.LoadedMapToken = token;
+                fixture.Member.CaptureSelectedState = true;
+                var archive = CapturePrivateRestoreArchive(fixture.Binding, fixture.Member, fixture.Alternate);
+                fixture.Member.ArmoryClaims = new[] { ClaimFor(armory, 4) };
+                OpenPrivateRestoreArchive(fixture.Binding, fixture.Member, fixture.Alternate, archive);
+                Assert.IsFalse(token.TryReplaceCurrent(winner, new PrivateRestoreStock(1), claims, out _));
+                Assert.IsTrue(fixture.Member.Token.TryPublish(out status, out reason), reason);
+                Assert.IsTrue(fixture.Member.Token.TryReadCurrent(out var reopened, out reason), reason);
+                Assert.AreEqual((byte)4, reopened.Quantity);
+                Assert.IsTrue(fixture.Binding.Runtime.TryGetNativeOccupied(armory, out occupied));
+                Assert.AreEqual(4, occupied);
+                Assert.IsTrue(fixture.Binding.Runtime.TryGetNativeOccupied(granary, out int foreignAfter));
+                Assert.AreEqual(foreignBefore, foreignAfter);
+            });
+        }
+
+        [TestMethod]
         public void NativeStorageArmoryLoadedMapRefusesSaveGameNoRecordAtThePreparedBoundary()
         {
             WithCreatedArmory(false, true, fixture =>

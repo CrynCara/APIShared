@@ -663,6 +663,12 @@ load. An existing catalog identity, a pending import or a save-game
 `NoRecord` does not qualify. The same publication lease adds the dormant
 zero-stock Armory identity and preserves foreign stock and cargo. The first
 protected save can then reopen through the paired archive path.
+
+A token for the exact map may publish capacity before the detached state
+is selected. This permits foreign imports to account for the same Armory
+while both origins still identify that load. After selection, the token
+can replace private state and rack claims together. Repeating publication
+keeps the latest accepted state and the next protected save captures it.
 Armory-bearing protected claims require the retired target to belong to
 the Armory in both the original saved catalog and the bound catalog.
 Ordinary retirement can still restore a saved Granary target through its

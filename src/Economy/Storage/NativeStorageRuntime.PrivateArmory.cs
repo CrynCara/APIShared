@@ -186,7 +186,11 @@ namespace APIShared.Economy
         internal bool TryPublishEmptyPrivateArmoryCapacity(out string reason) =>
             TryPublishEmptyPrivateArmoryCapacity(Volatile.Read(ref privateArmoryCapacityOwner), out reason);
 
-        private bool TryPublishEmptyPrivateArmoryCapacity(PrivateArmoryCapacityOwner owner, out string reason)
+        private bool TryPublishEmptyPrivateArmoryCapacity(PrivateArmoryCapacityOwner owner, out string reason) =>
+            TryPublishEmptyPrivateArmoryCapacity(owner, null, 0, out reason);
+
+        private bool TryPublishEmptyPrivateArmoryCapacity(PrivateArmoryCapacityOwner owner,
+            VersionedSavePreparedOrigin expectedMapOrigin, long expectedMapSession, out string reason)
         {
             if (owner == null || !ReferenceEquals(owner, Volatile.Read(ref privateArmoryCapacityOwner)) ||
                 !OwnsRetirement(owner.Retirement))
@@ -205,6 +209,10 @@ namespace APIShared.Economy
                 var registry = owner.NativeSource.Registry;
                 if (!registry.TryReadPrivateArmoryArchiveAbsence(owner.Participant.PreparedSource,
                     world, clock.Context.SessionId, out var absence, out reason)) return false;
+                if (expectedMapOrigin != null && (!ReferenceEquals(absence, expectedMapOrigin) ||
+                    expectedMapSession != clock.Context.SessionId || storageOrigin.LoadSource != absence.LoadSource ||
+                    !MatchesPrivateArmoryLoadedMap(absence.LoadSource, clock.Context.StartKind)))
+                { reason = "The exact loaded-map absence and native world are required for this token."; return false; }
                 long generation = absence.Generation, epoch = WorkerProductionWorldSafety.Generation;
                 if (!CanPublishArmoryAbsenceWithPendingImports(owner, pending, generation, clock.Context.SessionId, out reason))
                     return false;
