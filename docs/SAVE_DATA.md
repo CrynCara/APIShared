@@ -164,6 +164,22 @@ created editor world, `client.CriticalSaves.TryConfirmCreatedWorld(participant,
 context, out reason)` accepts only the current `EditorCreated` mission and engine
 boundary; it acknowledges metadata without initializing consumer state.
 
+Participants that require NativeStorage can read an owned 32-byte companion
+fingerprint. Call `TryReadFrozenNativeStorageFingerprint` on the owning
+protected writer thread while its exact NativeStorage checkpoint is frozen
+under the engine monitor. On reload, call `TryReadPreparedNativeStorageFingerprint`
+inside your own exact `Prepared` delivery. It reads the original protected
+companion regardless of callback order. Both records must have original cohort
+markers at their enrolled reader floors. A refused observation returns a null
+fingerprint with a reason.
+
+The digest is SHA-256 over the four ASCII bytes `NSF1`, then two unsigned
+32-bit little-endian lengths in ledger and stores order, then the exact ledger
+and stores entry payloads in that order. Equal payload pairs have equal digests.
+The observations describe bytes only. Continue to use the existing completed
+load, native world, stock and file replacement checks for their respective
+operations. Release the snapshot when its own purpose is complete.
+
 A protected bundle being prepared or delivered (`Written`) does not prove durable
 replacement. The writer checks the actual archive records before replacement;
 original protected records can be confirmed on a later complete matching load.

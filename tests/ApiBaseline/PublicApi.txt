@@ -3798,6 +3798,8 @@ APIShared.Savegames.CriticalSaveOptions | public string ReservedMarkerEntry { ge
 APIShared.Savegames.CriticalSaveParticipant | public sealed class APIShared.Savegames.CriticalSaveParticipant
 APIShared.Savegames.CriticalSaveParticipant | public APIShared.Savegames.VersionedSaveDataHandle Handle { get; }
 APIShared.Savegames.CriticalSaveParticipant | public bool RequiresNativeStorage { get; }
+APIShared.Savegames.CriticalSaveParticipant | public bool TryReadFrozenNativeStorageFingerprint(out byte[] fingerprint, out string reason)
+APIShared.Savegames.CriticalSaveParticipant | public bool TryReadPreparedNativeStorageFingerprint(APIShared.Savegames.VersionedSaveLoad load, out byte[] fingerprint, out string reason)
 APIShared.Savegames.CriticalSaveParticipant | public bool TryReadPreparedProtection(APIShared.Savegames.VersionedSaveLoad load, out bool protectedRecord, out string reason)
 APIShared.Savegames.CriticalSaveParticipant | public string OwnerGuid { get; }
 APIShared.Savegames.CriticalSaveParticipant | public string SaveDataIdentifier { get; }

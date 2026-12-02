@@ -105,6 +105,7 @@ namespace APIShared.Savegames
         private readonly object preparationTag = new object();
         private readonly int threadId;
         private readonly bool ownedPreparation;
+        private readonly VersionedSaveDataRegistry ownerRegistry;
         private VersionedSaveCriticalCapture capture;
         private Exception failure;
         private bool observed, closed, preparationReady, preparingCapture;
@@ -113,10 +114,15 @@ namespace APIShared.Savegames
         internal static object PreparationTag => preparingTag;
         internal Exception Failure => Volatile.Read(ref failure);
 
-        private VersionedSaveFactoryFrame(Func<VersionedSaveContext, VersionedSaveCriticalCapture> prepare, bool preparationReady)
+        internal bool OwnsRegistry(VersionedSaveDataRegistry registry) =>
+            registry != null && ReferenceEquals(registry, ownerRegistry) && ReferenceEquals(this, current) && !closed && Failure == null;
+
+        private VersionedSaveFactoryFrame(Func<VersionedSaveContext, VersionedSaveCriticalCapture> prepare,
+            bool preparationReady, VersionedSaveDataRegistry ownerRegistry = null)
         {
             this.prepare = prepare ?? throw new ArgumentNullException(nameof(prepare));
             this.preparationReady = preparationReady;
+            this.ownerRegistry = ownerRegistry;
             ownedPreparation = !preparationReady;
             threadId = Thread.CurrentThread.ManagedThreadId;
             previous = current;
@@ -138,7 +144,8 @@ namespace APIShared.Savegames
         // factory during preparation must not capture their partially frozen state.
         // Standalone Begin retains its immediate preparation contract.
         internal static VersionedSaveFactoryFrame BeginOwnedPreparation(
-            Func<VersionedSaveContext, VersionedSaveCriticalCapture> prepare) => new VersionedSaveFactoryFrame(prepare, false);
+            Func<VersionedSaveContext, VersionedSaveCriticalCapture> prepare, VersionedSaveDataRegistry ownerRegistry = null) =>
+            new VersionedSaveFactoryFrame(prepare, false, ownerRegistry);
 
         // Called only by the owning transaction after all freezes and readiness
         // checks, before Original or native path access. An earlier factory failure
@@ -525,7 +532,7 @@ namespace APIShared.Savegames
                     !TryFreezeCriticalRecordsCore(requested, actual, aggregateBytes, true, out var capture, out reason))
                     throw new InvalidOperationException(reason);
                 return capture;
-            });
+            }, this);
         }
 
         internal bool TryEnrollCriticalSource(VersionedSavePreparedSource source, string reservedEntry,
