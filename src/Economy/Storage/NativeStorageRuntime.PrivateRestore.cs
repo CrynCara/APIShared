@@ -193,15 +193,34 @@ namespace APIShared.Economy
             if (token == null || !ReferenceEquals(owner, Volatile.Read(ref privateArmoryCapacityOwner)) ||
                 !ReferenceEquals(owner.Retirement, token.Handle) || !OwnsRetirement(token.Handle))
             { reason = "The elected Armory owner, exact token and actual engine monitor are required."; return false; }
+            if (!CanPreparePrivateArmoryReplacement(expectedState, replacementState, changes.Length, out reason) ||
+                !TryReadPrivateRestoreSelection(token, out var selected, out var current, out reason)) return false;
+            return TryReplaceSelectedPrivateArmoryState(owner, selected, current, expectedState, replacementState,
+                changes, out reason);
+        }
+
+        private bool CanPreparePrivateArmoryReplacement(object expectedState, object replacementState, int changeCount,
+            out string reason)
+        {
             if (privateArmoryReplacementInProgress || !CanReplacePrivateArmoryState())
             { reason = "Replace private Armory state only in an idle, bound world outside native add-goods."; return false; }
             if (expectedState == null || replacementState == null || ReferenceEquals(expectedState, replacementState) ||
-                changes.Length > NativeStoragePrivateArmoryOccupancy.MaximumLiveChanges)
+                changeCount > NativeStoragePrivateArmoryOccupancy.MaximumLiveChanges)
             { reason = "A distinct detached state and bounded rack changes are required."; return false; }
-            if (!TryReadPrivateRestoreSelection(token, out var selected, out var current, out reason)) return false;
-            if (current.ArmoryClaims == null || !ReferenceEquals(current.ConsumerOrigin.Source, owner.Participant.PreparedSource) ||
+            reason = string.Empty;
+            return true;
+        }
+
+        private bool TryReplaceSelectedPrivateArmoryState(PrivateArmoryCapacityOwner owner,
+            PrivateRestoreSet selected, PrivateRestoreSelection current, object expectedState, object replacementState,
+            ReadOnlySpan<NativeStoragePrivateArmoryOccupancy.Claim> changes, out string reason)
+        {
+            // Both entrances validate their exact token before reaching this path.
+            // The common witness pins that selection, its actual origin pair and
+            // the shared NativeStorage publication through the final assignment.
+            if (current.ArmoryClaims == null || !ReferenceEquals(current.ConsumerSource, owner.Participant.PreparedSource) ||
                 !ReferenceEquals(current.State, expectedState))
-            { reason = "The elected paired archive must still select the expected state."; return false; }
+            { reason = "The exact elected source must still select the expected state."; return false; }
 
             var world = MissionLifecycleService.NativeWorld;
             var shared = state;

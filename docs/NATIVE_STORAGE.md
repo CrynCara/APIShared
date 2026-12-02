@@ -665,8 +665,13 @@ Armory catalog identity. On a later load the paired archive follows the same
 identity and fingerprint rules as other protected restores. Private election
 requires one available catalog entry for that checkpoint. Its reservation covers
 native setup and the elected owner. Ordinary storage can use all 128 entries
-when neither is present. Public enrollment and edits to the initial created
-state remain future work.
+when neither is present.
+
+Before the first save, an owner can update detached state and rack claims
+using the same capacity checks as a paired archive. Publication requires
+the exact selected state and both current created origins. Repeating the
+initial publication preserves the accepted replacement.
+Public enrollment remains future work.
 
 Core fixtures execute the production state and codec. After warm-up, 1,000
 unchanged reconciliations with two marked-index reads each allocate zero bytes;
