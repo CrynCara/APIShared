@@ -63,7 +63,6 @@ namespace APIShared.Presentation
         private const float DefaultPixelsPerUnit = 64f;
         internal const int MaxOwnerRadius = 10;
         /// <summary>Owner radius of a package without an explicit one that contains non-unit art.</summary>
-        internal const int AutomaticOwnerRadius = 3;
 
         // gebaeude.json field names, which package.json does not read, and their replacements.
         private static readonly string[][] LegacyFields =

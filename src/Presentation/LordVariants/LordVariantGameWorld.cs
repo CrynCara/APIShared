@@ -37,6 +37,7 @@ namespace APIShared.Presentation
         private static IDisposable spawn, interpolate, remove;
 
         private readonly Func<ManualLogSource> log;
+        private NativeWorldReadClient worldReads;
         private readonly object namesGate = new object();
         private Dictionary<string, int> groupFiles;
         private Dictionary<int, List<string>> namesByFile;
@@ -108,15 +109,30 @@ namespace APIShared.Presentation
             try { bindings?.Unbind(chimp.sprRenderer); } catch { }
         }
 
-        public int BuildingOwnerAt(int gameX, int gameY)
+        public bool TryReadTile(int gameX, int gameY, out WorldTileInfo tile)
         {
-            GameTileManagerAPI tiles = GameTileManagerAPI.Instance;
-            if (tiles == null || !tiles.IsTileInsideMapBounds(gameX, gameY)) return -1;
-            int tileId = tiles.GetTileId(gameX, gameY);
-            if (!tiles.IsValidTileId(tileId)) return -1;
-            int buildingId = tiles.GetTileBuildingId(tileId);
-            // BuildingAccess instead of GameBuildingManagerAPI.GetOwner: the latter logs an error for stale IDs.
-            return buildingId > 0 && BuildingAccess.TryGetById(buildingId, out GameBuilding* building, out _) ? building->r_PlayerIdOwner : -1;
+            tile = default;
+            if (worldReads == null &&
+                !ApiShared.ForMod(APISharedPlugin.PluginGuid).TryGetNativeWorldReads(out worldReads, out _))
+                return false;
+
+            object gate = worldReads.SyncRoot;
+            if (!System.Threading.Monitor.TryEnter(gate)) return false;
+            try { return worldReads.TryReadTile(gameX, gameY, out tile); }
+            finally { System.Threading.Monitor.Exit(gate); }
+        }
+
+        public bool TryReadWallCorner(int gameX, int gameY, out WorldWallCorner corner)
+        {
+            corner = default;
+            if (worldReads == null &&
+                !ApiShared.ForMod(APISharedPlugin.PluginGuid).TryGetNativeWorldReads(out worldReads, out _))
+                return false;
+
+            object gate = worldReads.SyncRoot;
+            if (!System.Threading.Monitor.TryEnter(gate)) return false;
+            try { return worldReads.TryReadWallCorner(gameX, gameY, out corner); }
+            finally { System.Threading.Monitor.Exit(gate); }
         }
 
         public bool TryGetTilemapView(out int tilemapSize, out int quarterTurns)
@@ -201,10 +217,39 @@ namespace APIShared.Presentation
                     if (sprite == null) continue;
                     bool vanilla = resources.Contains(sprite);
                     bool extender = !vanilla && isExtenderOverride != null && isExtenderOverride(sprite.GetInstanceID());
-                    if (vanilla || extender)
-                        index.Add(file, slot, sprite, extender, LordVariantFrameNames.Normalize(sprite.name));
+                    if (!vanilla && !extender) continue;
+                    string frame = LordVariantFrameNames.Normalize(sprite.name);
+                    var evidence = LordVariantSpriteIndex<Sprite>.SlotEvidence.Unqualified;
+                    if (vanilla && TryGetVanillaChevronSlot(file, frame, out int originalSlot))
+                    {
+                        // The loader installs the resource at its numbered slot. A second table
+                        // position for that same resource is not a second atlas mapping.
+                        evidence = slot == originalSlot ? LordVariantSpriteIndex<Sprite>.SlotEvidence.Canonical :
+                            LordVariantSpriteIndex<Sprite>.SlotEvidence.Alias;
+                    }
+                    index.Add(file, slot, sprite, extender, frame, evidence);
                 }
             }
+        }
+
+        // The audited spriteLoader adds each of these named groups without a table offset,
+        // and SpriteMapping.getChevronImage passes its image argument straight to GetGMSprite.
+        private static bool TryGetVanillaChevronSlot(int file, string frame, out int slot)
+        {
+            slot = -1;
+            string expectedGroup;
+            switch ((ExtenderGM)file)
+            {
+                case ExtenderGM.GM_PILLARS: expectedGroup = "tile_chevrons"; break;
+                case ExtenderGM.GM_CLIFFS: expectedGroup = "tile_cliffs"; break;
+                case ExtenderGM.GM_WALLS: expectedGroup = "tile_walls"; break;
+                default: return false;
+            }
+            if (!LordVariantFrameNames.TrySplit(frame, out string group, out int image) ||
+                !string.Equals(group, expectedGroup, StringComparison.Ordinal))
+                return false;
+            slot = image;
+            return true;
         }
 
         private Func<int, bool> ReadExtenderMaterialRegistry()
@@ -272,6 +317,12 @@ namespace APIShared.Presentation
             realSlot = -1;
             extenderOverride = false;
             return false;
+        }
+
+        public bool TryIdentifyChevronSprite(Sprite sprite, int file, int slot, out bool extenderOverride)
+        {
+            extenderOverride = false;
+            return HasCurrentIndex && spriteIndex.TryIdentifyAtSlot(sprite, file, slot, out extenderOverride);
         }
 
         public bool TryResolveSpriteSlot(int file, string frame, out int realSlot)

@@ -236,7 +236,7 @@ namespace APISharedTests
                 List<LordVariantPackagePlan> plans = LordVariantPackageFolder.Plan(root, groups, notes.Add, LordVariantGmFiles.UsesTeamColour);
 
                 Assert.AreEqual(1, plans.Count, "Warnings do not refuse the package.");
-                Assert.IsNull(plans[0].OwnerRadius, "Without ownerRadius the package chooses it from its files.");
+                Assert.IsNull(plans[0].OwnerRadius, "Without ownerRadius the legacy metadata is absent.");
                 var byName = plans[0].Groups.ToDictionary(g => g.Name);
                 Assert.AreEqual(4, byName.Count, "Team-colour groups without a mask are kept: the paint skips them.");
                 Assert.IsNotNull(byName["anim_windmill"].Mask, "A team-colour building animation reads its mask.");
@@ -274,14 +274,14 @@ namespace APISharedTests
 
         // Building (churches), body (swordsman) and both; explicit radii always win.
         [TestMethod]
-        [DataRow(new[] { (int)Enums.GM.GM_CHURCHS }, null, 3)]
+        [DataRow(new[] { (int)Enums.GM.GM_CHURCHS }, null, 0)]
         [DataRow(new[] { (int)Enums.GM.GM_BODY_SWORDSMAN }, null, 0)]
-        [DataRow(new[] { (int)Enums.GM.GM_BODY_SWORDSMAN, (int)Enums.GM.GM_WINDMILL_ANIMS }, null, 3)]
-        [DataRow(new[] { (int)Enums.GM.GM_BODY_SWORDSMAN, (int)Enums.GM.GM_CHURCHS }, null, 3)]
+        [DataRow(new[] { (int)Enums.GM.GM_BODY_SWORDSMAN, (int)Enums.GM.GM_WINDMILL_ANIMS }, null, 0)]
+        [DataRow(new[] { (int)Enums.GM.GM_BODY_SWORDSMAN, (int)Enums.GM.GM_CHURCHS }, null, 0)]
         [DataRow(new[] { (int)Enums.GM.GM_CHURCHS }, 0, 0)]
         [DataRow(new[] { (int)Enums.GM.GM_BODY_SWORDSMAN }, 5, 5)]
         [DataRow(new[] { (int)Enums.GM.GM_CHURCHS }, 5, 5)]
-        public void OwnerRadiusDefaultsToThreeForNonUnitArt(int[] files, int? explicitRadius, int expected)
+        public void LegacyOwnerRadiusDefaultsToZero(int[] files, int? explicitRadius, int expected)
         {
             var sprites = files.ToDictionary(f => (f, 1), _ => Art);
             var selector = new LordVariantSelector(allAi: true);

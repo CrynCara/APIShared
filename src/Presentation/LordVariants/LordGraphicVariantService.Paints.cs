@@ -25,7 +25,7 @@ namespace APIShared.Presentation
             {
                 if (!Prepare()) return;
                 if (!TryGetFrame(tile.tileImage, paint.File, out long key, out bool extenderOverride)) return;
-                Sprite variant = PickAt(tile.gameMapX, tile.gameMapY, key, extenderOverride, out _);
+                Sprite variant = PickAt(tile.gameMapX, tile.gameMapY, key, extenderOverride, true, out _);
                 if (ReferenceEquals(variant, null) || !paint.TryClaim()) return;
                 tile.tileImage = variant;
             }
@@ -40,8 +40,10 @@ namespace APIShared.Presentation
             try
             {
                 if (!Prepare()) return;
-                if (!TryGetFrame(paint.NativeResult, paint.File, out long key, out bool extenderOverride)) return;
-                Sprite variant = PickAt(tile.gameMapX, tile.gameMapY, key, extenderOverride, out _);
+                long key = Key(paint.File, paint.Image);
+                if (!wantedFrames.Contains(key) || !world.TryIdentifyChevronSprite(paint.NativeResult, paint.File,
+                    paint.Image, out bool extenderOverride)) return;
+                Sprite variant = PickAt(tile.gameMapX, tile.gameMapY, key, extenderOverride, false, out _);
                 if (!ReferenceEquals(variant, null)) paint.TryReplace(variant);
             }
             catch (Exception error) { Failed(FailedChevron, "chevron", error); }
@@ -170,7 +172,12 @@ namespace APIShared.Presentation
                 if (activePackages && world.TryGetTilemapView(out int size, out int quarterTurns))
                 {
                     LordTilemapCoordinates.ToGameTile(paint.X, paint.Y, size, quarterTurns, out int gameX, out int gameY);
-                    variant = PickAt(gameX, gameY, entry.Key, entry.ExtenderOverride, out LordVariantEntry chosen);
+                    LordVariantEntry chosen = null;
+                    if (paint.Layer == PaintLayer.BuildingAnim)
+                        variant = PickAt(gameX, gameY, entry.Key, entry.ExtenderOverride, false, out chosen);
+                    else if (paint.Layer == PaintLayer.WallFillin)
+                        variant = PickWallCorner(gameX, gameY, paint.Image, quarterTurns, entry.Key,
+                            entry.ExtenderOverride, out chosen);
                     if (!ReferenceEquals(variant, null))
                     {
                         material = applied ? entry.SourceMaterial : world.GetMaterial(entry.Renderer);

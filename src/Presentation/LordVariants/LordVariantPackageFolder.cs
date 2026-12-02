@@ -18,7 +18,7 @@ namespace APIShared.Presentation
     {
         internal string Name;
         internal LordVariantSelector Selector;
-        // Null when package.json has no ownerRadius: the package constructor chooses it from the loaded files.
+        // Legacy draft metadata. Drawing performs no radius search.
         internal int? OwnerRadius;
         internal int Priority;
         internal bool ReplaceExtenderOverrides;

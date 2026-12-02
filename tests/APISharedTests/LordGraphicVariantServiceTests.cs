@@ -5,6 +5,7 @@ using System.Linq;
 using System.Reflection;
 using System.Runtime.CompilerServices;
 using System.Runtime.Serialization;
+using APIShared;
 using APIShared.Presentation;
 using APIShared.ScriptExtenderFixes;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
@@ -41,8 +42,6 @@ namespace APISharedTests
         private struct CacheBodySlot { }
         private struct ClaimWallSlot { }
         private struct ClaimBodySlot { }
-        private struct RadiusWallSlot { }
-        private struct RadiusBodySlot { }
         private struct ActiveSlot { }
         private struct PassBodySlot { }
         private struct PassTileSlot { }
@@ -52,12 +51,6 @@ namespace APISharedTests
         private struct TeamAnimSlot { }
         private struct TeamAnimBodySlot { }
 
-        [MethodImpl(MethodImplOptions.NoInlining)]
-        private static void WallRadius(GameMap map, int objectId, int x, int y, float height, int image, int xoffset) =>
-            BodyInRadiusWall(current.RendererOf(objectId), 54, image, 0, false, 0, 0);
-        [MethodImpl(MethodImplOptions.NoInlining)]
-        private static void BodyInRadiusWall(SpriteRenderer renderer, int file, int image, int colour, bool alt, int chop, int transparency) =>
-            current.SetSprite(renderer, current.VanillaOf(file, image));
         [MethodImpl(MethodImplOptions.NoInlining)] private static void TileActive(GameMapTile tile, int file, int image, int light) => tile.tileImage = current.VanillaOf(file, image);
         [MethodImpl(MethodImplOptions.NoInlining)] private static void TilePass(GameMapTile tile, int file, int image, int light) => tile.tileImage = current.VanillaOf(file, image);
         [MethodImpl(MethodImplOptions.NoInlining)]
@@ -223,74 +216,48 @@ namespace APISharedTests
         }
 
         [TestMethod]
-        public void OwnerlessWallUsesFallbackOwner()
+        public void WallCornerUsesItsWallsAndAllowsAnExplicitMixedOwnerRule()
         {
             var world = new FakeWorld
             {
                 Body = BodySite<WallBodySlot>(nameof(BodyInWall)),
                 TilemapSize = 400,
-                QuarterTurns = 1
+                QuarterTurns = 0
             };
             WallFillinSite<WallSlot>.Bind(PaintBinding.StandIn(() => Target(nameof(WallFallback)), typeof(void), PaintCalls.WallFillinSignature));
             world.WallFillin = WallFillinSite<WallSlot>.Registry;
-            Sprite vanilla = world.AddVanilla(54, 33), abbotArt = NewSprite();
+            Sprite vanilla = world.AddVanilla(54, 47), abbotArt = NewSprite();
             world.Lords[2] = new LordIdentity("", "SK_ABBOT", 0, LordCulture.European, true);
             world.Buildings[(212, 190)] = 2;
+            world.Corners[(210, 190)] = Corner(210, 190, 2, 2);
+            world.Corners[(208, 194)] = Corner(208, 194, 2, 3);
             LordGraphicVariantService service = NewService(world);
-            Assert.IsTrue(service.TryRegister("owner.mod", Package("abbot", Ai("SK_ABBOT"), 3, (54, 33, abbotArt)), out string reason), reason);
-            Assert.AreEqual(3, service.SearchRadius);
+            Assert.IsTrue(service.TryRegister("owner.mod", Package("abbot", Ai("SK_ABBOT"), 3, (54, 47, abbotArt)), out string reason), reason);
 
             // The layer reports tilemap coordinates of the current rotation; the owner lookup starts on the game tile.
-            LordTilemapCoordinates.ToTilemap(210, 190, 400, 1, out int tx, out int ty);
+            LordTilemapCoordinates.ToTilemap(210, 190, 400, 0, out int tx, out int ty);
             paintBodyInWall = true;
-            WallFallback(null, 7, tx, ty, 0f, 33, 0);
-            Assert.AreSame(abbotArt, world.SpriteOf(world.RendererOf(7)), "The building two tiles away owns the fill-in.");
+            WallFallback(null, 7, tx, ty, 0f, 47, 0);
+            Assert.AreSame(abbotArt, world.SpriteOf(world.RendererOf(7)), "The two detected walls agree on player 2.");
             Assert.AreEqual((210, 190), world.OwnerQueries[0]);
 
             paintBodyInWall = false;
-            WallFallback(null, 7, tx, ty, 0f, 33, 0);
+            WallFallback(null, 7, tx, ty, 0f, 47, 0);
             Assert.AreSame(abbotArt, world.SpriteOf(world.RendererOf(7)), "An update without repaint keeps the variant.");
             Assert.IsTrue(service.TrySetActive("owner.mod", false, out reason), reason);
-            WallFallback(null, 7, tx, ty, 0f, 33, 0);
+            WallFallback(null, 7, tx, ty, 0f, 47, 0);
             Assert.AreSame(vanilla, world.SpriteOf(world.RendererOf(7)), "Disabling restores the retained source frame.");
             Assert.IsTrue(service.TrySetActive("owner.mod", true, out reason), reason);
 
-            LordTilemapCoordinates.ToTilemap(208, 194, 400, 1, out tx, out ty);
+            LordTilemapCoordinates.ToTilemap(208, 194, 400, 0, out tx, out ty);
             paintBodyInWall = true;
-            WallFallback(null, 8, tx, ty, 0f, 33, 0);
-            Assert.AreSame(vanilla, world.SpriteOf(world.RendererOf(8)), "Four tiles away, outside radius 3, the fill-in stays vanilla.");
-        }
-
-        [TestMethod]
-        public void OwnerRadiusComesFromTheOwnersPackages()
-        {
-            var world = new FakeWorld { Body = BodySite<RadiusBodySlot>(nameof(BodyInRadiusWall)), TilemapSize = 400 };
-            WallFillinSite<RadiusWallSlot>.Bind(PaintBinding.StandIn(() => Target(nameof(WallRadius)), typeof(void), PaintCalls.WallFillinSignature));
-            world.WallFillin = WallFillinSite<RadiusWallSlot>.Registry;
-            Sprite vanilla = world.AddVanilla(54, 33), abbotArt = NewSprite(), ratArt = NewSprite();
-            world.Lords[2] = new LordIdentity("", "SK_ABBOT", 0, LordCulture.European, true);
-            world.Lords[3] = new LordIdentity("", "SK_RAT", 0, LordCulture.European, true);
-            world.Buildings[(100, 100)] = 2;
-            world.Buildings[(300, 300)] = 3;
-            LordGraphicVariantService service = NewService(world);
-            Assert.IsTrue(service.TryRegister("owner.mod", Package("abbot", Ai("SK_ABBOT"), 1, (54, 33, abbotArt)), out string reason), reason);
-            Assert.IsTrue(service.TryRegister("owner.mod", Package("rat", Ai("SK_RAT"), 6, (54, 33, ratArt)), out reason), reason);
-            Assert.AreEqual(6, service.SearchRadius, "The search reaches the largest active owner radius.");
-
-            void Paint(int objectId, int gameX, int gameY)
-            {
-                LordTilemapCoordinates.ToTilemap(gameX, gameY, 400, 0, out int tx, out int ty);
-                WallRadius(null, objectId, tx, ty, 0f, 33, 0);
-            }
-            Paint(1, 101, 100);
-            Paint(2, 102, 100);
-            Paint(3, 305, 300);
-            Paint(4, 307, 300);
-            Assert.AreSame(abbotArt, world.SpriteOf(world.RendererOf(1)), "Ring 1 is inside the abbot's radius 1.");
-            Assert.AreSame(vanilla, world.SpriteOf(world.RendererOf(2)), "Ring 2 is outside the abbot's radius 1, although the rat's radius is 6.");
-            Assert.AreSame(ratArt, world.SpriteOf(world.RendererOf(3)), "Ring 5 is inside the rat's radius 6.");
-            Assert.AreSame(vanilla, world.SpriteOf(world.RendererOf(4)), "Ring 7 is outside every radius.");
-            Assert.ThrowsExactly<ArgumentOutOfRangeException>(() => Package("far", Ai("SK_RAT"), 11, (54, 33, NewSprite())));
+            WallFallback(null, 8, tx, ty, 0f, 47, 0);
+            Assert.AreSame(vanilla, world.SpriteOf(world.RendererOf(8)), "Mixed owners keep the original with the default rule.");
+            Assert.IsTrue(service.TryRegister("explicit.mod",
+                Package("mixed", Ai("SK_ABBOT"), (54, 47, abbotArt)).WithWallCornerOwner(c => c.First.OwnerPlayerId),
+                out reason), reason);
+            WallFallback(null, 9, tx, ty, 0f, 47, 0);
+            Assert.AreSame(abbotArt, world.SpriteOf(world.RendererOf(9)));
         }
 
         [TestMethod]
@@ -308,7 +275,6 @@ namespace APISharedTests
             Assert.IsTrue(service.TrySetActive("owner.mod", false, out reason), reason);
             Assert.AreEqual("", reason);
             Assert.AreSame(vanilla, Paint().tileImage, "A switched-off owner's packages no longer replace.");
-            Assert.AreEqual(0, service.SearchRadius, "Inactive packages do not widen the owner search.");
 
             Assert.IsTrue(service.TrySetActive("owner.mod", true, out reason), reason);
             Assert.AreSame(abbotArt, Paint().tileImage, "Switched on again, the package replaces again.");
@@ -567,24 +533,24 @@ namespace APISharedTests
             var world = new FakeWorld { Body = BodySite<CacheBodySlot>(nameof(BodyInCachedWall)), TilemapSize = 400 };
             WallFillinSite<CacheWallSlot>.Bind(PaintBinding.StandIn(() => Target(nameof(WallCached)), typeof(void), PaintCalls.WallFillinSignature));
             world.WallFillin = WallFillinSite<CacheWallSlot>.Registry;
-            Sprite vanilla = world.AddVanilla(54, 33);
+            Sprite vanilla = world.AddVanilla(54, 47);
             world.Lords[2] = new LordIdentity("", "SK_ABBOT", 0, LordCulture.European, true);
             LordGraphicVariantService service = NewService(world);
-            Assert.IsTrue(service.TryRegister("owner.mod", Package("abbot", Ai("SK_ABBOT"), 3, (54, 33, NewSprite())), out string reason), reason);
+            Assert.IsTrue(service.TryRegister("owner.mod", Package("abbot", Ai("SK_ABBOT"), 3, (54, 47, NewSprite())), out string reason), reason);
             LordTilemapCoordinates.ToTilemap(300, 300, 400, 0, out int tx, out int ty);
 
             paintBodyInWall = true;
-            WallCached(null, 5, tx, ty, 0f, 33, 0);
+            WallCached(null, 5, tx, ty, 0f, 47, 0);
             int once = world.OwnerQueries.Count;
-            Assert.AreEqual(1 + 8 + 16 + 24, once, "Own tile plus rings 1..3.");
+            Assert.AreEqual(1, once, "Exactly one wall-corner lookup.");
             paintBodyInWall = false;
-            for (int i = 0; i < 20; i++) WallCached(null, 5, tx, ty, 0f, 33, 0);
+            for (int i = 0; i < 20; i++) WallCached(null, 5, tx, ty, 0f, 47, 0);
             Assert.AreEqual(once, world.OwnerQueries.Count, "Unchanged updates do not search again.");
 
-            world.Buildings[(301, 300)] = 2;
+            world.Corners[(300, 300)] = Corner(300, 300, 2, 2);
             world.Frame += LordIdentityReader.RetryFrames;
-            WallCached(null, 5, tx, ty, 0f, 33, 0);
-            Assert.AreNotSame(vanilla, world.SpriteOf(world.RendererOf(5)), "After the retry interval a new building owns the fill-in.");
+            WallCached(null, 5, tx, ty, 0f, 47, 0);
+            Assert.AreNotSame(vanilla, world.SpriteOf(world.RendererOf(5)), "After the retry interval the renderer uses the newly resolved walls.");
         }
 
         [TestMethod]
@@ -593,19 +559,19 @@ namespace APISharedTests
             var world = new FakeWorld { Body = BodySite<ClaimBodySlot>(nameof(BodyInClaimedWall)), TilemapSize = 400 };
             WallFillinSite<ClaimWallSlot>.Bind(PaintBinding.StandIn(() => Target(nameof(WallClaimed)), typeof(void), PaintCalls.WallFillinSignature));
             world.WallFillin = WallFillinSite<ClaimWallSlot>.Registry;
-            Sprite vanilla = world.AddVanilla(54, 33), abbotArt = NewSprite();
+            Sprite vanilla = world.AddVanilla(54, 47), abbotArt = NewSprite();
             world.Lords[2] = new LordIdentity("", "SK_ABBOT", 0, LordCulture.European, true);
-            world.Buildings[(200, 200)] = 2;
+            world.Corners[(200, 200)] = Corner(200, 200, 2, 2);
             // Exclusive claims that keep the vanilla image: on the nested body paint (object 21) and on the layer (22).
             Assert.IsTrue(world.Body.TryRegister("foreign.mod", "body", (ref BodySpritePaint p) => { if (p.Layer.ObjectId == 21) p.TryClaim(); },
                 0, null, false, out string reason), reason);
             Assert.IsTrue(world.WallFillin.TryRegister("foreign.mod", "wall", (ref LayerPaint p) => { if (p.ObjectId == 22) p.TryClaim(); },
                 0, null, true, out reason), reason);
             LordGraphicVariantService service = NewService(world);
-            Assert.IsTrue(service.TryRegister("owner.mod", Package("abbot", Ai("SK_ABBOT"), (54, 33, abbotArt)), out reason), reason);
+            Assert.IsTrue(service.TryRegister("owner.mod", Package("abbot", Ai("SK_ABBOT"), (54, 47, abbotArt)), out reason), reason);
             LordTilemapCoordinates.ToTilemap(200, 200, 400, 0, out int tx, out int ty);
 
-            foreach (int objectId in new[] { 21, 22, 23 }) WallClaimed(null, objectId, tx, ty, 0f, 33, 0);
+            foreach (int objectId in new[] { 21, 22, 23 }) WallClaimed(null, objectId, tx, ty, 0f, 47, 0);
 
             Assert.AreSame(vanilla, world.SpriteOf(world.RendererOf(21)), "A claimed nested body paint is not replaced by the layer callback.");
             Assert.AreSame(vanilla, world.SpriteOf(world.RendererOf(22)), "A claimed layer update is left alone.");
@@ -648,7 +614,10 @@ namespace APISharedTests
             world.Lords[2] = new LordIdentity("", "SK_ABBOT", 0, LordCulture.European, true);
             world.Buildings[(100, 100)] = 2;
             LordGraphicVariantService service = NewService(world);
-            Assert.IsTrue(service.TryRegister("owner.mod", Package("abbot", Ai("SK_ABBOT"), 3, (8, 676, abbotArt)), out string reason), reason);
+            var package = new LordVariantPackage("abbot", Ai("SK_ABBOT"),
+                new Dictionary<(int, int), Sprite> { [(8, 676)] = abbotArt },
+                resolveOwner: (x, y) => x == 102 && y == 100 ? 2 : 0);
+            Assert.IsTrue(service.TryRegister("owner.mod", package, out string reason), reason);
             GameMapTile owned = TileAt(100, 100), fallback = TileAt(102, 100), plain = TileAt(100, 100), far = TileAt(200, 200);
             void Run(int count)
             {
@@ -718,7 +687,7 @@ namespace APISharedTests
         }
 
         [TestMethod]
-        public void APackageCannotBorrowAnotherPackagesRadius()
+        public void NearbyBuildingDoesNotAssignGroundOwner()
         {
             var world = new FakeWorld { Tile = new PaintRegistry<TileGraphicPaint>("fixture", () => null) };
             Sprite source = world.AddVanilla(8, 676);
@@ -726,7 +695,6 @@ namespace APISharedTests
             world.Buildings[(100, 100)] = 2;
             var service = NewService(world);
             Assert.IsTrue(service.TryRegister("a.mod", Package("short", Ai("SK_ABBOT"), 1, (8, 676, NewSprite())), out string reason), reason);
-            Assert.IsTrue(service.TryRegister("b.mod", Package("long", Ai("SK_ABBOT"), 6, (8, 677, NewSprite())), out reason), reason);
             var tile = TileAt(103, 100);
             tile.tileImage = source;
             var entries = world.Tile.ForFile(8);
@@ -734,6 +702,29 @@ namespace APISharedTests
             world.Tile.Notify(entries, ref paint);
             Assert.AreSame(source, tile.tileImage);
         }
+
+        [TestMethod]
+        public void TilePackageCanMatchStockpileWithoutLordIdentity()
+        {
+            var world = new FakeWorld { Tile = new PaintRegistry<TileGraphicPaint>("fixture", () => null) };
+            Sprite source = world.AddVanilla(8, 676), replacement = NewSprite();
+            world.StockpileCells.Add((103, 100));
+            var service = NewService(world);
+            var variants = new Dictionary<(int, int), Sprite> { [(8, 676)] = replacement };
+            var package = LordVariantPackage.CreateForTiles("stockpile",
+                t => t.BuildingType == SHCDESE.Interop.eStructs.STRUCT_GOODS_YARD, variants);
+            Assert.IsTrue(service.TryRegister("stockpile.mod", package, out string reason), reason);
+            var tile = TileAt(103, 100);
+            tile.tileImage = source;
+            var entries = world.Tile.ForFile(8);
+            var paint = new TileGraphicPaint(tile, 8, 676, 0, entries, TileGraphicPass.VisibleTile);
+            world.Tile.Notify(entries, ref paint);
+            Assert.AreSame(replacement, tile.tileImage);
+        }
+
+        private static WorldWallCorner Corner(int x, int y, int firstOwner, int secondOwner) =>
+            new WorldWallCorner(new WorldWallCornerTile(x + 1, y, firstOwner),
+                new WorldWallCornerTile(x, y + 1, secondOwner), 1, 47);
 
         private sealed class FakeWorld : ILordVariantWorld
         {
@@ -794,11 +785,29 @@ namespace APISharedTests
             }
             public string ObserveMissions(Action boundary) { MissionObservers++; Boundary = boundary; return null; }
             public string ObserveUnitVisuals(LordVariantUnitBindings bindings) { Bindings = bindings; return null; }
-            public int BuildingOwnerAt(int gameX, int gameY)
+            internal readonly Dictionary<(int, int), WorldWallCorner> Corners = new Dictionary<(int, int), WorldWallCorner>();
+            internal readonly HashSet<(int, int)> StockpileCells = new HashSet<(int, int)>();
+
+            public bool TryReadTile(int gameX, int gameY, out WorldTileInfo tile)
             {
                 if (RecordOwnerQueries) OwnerQueries.Add((gameX, gameY));
-                return Buildings.TryGetValue((gameX, gameY), out int owner) ? owner : 0;
+                bool isStockpile = StockpileCells.Contains((gameX, gameY));
+                Buildings.TryGetValue((gameX, gameY), out int owner);
+                tile = isStockpile
+                    ? new WorldTileInfo(1, SHCDESE.Interop.Enums.TilePropertyFlag.GoodsyardConnection, 0, 1,
+                        SHCDESE.Interop.eStructs.STRUCT_GOODS_YARD, owner)
+                    : new WorldTileInfo(1, 0, owner > 0 ? 1 : 0, owner > 0 ? 1 : 0, default, owner);
+                return true;
             }
+
+            public bool TryReadWallCorner(int gameX, int gameY, out WorldWallCorner corner)
+            {
+                if (RecordOwnerQueries) OwnerQueries.Add((gameX, gameY));
+                return Corners.TryGetValue((gameX, gameY), out corner);
+            }
+
+            public bool TryIdentifyChevronSprite(Sprite sprite, int file, int slot, out bool extenderOverride) =>
+                TryIdentifySprite(sprite, file, out int indexedSlot, out extenderOverride) && indexedSlot == slot;
             public bool TryGetTilemapView(out int tilemapSize, out int quarterTurns) { tilemapSize = TilemapSize; quarterTurns = QuarterTurns; return true; }
             public int UnitOwner(int unitId) => UnitOwners.TryGetValue(unitId, out int owner) ? owner : -1;
             private object indexedSource;

@@ -3453,6 +3453,7 @@ APIShared.Presentation.LordMessageVideo | public static APIShared.Presentation.L
 APIShared.Presentation.LordMessageVideo | public string Path { get; }
 APIShared.Presentation.LordVariantPackage | public sealed class APIShared.Presentation.LordVariantPackage
 APIShared.Presentation.LordVariantPackage | public .ctor(string name, APIShared.Presentation.LordVariantSelector selector, System.Collections.Generic.IReadOnlyDictionary<System.ValueTuple<int, int>, UnityEngine.Sprite> sprites, System.Collections.Generic.IReadOnlyDictionary<int, UnityEngine.Texture2D> teamMasks = null, int? ownerRadius = null, int priority = 0, bool replaceExtenderOverrides = false, System.Func<int, int, int> resolveOwner = null)
+APIShared.Presentation.LordVariantPackage | public APIShared.Presentation.LordVariantPackage WithWallCornerOwner(System.Func<APIShared.WorldWallCorner, int> selectOwner)
 APIShared.Presentation.LordVariantPackage | public APIShared.Presentation.LordVariantSelector Selector { get; }
 APIShared.Presentation.LordVariantPackage | public System.Collections.Generic.IReadOnlyDictionary<System.ValueTuple<int, int>, UnityEngine.Sprite> Sprites { get; }
 APIShared.Presentation.LordVariantPackage | public System.Collections.Generic.IReadOnlyDictionary<int, UnityEngine.Texture2D> TeamMasks { get; }
@@ -3460,6 +3461,7 @@ APIShared.Presentation.LordVariantPackage | public System.Func<int, int, int> Re
 APIShared.Presentation.LordVariantPackage | public bool ReplaceExtenderOverrides { get; }
 APIShared.Presentation.LordVariantPackage | public int OwnerRadius { get; }
 APIShared.Presentation.LordVariantPackage | public int Priority { get; }
+APIShared.Presentation.LordVariantPackage | public static APIShared.Presentation.LordVariantPackage CreateForTiles(string name, System.Func<APIShared.WorldTileInfo, bool> matches, System.Collections.Generic.IReadOnlyDictionary<System.ValueTuple<int, int>, UnityEngine.Sprite> sprites, System.Collections.Generic.IReadOnlyDictionary<int, UnityEngine.Texture2D> teamMasks = null, int priority = 0, bool replaceExtenderOverrides = false)
 APIShared.Presentation.LordVariantPackage | public string Name { get; }
 APIShared.Presentation.LordVariantSelector | public sealed class APIShared.Presentation.LordVariantSelector
 APIShared.Presentation.LordVariantSelector | public .ctor(System.Collections.Generic.IEnumerable<string> customLords = null, System.Collections.Generic.IEnumerable<string> aiLords = null, System.Collections.Generic.IEnumerable<int> lordGraphicsTypes = null, System.Collections.Generic.IEnumerable<APIShared.Presentation.LordCulture> cultures = null, bool allAi = false, bool includeHumans = false)
