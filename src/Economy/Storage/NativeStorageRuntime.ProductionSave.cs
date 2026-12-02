@@ -18,6 +18,11 @@ namespace APIShared.Economy
         private readonly object cargoPublication;
         private readonly byte[] goods, stores;
         private readonly int containerVersion;
+        private readonly VersionedSaveFactoryFrame fingerprintFrame;
+        private readonly VersionedSaveDataRegistry fingerprintRegistry;
+        private byte[] fingerprint;
+        internal long FingerprintGeneration { get; }
+        private readonly long fingerprintWorldEpoch;
         // ReaderVersion describes the unchanged physical stores payload, not the
         // protected versioned container which can also carry a registry-owned marker.
         internal int ReaderVersion { get; }
@@ -25,6 +30,9 @@ namespace APIShared.Economy
         internal NativeStorageProductionSave(NativeStorageState state, object world)
             : this(state, world, false) { }
         internal NativeStorageProductionSave(NativeStorageState state, object world, bool protectedCapture)
+            : this(state, world, protectedCapture, null) { }
+        internal NativeStorageProductionSave(NativeStorageState state, object world, bool protectedCapture,
+            VersionedSaveDataRegistry registry)
         {
             this.state = state ?? throw new ArgumentNullException(nameof(state));
             this.world = world ?? throw new ArgumentNullException(nameof(world));
@@ -33,11 +41,28 @@ namespace APIShared.Economy
             ReaderVersion = state.StoresSchema;
             if (ReaderVersion != 1 && ReaderVersion != 2) throw new InvalidDataException("Unsupported storage checkpoint schema.");
             containerVersion = protectedCapture ? 3 : ReaderVersion;
+            var frame = protectedCapture ? VersionedSaveFactoryFrame.Current : null;
+            if (frame != null && frame.OwnsRegistry(registry))
+            {
+                fingerprintFrame = frame; fingerprintRegistry = registry;
+                FingerprintGeneration = registry.CurrentGeneration;
+                fingerprintWorldEpoch = WorkerProductionWorldSafety.Generation;
+            }
             state.Capture(out goods, out stores);
         }
         internal bool Matches(NativeStorageState current, object currentWorld) =>
             ReferenceEquals(state, current) && ReferenceEquals(world, currentWorld) && ReferenceEquals(publication, current.PublicationIdentity) &&
             ReferenceEquals(cargoPublication, current.CargoPublicationIdentity);
+        internal bool OwnsFingerprintRead(VersionedSaveDataRegistry registry) =>
+            ReferenceEquals(registry, fingerprintRegistry) && fingerprintFrame?.OwnsRegistry(registry) == true &&
+            fingerprintWorldEpoch == WorkerProductionWorldSafety.Generation;
+
+        internal byte[] CopyFingerprint()
+        {
+            if (fingerprint == null) fingerprint = NativeStorageCheckpointFingerprint.Compute(goods, stores);
+            return (byte[])fingerprint.Clone();
+        }
+
         internal bool IsWritten(VersionedSaveWriteStatus status, bool keepsLoaded) =>
             Captured && status == VersionedSaveWriteStatus.Written && !keepsLoaded;
         internal void Write(VersionedSaveWriter writer)
@@ -90,7 +115,7 @@ namespace APIShared.Economy
                 if (!RetirementContext(out object retirementWorld, out NativeStorageState retirementState, out string retirementReason))
                     throw new InvalidOperationException(retirementReason);
                 // Freeze the exact selected pair; no activation or foreign-owner loss maintenance.
-                var checkpoint = new NativeStorageProductionSave(retirementState, retirementWorld, protectedCapture);
+                var checkpoint = new NativeStorageProductionSave(retirementState, retirementWorld, protectedCapture, criticalPreparedSource?.Registry);
                 var source = RetirementSource;
                 CriticalImportCommitLease lease;
                 // The existing critical writer opens its factory frame before this freeze.
@@ -115,10 +140,41 @@ namespace APIShared.Economy
             if (MissionLifecycleService.NativeClock?.Context.Mode.IsRealMultiplayer != false)
                 throw new InvalidOperationException("Custom production saving is not qualified for real multiplayer repair.");
             if (!EnsureWorld(out world, out reason) || !Reconcile(out reason)) throw new InvalidDataException(reason);
-            var frozen = new NativeStorageProductionSave(state, world, protectedCapture);
+            var frozen = new NativeStorageProductionSave(state, world, protectedCapture, criticalPreparedSource?.Registry);
             if (!ReferenceEquals(world, MissionLifecycleService.NativeWorld) || blocked)
                 throw new InvalidDataException("The native world changed during storage save preparation.");
             productionSave = frozen;
+        }
+
+        internal bool TryReadFrozenNativeStorageFingerprint(CriticalSaveParticipant participant, out byte[] fingerprint, out string reason)
+        {
+            fingerprint = null;
+            if (engine == null || !Monitor.IsEntered(engine) || participant == null || !participant.RequiresNativeStorage)
+            { reason = "The held engine and an exact critical participant requesting NativeStorage are required."; return false; }
+
+            var checkpoint = productionSave;
+            var world = MissionLifecycleService.NativeWorld;
+            if (checkpoint == null || world == null || !CanReadFrozenFingerprint(checkpoint, participant, world))
+            { reason = "No protected NativeStorage freeze belongs to the current writer and bound world."; return false; }
+            var registry = participant.Registry;
+            if (!registry.TryValidateFrozenNativeStorageCompanion(participant, criticalPreparedSource,
+                checkpoint.FingerprintGeneration, world, world.Mission, out reason)) return false;
+            byte[] copy = checkpoint.CopyFingerprint();
+            if (!CanReadFrozenFingerprint(checkpoint, participant, world))
+            { reason = "The protected NativeStorage freeze changed during the fingerprint read."; return false; }
+            if (!registry.TryValidateFrozenNativeStorageCompanion(participant, criticalPreparedSource,
+                checkpoint.FingerprintGeneration, world, world.Mission, out reason)) return false;
+            fingerprint = copy; return true;
+        }
+
+        private bool CanReadFrozenFingerprint(NativeStorageProductionSave checkpoint, CriticalSaveParticipant participant, object world)
+        {
+            var clock = MissionLifecycleService.NativeClock;
+            return ReferenceEquals(checkpoint, productionSave) && ReferenceEquals(world, MissionLifecycleService.NativeWorld) &&
+                ReferenceEquals(world, Volatile.Read(ref boundWorld)) && clock != null && ReferenceEquals(clock.World, world) &&
+                clock.Context.Mode.Kind != GameModes.GameModeKind.Unknown && !clock.Context.Mode.IsRealMultiplayer &&
+                !blocked && !HasPendingImports && !WorkerProductionWorldSafety.IsFaulted &&
+                checkpoint.OwnsFingerprintRead(participant.Registry) && checkpoint.Matches(state, world);
         }
 
         internal void VerifyProductionSaveWritten(string path)

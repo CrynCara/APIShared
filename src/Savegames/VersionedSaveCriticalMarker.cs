@@ -1,10 +1,116 @@
 using System;
+using System.Buffers.Binary;
+using System.Security.Cryptography;
 using System.Threading;
 
 namespace APIShared.Savegames
 {
+    internal static class NativeStorageCheckpointFingerprint
+    {
+        // NSF1 frames the two provider payloads. Both lengths distinguish two
+        // partitions that contain identical bytes when concatenated.
+        internal static byte[] Compute(byte[] ledger, byte[] stores)
+        {
+            var header = new byte[] { (byte)'N', (byte)'S', (byte)'F', (byte)'1', 0, 0, 0, 0, 0, 0, 0, 0 };
+            BinaryPrimitives.WriteUInt32LittleEndian(header.AsSpan(4), (uint)ledger.Length);
+            BinaryPrimitives.WriteUInt32LittleEndian(header.AsSpan(8), (uint)stores.Length);
+            using (var sha = SHA256.Create())
+            {
+                sha.TransformBlock(header, 0, header.Length, null, 0);
+                sha.TransformBlock(ledger, 0, ledger.Length, null, 0);
+                sha.TransformBlock(stores, 0, stores.Length, null, 0);
+                sha.TransformFinalBlock(Array.Empty<byte>(), 0, 0);
+                return sha.Hash;
+            }
+        }
+    }
+
     internal sealed partial class VersionedSaveDataRegistry
     {
+        internal bool TryValidateFrozenNativeStorageCompanion(CriticalSaveParticipant participant,
+            VersionedSavePreparedSource storageSource, long expectedGeneration, object world, long session, out string reason)
+        {
+            lock (sync)
+            {
+                if (generation != expectedGeneration || storageSource == null ||
+                    !TryGetNativeStorageCompanion(participant, out var companion) ||
+                    !ReferenceEquals(companion.PreparedSource, storageSource))
+                { reason = "The exact joined NativeStorage source and saved generation are required."; return false; }
+                return TryValidateWriterWorld(world, session, out reason);
+            }
+        }
+
+        internal bool TryReadPreparedNativeStorageFingerprint(CriticalSaveParticipant participant,
+            VersionedSaveLoad load, out byte[] fingerprint, out string reason)
+        {
+            fingerprint = null;
+            if (!participant.TryGetPreparedOrigin(participant.OwnerGuid, load, out var origin, out reason)) return false;
+
+            byte[] ownRecord, nativeRecord, marker;
+            VersionedSaveCriticalSource companion;
+            Slot native;
+            lock (sync)
+            {
+                if (!windowOpen || generation != origin.Generation ||
+                    !TryGetNativeStorageCompanion(participant, out companion))
+                { reason = "The exact joined participant and original load window are required."; return false; }
+
+                var own = FindPreparedSource(participant.PreparedSource);
+                native = FindPreparedSource(companion.PreparedSource);
+                ownRecord = own.PreparedOutcome?.LoadedBytes;
+                nativeRecord = SelectedOriginal(native);
+                marker = WriterCohortMarker();
+            }
+
+            // Registry-owned original buffers cannot be modified by Prepared receiver
+            // copies. Retain bounded references and decode/hash outside the lock.
+            if (!TryDecodeFingerprintRecord(ownRecord, participant.CriticalSource, marker, out _) ||
+                !TryDecodeFingerprintRecord(nativeRecord, companion, marker, out var nativeEntries) ||
+                !nativeEntries.TryGet("ledger", out byte[] ledger) || !nativeEntries.TryGet("stores", out byte[] stores))
+            { reason = "Both original enrolled records and the protected storage pair are required."; return false; }
+
+            byte[] observed = NativeStorageCheckpointFingerprint.Compute(ledger, stores);
+            lock (sync)
+            {
+                if (!participant.TryGetPreparedOrigin(participant.OwnerGuid, load, out _, out reason)) return false;
+                if (!ReferenceEquals(nativeRecord, SelectedOriginal(native)))
+                { reason = "The original NativeStorage selection changed during the fingerprint read."; return false; }
+                fingerprint = observed; return true;
+            }
+        }
+
+        // The prepared outcome owns the selection even when it found no original.
+        // A late transport delivery cannot replace that outcome. Pending and the
+        // restored outcome refer to the same immutable array for a normal delivery.
+        private static byte[] SelectedOriginal(Slot slot) =>
+            slot.PreparedOutcome == null ? slot.Pending : slot.PreparedOutcome.LoadedBytes;
+
+        // Calls hold sync. The enrolled shared source is chosen by the existing
+        // single registry owner, never by a consumer-supplied identifier or entry.
+        private bool TryGetNativeStorageCompanion(CriticalSaveParticipant participant,
+            out VersionedSaveCriticalSource companion)
+        {
+            companion = nativeStorageCriticalSource;
+            if (participant?.RequiresNativeStorage != true || !ReferenceEquals(participant.Registry, this) ||
+                companion?.WriterCohortJoined != true) return false;
+            var consumer = FindPreparedSource(participant.PreparedSource);
+            var storage = FindPreparedSource(companion.PreparedSource);
+            return ReferenceEquals(storage?.CriticalSource, companion) && consumer?.CriticalSource?.WriterCohortJoined == true &&
+                ReferenceEquals(consumer.CriticalSource, participant.CriticalSource);
+        }
+
+        private static bool TryDecodeFingerprintRecord(byte[] record, VersionedSaveCriticalSource source,
+            byte[] expectedMarker, out VersionedSaveEntries entries)
+        {
+            entries = null;
+            if (record == null) return false;
+            var decode = VersionedSaveRecordCodec.Decode(record, source.PreparedSource.CurrentVersion);
+            if (decode.Status != VersionedSaveRecordCodec.DecodeStatus.Valid ||
+                decode.RecordVersion < source.MinimumCutoverReader || decode.MinimumReaderVersion < source.MinimumCutoverReader ||
+                !decode.Entries.TryGet(source.ReservedEntry, out byte[] marker) || !SameCohortMarker(marker, expectedMarker)) return false;
+            entries = decode.Entries; return true;
+        }
+
         // A consumer may mutate its copied Prepared payload. Confirmation must
         // instead read the original stored envelope and receive another copy.
         // Legacy readers and migrations cannot synthesize a stored marker.

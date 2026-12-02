@@ -130,6 +130,110 @@ namespace APISharedTests
         }
 
         [TestMethod]
+        [DataRow("a.consumer", false)]
+        [DataRow("z.consumer", true)]
+        public void ProtectedCompanionFingerprintMatchesTheActualCaptureAndOriginalLoad(string owner, bool nativePreparedFirst)
+        {
+            CriticalSaveParticipant participant = null;
+            VersionedSaveLoad delivered = null;
+            byte[] duringPrepare = null, duringLoad = null, secondRead = null;
+            Action deliverLateCompanion = null;
+            int readCallbacks = 0;
+            string readReason = null;
+            const string id = "fingerprint-consumer";
+            using (var fixture = new RuntimeBinding(false, false, protectedStorage: true, activate: false,
+                retirementOnly: true, checkpointAvailable: true, configure: f =>
+                {
+                    var registration = new VersionedSaveDataRegistration(owner, id, 2, 2, new[] { "cohort" },
+                        writer => true, load => { })
+                    {
+                        Scope = VersionedSaveScope.SaveGamesAndMaps, SimulationRelevant = true,
+                        Prepared = load =>
+                        {
+                            if (load.Status != VersionedSaveLoadStatus.Restored) return;
+                            readCallbacks++;
+                            delivered = load;
+                            deliverLateCompanion?.Invoke();
+                            if (!participant.TryReadPreparedNativeStorageFingerprint(load, out duringLoad, out readReason)) return;
+                            // The caller owns both returned digest bytes and its Prepared entries.
+                            load.Entries["cohort"][0] ^= 1;
+                            participant.TryReadPreparedNativeStorageFingerprint(load, out secondRead, out readReason);
+                        }
+                    };
+                    Assert.IsTrue(f.Registry.TryRegister(registration, out var handle, out string why), why);
+                    var options = new CriticalSaveOptions("cohort", 2,
+                        (VersionedSaveContext ignored, ref object state) =>
+                            f.Runtime.TryReadFrozenNativeStorageFingerprint(participant, out duringPrepare, out readReason),
+                        (ignored, state) => { }) { RequiresNativeStorage = true };
+                    Assert.IsTrue(f.Registry.TryEnrollCriticalParticipant(owner, handle, options, out participant, out why), why);
+                }))
+            lock (fixture.Gate)
+            {
+                Assert.IsFalse(fixture.Runtime.TryReadFrozenNativeStorageFingerprint(participant, out var unavailable, out _));
+                Assert.IsNull(unavailable);
+                var context = new VersionedSaveContext(true, false, "causal.sav");
+                byte[] native, consumer;
+                using (var frame = fixture.Registry.BeginCriticalWriterFrame(context))
+                using (var preparation = fixture.Registry.BeginParticipantPreparation(context))
+                {
+                    fixture.Runtime.FreezeProductionSave(true);
+                    try
+                    {
+                        Assert.IsTrue(preparation.Prepare(), readReason);
+                        Assert.IsNotNull(duringPrepare);
+                        frame.CompleteOwnedPreparation(); frame.PrepareOwnedCapture(context); frame.Capture(context);
+                        native = fixture.SaveCurrent();
+                        consumer = fixture.Saves[id](context);
+                        Assert.IsTrue(frame.TryGetWrittenCapture(out _, out string why), why);
+                        var decoded = VersionedSaveRecordCodec.Decode(native, 3);
+                        Assert.IsTrue(decoded.Entries.TryGet("ledger", out byte[] ledger));
+                        Assert.IsTrue(decoded.Entries.TryGet("stores", out byte[] stores));
+                        CollectionAssert.AreEqual(NativeStorageCheckpointFingerprint.Compute(ledger, stores), duringPrepare);
+                        duringPrepare[0] ^= 1;
+                        Assert.IsTrue(fixture.Runtime.TryReadFrozenNativeStorageFingerprint(participant, out duringPrepare, out why), why);
+                    }
+                    finally { fixture.Runtime.EndProductionSave(); }
+                }
+                Assert.IsFalse(fixture.Runtime.TryReadFrozenNativeStorageFingerprint(participant, out unavailable, out _));
+                Assert.IsNull(unavailable);
+
+                fixture.BeforePrepare = () => fixture.Loads[id](consumer);
+                fixture.Begin(APIShared.MissionStartKind.LoadedSave); fixture.Read(native, fixture.Session); fixture.Ready();
+                Assert.AreEqual(1, readCallbacks);
+                Assert.IsNotNull(duringLoad, readReason);
+                CollectionAssert.AreEqual(duringPrepare, duringLoad);
+                CollectionAssert.AreEqual(duringPrepare, secondRead);
+                Assert.IsFalse(participant.TryReadPreparedNativeStorageFingerprint(delivered, out unavailable, out _));
+                Assert.IsNull(unavailable);
+
+                var foreignCohort = new SortedDictionary<string, byte[]>(StringComparer.Ordinal);
+                foreach (var row in VersionedSaveRecordCodec.Decode(native, 3).Entries.Items)
+                    foreignCohort.Add(row.Key, (byte[])row.Value.Clone());
+                foreignCohort[NativeStorageProductionSave.CriticalMarkerEntry][0] ^= 1;
+                fixture.Begin(APIShared.MissionStartKind.LoadedSave);
+                fixture.Read(VersionedSaveRecordCodec.Encode(3, 3, foreignCohort), fixture.Session);
+                fixture.Ready();
+                Assert.AreEqual(2, readCallbacks);
+                Assert.IsNull(duringLoad);
+
+                // A matching consumer envelope with a missing companion gives no provenance.
+                fixture.Begin(APIShared.MissionStartKind.LoadedSave); fixture.Read(null, fixture.Session); fixture.Ready();
+                Assert.AreEqual(3, readCallbacks);
+                Assert.IsNull(duringLoad);
+
+                if (nativePreparedFirst)
+                {
+                    // NativeStorage has already selected NoRecord. This callback can
+                    // deliver a transport record, but it cannot replace that selection.
+                    deliverLateCompanion = () => fixture.Loads["causal-storage"](native);
+                    fixture.Begin(APIShared.MissionStartKind.LoadedSave); fixture.Read(null, fixture.Session); fixture.Ready();
+                    Assert.AreEqual(4, readCallbacks);
+                    Assert.IsNull(duringLoad, "A late buffer must not replace the native Prepared outcome.");
+                }
+            }
+        }
+
+        [TestMethod]
         public void RetirementAbsentTargetIsInertAndUnknownWorldOrCargoCannotBorrowAuthority()
         {
             using (var fixture = new RuntimeBinding(false, false, activate: false, demandSink: _ => { }, retirementOnly: true))

@@ -152,7 +152,9 @@ See [troop-command observation](THIRD_PARTY_GUIDE.md#troop-command-observation).
 `ModApiClient.CriticalSaves` enrolls an owner-matching versioned record in the shared
 SP/editor protected writer, with private prepare/release state and original-record
 protection observations. Acquisition is dormant; enrollment is explicit and
-process-lived. See [startup, prerequisites and limits](SAVE_DATA.md#opt-in-protected-save-participants)
+process-lived. Participants requiring NativeStorage can read the exact frozen
+or original protected companion fingerprint. See
+[startup, prerequisites and limits](SAVE_DATA.md#opt-in-protected-save-participants)
 and the [compiled example](../examples/ThirdPartyMod/SaveDataExample.cs).
 
 ## Managed save calls

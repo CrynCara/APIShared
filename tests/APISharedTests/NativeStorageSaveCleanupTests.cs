@@ -9,6 +9,20 @@ namespace APISharedTests
 {
     public partial class NativeStorageCargoSaveTests
     {
+        [TestMethod]
+        public void NativeStorageFingerprintCommitsToBothPayloadsAndTheirPartition()
+        {
+            byte[] first = NativeStorageCheckpointFingerprint.Compute(new byte[] { 1, 2 }, new byte[] { 3 });
+            byte[] differentLedger = NativeStorageCheckpointFingerprint.Compute(new byte[] { 1, 4 }, new byte[] { 3 });
+            byte[] differentStores = NativeStorageCheckpointFingerprint.Compute(new byte[] { 1, 2 }, new byte[] { 4 });
+            byte[] differentPartition = NativeStorageCheckpointFingerprint.Compute(new byte[] { 1 }, new byte[] { 2, 3 });
+            Assert.AreEqual("522A3DAB1A1916E1090605A4E91B827C1B0115AFD152880F1CCCC9715420384D",
+                BitConverter.ToString(first).Replace("-", ""));
+            Assert.IsFalse(first.AsSpan().SequenceEqual(differentLedger));
+            Assert.IsFalse(first.AsSpan().SequenceEqual(differentStores));
+            Assert.IsFalse(first.AsSpan().SequenceEqual(differentPartition));
+        }
+
         [DataTestMethod]
         [DataRow(false)]
         [DataRow(true)]
