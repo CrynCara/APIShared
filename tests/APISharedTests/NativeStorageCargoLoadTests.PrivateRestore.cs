@@ -125,13 +125,15 @@ namespace APISharedTests
             public void Dispose() => engine.SetValue(null, previous);
         }
 
-        private static RuntimeBinding BindPrivateRestoreMembers(out PrivateRestoreMember first, out PrivateRestoreMember alternate, bool electArmory = false)
+        private static RuntimeBinding BindPrivateRestoreMembers(out PrivateRestoreMember first, out PrivateRestoreMember alternate,
+            bool electArmory = false, bool armoryCatalog = false)
         {
             PrivateRestoreMember primary = null, competing = null;
+            var pool = armoryCatalog ? StoragePool.Armory : StoragePool.Granary;
             var fixture = new RuntimeBinding(false, false, protectedStorage: true, activate: false, retirementOnly: true,
-                checkpointAvailable: true, seedStock: (state, good) =>
+                checkpointAvailable: true, goodPool: pool, seedStock: (state, good) =>
                 {
-                    RetirementStock(state, good, 10, 4);
+                    RetirementStock(state, good, 10, 4, pool);
                     Assert.IsTrue(state.TryRegister(PrivateRestoreForeignGood, StoragePool.Granary, out string reason), reason);
                     RetirementStock(state, PrivateRestoreForeignGood, 11, 9);
                 },
@@ -223,7 +225,7 @@ namespace APISharedTests
         private static (byte[] Native, byte[] Primary, byte[] Alternate) CheckpointRetiredStock(RuntimeBinding fixture,
             PrivateRestoreMember primary, PrivateRestoreMember alternate)
         {
-            RetirementProbes(fixture, RetirementBuilding);
+            RetirementProbes(fixture, slot => slot == 10 ? RetirementBuilding(slot, fixture.GoodPool) : RetirementBuilding(slot));
             Assert.IsTrue(fixture.Retirement.TryPrepare(out var plan, out string reason), reason);
             Assert.AreEqual(1, plan.Allocations.Count);
             Assert.AreEqual(4, plan.Allocations[0].Quantity);
@@ -252,12 +254,59 @@ namespace APISharedTests
         }
 
         [TestMethod]
+        [DataRow(0, false)] [DataRow(4, false)]
+        [DataRow(0, true)] [DataRow(4, true)]
+        public void NativeStoragePrivateArmoryRefusesGranaryCatalogForEmptyAndPopulatedClaims(int quantity, bool boundMismatch)
+        {
+            using (var fixture = BindPrivateRestoreMembers(out var first, out var alternate, armoryCatalog: boundMismatch))
+            lock (fixture.Gate)
+            using (new PrivateRestoreEngineScope(fixture.Gate))
+            {
+                first.ArmoryClaims = quantity == 0
+                    ? Array.Empty<NativeStoragePrivateArmoryOccupancy.Claim>()
+                    : new[] { new NativeStoragePrivateArmoryOccupancy.Claim(12, 120, 1, quantity) };
+                var archive = CheckpointRetiredStock(fixture, first, alternate);
+                OpenPrivateRestoreArchive(fixture, first, alternate, archive, primaryExpected: boundMismatch);
+
+                if (boundMismatch)
+                {
+                    Assert.IsTrue(fixture.Retirement.TryPrepare(out var plan, out string reason), reason);
+                    Assert.AreEqual(0, plan.Allocations.Count);
+                    Assert.IsTrue(fixture.Retirement.TryCommit(plan, out var status, out reason), reason);
+                    Assert.AreEqual(GoodsTransactionStatus.Applied, status);
+                    Assert.AreSame(MissionLifecycleService.NativeWorld, fixture.BoundWorld);
+
+                    // The original framed pair is a retired Armory. Replace only the
+                    // fixture's bound catalog to exercise the independent publication guard.
+                    var granary = new NativeStorageState();
+                    Assert.IsTrue(granary.TryRegister(fixture.Good, StoragePool.Granary, out reason), reason);
+                    typeof(NativeStorageRuntime).GetField("state", BindingFlags.Instance | BindingFlags.NonPublic)
+                        .SetValue(fixture.Runtime, granary);
+
+                    Assert.IsFalse(first.Token.TryPublish(out status, out reason));
+                    Assert.AreEqual(GoodsTransactionStatus.InvalidRequest, status);
+                    StringAssert.Contains(reason, "different storage pool");
+                    Assert.IsFalse(first.Token.TryReadCurrent(out var unavailable, out _));
+                    Assert.IsNull(unavailable);
+                    Assert.AreSame(granary, fixture.CurrentState);
+                    return;
+                }
+
+                StringAssert.Contains(first.StageFailure, "different storage pool");
+                Assert.IsTrue(alternate.Token.TryPublish(out var genericStatus, out string genericReason), genericReason);
+                Assert.AreEqual(GoodsTransactionStatus.Applied, genericStatus);
+                Assert.IsTrue(alternate.Token.TryReadCurrent(out var restored, out genericReason), genericReason);
+                Assert.AreEqual((byte)12, restored.Quantity);
+            }
+        }
+
+        [TestMethod]
         [DataRow(false, 4)]
         [DataRow(true, 0)]
         [DataRow(true, 4)]
         public void NativeArmoryCapacityReadRequiresOnlyTheExplicitElectedSelection(bool elect, int quantity)
         {
-            using (var fixture = BindPrivateRestoreMembers(out var first, out var alternate, elect))
+            using (var fixture = BindPrivateRestoreMembers(out var first, out var alternate, elect, armoryCatalog: true))
             lock (fixture.Gate)
             using (new PrivateRestoreEngineScope(fixture.Gate))
             {
@@ -356,7 +405,7 @@ namespace APISharedTests
         [DataRow("worker", false)] [DataRow("worker", true)]
         public void PrivateArmoryTransactionsValidateSelectionAfterReentrantReads(string path, bool revoke)
         {
-            using (var fixture = BindPrivateRestoreMembers(out var primary, out var alternate, electArmory: true))
+            using (var fixture = BindPrivateRestoreMembers(out var primary, out var alternate, electArmory: true, armoryCatalog: true))
             lock (fixture.Gate)
             using (new PrivateRestoreEngineScope(fixture.Gate))
             using (var actor = new NativeStorageDeliveryTests.ActorBuffer())
@@ -613,7 +662,7 @@ namespace APISharedTests
         [DataRow(4)]
         public void RetiredArmoryCapacityFollowsTheWinningPrivatePublication(int quantity)
         {
-            using (var fixture = BindPrivateRestoreMembers(out var first, out var alternate))
+            using (var fixture = BindPrivateRestoreMembers(out var first, out var alternate, armoryCatalog: true))
             lock (fixture.Gate)
             using (new PrivateRestoreEngineScope(fixture.Gate))
             {
@@ -658,7 +707,7 @@ namespace APISharedTests
         [DataRow(true)]
         public void RetiredArmorySelectionRefusesInvalidSourceOrCapacityWithoutDisplacingOrdinaryState(bool invalidCapacity)
         {
-            using (var fixture = BindPrivateRestoreMembers(out var first, out var alternate))
+            using (var fixture = BindPrivateRestoreMembers(out var first, out var alternate, armoryCatalog: true))
             lock (fixture.Gate)
             using (new PrivateRestoreEngineScope(fixture.Gate))
             {
@@ -682,7 +731,7 @@ namespace APISharedTests
         [TestMethod]
         public void StalePreparedArmorySelectionCannotPublishBeforeRegistryObserverCleanup()
         {
-            using (var fixture = BindPrivateRestoreMembers(out var first, out var alternate))
+            using (var fixture = BindPrivateRestoreMembers(out var first, out var alternate, armoryCatalog: true))
             lock (fixture.Gate)
             using (new PrivateRestoreEngineScope(fixture.Gate))
             {
@@ -727,7 +776,7 @@ namespace APISharedTests
         [TestMethod]
         public void RetiredPrivateReadRevokesAtRegistryInvalidationBeforeNativeStorageObserverCleanup()
         {
-            using (var fixture = BindPrivateRestoreMembers(out var first, out var alternate, electArmory: true))
+            using (var fixture = BindPrivateRestoreMembers(out var first, out var alternate, electArmory: true, armoryCatalog: true))
             lock (fixture.Gate)
             using (new PrivateRestoreEngineScope(fixture.Gate))
             {

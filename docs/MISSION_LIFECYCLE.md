@@ -21,6 +21,14 @@ current managed-ready start, with `IsReplay` set. See the
 [declarations](../src/Missions/MissionLifecycleContracts.cs) for phase meanings,
 failure and end semantics.
 
+Orderly exit is observed through both Vanilla's `FatControler.ExitApp` and Unity's
+`Application.quitting`, including exits requested by `Application.Quit()`. Both use
+the existing lifecycle cleanup and synchronous publisher-thread delivery. The first
+retirement of a session keeps its reason; overlapping exit, unload and scene signals
+do not repeat that session's End. This is a notification, not a quit veto or a
+guarantee for forced process termination. The Unity subscription belongs to the
+process-lived lifecycle owner and is removed if installation rolls back.
+
 A notification's `Context` describes that event. An earlier observer can replace
 the mission before a later observer receives the original event. Neither the
 queued event, the capability's managed `Current`, a cached `GameplayModeGate`,
