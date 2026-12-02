@@ -17,18 +17,23 @@ namespace APISharedTests
         }
 
         private static NativeStorageRuntime.PrivateArmoryLoadedMap<PrivateRestoreStock> PrepareLoadedMap(
-            CreatedArmoryFixture fixture, MissionStartKind kind, VersionedSaveLoadSource source, byte[] nativeRecord)
+            CreatedArmoryFixture fixture, MissionStartKind kind, VersionedSaveLoadSource source, byte[] nativeRecord) =>
+            PrepareLoadedMap(fixture.Binding, fixture.Member, fixture.Owner, kind, source, nativeRecord);
+
+        private static NativeStorageRuntime.PrivateArmoryLoadedMap<PrivateRestoreStock> PrepareLoadedMap(
+            RuntimeBinding binding, PrivateRestoreMember member, NativeStorageRuntime.PrivateArmoryCapacityOwner owner,
+            MissionStartKind kind, VersionedSaveLoadSource source, byte[] nativeRecord)
         {
             NativeStorageRuntime.PrivateArmoryLoadedMap<PrivateRestoreStock> prepared = null;
-            fixture.Member.PreparedObserver = load =>
+            member.PreparedObserver = load =>
             {
                 Assert.AreEqual(VersionedSaveLoadStatus.NoRecord, load.Status);
-                Assert.IsTrue(fixture.Owner.TryPrepareLoadedMap(load, new PrivateRestoreStock(0),
+                Assert.IsTrue(owner.TryPrepareLoadedMap(load, new PrivateRestoreStock(0),
                     out prepared, out string reason), reason);
             };
-            fixture.Binding.Begin(kind);
-            fixture.Binding.Read(nativeRecord, fixture.Binding.Session, source);
-            fixture.Member.PreparedObserver = null;
+            binding.Begin(kind);
+            binding.Read(nativeRecord, binding.Session, source);
+            member.PreparedObserver = null;
             Assert.IsNotNull(prepared);
             return prepared;
         }
@@ -158,6 +163,70 @@ namespace APISharedTests
                 Assert.IsTrue(fixture.Binding.Runtime.TryGetNativeOccupied(granary, out int foreignAfter));
                 Assert.AreEqual(foreignBefore, foreignAfter);
             });
+        }
+
+        [TestMethod]
+        public void NativeStorageArmoryLoadedMapScopedCapacityUnblocksPendingForeignLegacyImport()
+        {
+            PrivateRestoreMember elected = null;
+            ImportActor foreign = null;
+            NativeStorageRuntime.PrivateArmoryCapacityOwner owner = null;
+            var armory = new NativeStorageProbe(true, 20, 300, 1, StoragePool.Armory, 45, 50);
+            var granary = RetirementBuilding(11);
+            using (var binding = new RuntimeBinding(false, false, protectedStorage: true, activate: false,
+                retirementOnly: true, checkpointAvailable: true, armoryStartup: new ArmoryStartupEffects(),
+                configure: value =>
+                {
+                    elected = new PrivateRestoreMember(value, "map-armory-owner", 0);
+                    var good = ForeignArmoryImportGood(value);
+                    foreign = new ImportActor(value, good: good, identifier: "map-legacy-import",
+                        allocations: new[] { new NativeStorageImportAllocation(good, armory.Slot, armory.GlobalId, 1, 3) });
+                    Assert.IsTrue(value.Runtime.TryRegisterPrivateArmoryCapacity(value.Retirement, elected.Participant,
+                        out owner, out string reason), reason);
+                }))
+            lock (binding.Gate)
+            using (new PrivateRestoreEngineScope(binding.Gate))
+            {
+                RetirementProbes(binding, slot => slot == armory.Slot ? armory : RetirementBuilding(slot));
+                var token = PrepareLoadedMap(binding, elected, owner, MissionStartKind.NewGame,
+                    VersionedSaveLoadSource.MapToPlay, MapWithForeignStock());
+                binding.Ready();
+
+                Assert.IsTrue(foreign.Prepared, foreign.Reason);
+                Assert.IsNotNull(foreign.Plan);
+                Assert.IsTrue(binding.Runtime.HasPendingImports);
+                var before = RetirementState(binding);
+                Assert.IsFalse(token.TryPublish(out _, out _), "Typed publication must wait for the import.");
+                Assert.IsFalse(binding.Runtime.TryCommitImport(foreign.Good.OwnerGuid, foreign.Plan, out var status, out string reason));
+                Assert.AreEqual(GoodsTransactionStatus.InvalidRequest, status);
+
+                Assert.IsTrue(token.TryPublishCapacityOnly(out reason), reason);
+                Assert.IsTrue(binding.Runtime.HasPendingImports);
+                Assert.IsFalse(token.TryReadCurrent(out _, out _));
+                Assert.IsFalse(binding.Runtime.TryGetNativeOccupied(armory, out _));
+                Assert.AreSame(before, RetirementState(binding));
+                Assert.AreEqual(0, before.GetQuantity(foreign.Good.Key, armory));
+                Assert.IsFalse(before.TryGetCargo(foreign.Good.OwnerGuid, ImportActor.CreationSequence, out _));
+                Assert.AreEqual(9, before.GetOccupied(granary.Slot, granary.GlobalId, granary.PlayerId, granary.Kind));
+
+                Assert.IsTrue(binding.Runtime.TryCommitImport(foreign.Good.OwnerGuid, foreign.Plan, out status, out reason), reason);
+                Assert.AreEqual(GoodsTransactionStatus.Applied, status);
+                Assert.IsFalse(binding.Runtime.HasPendingImports);
+                Assert.IsFalse(token.TryReadCurrent(out _, out _));
+
+                Assert.IsTrue(token.TryPublish(out status, out reason), reason);
+                Assert.AreEqual(GoodsTransactionStatus.Applied, status);
+                Assert.IsTrue(token.TryReadCurrent(out var current, out reason), reason);
+                Assert.AreEqual((byte)0, current.Quantity);
+                Assert.IsTrue(binding.Runtime.TryCommitImport(foreign.Good.OwnerGuid, foreign.Plan, out status, out reason), reason);
+                Assert.AreEqual(GoodsTransactionStatus.AlreadyApplied, status);
+                Assert.IsTrue(binding.Runtime.TryGetNativeOccupied(armory, out int imported));
+                Assert.AreEqual(3, imported);
+                Assert.IsTrue(binding.Runtime.TryGetNativeOccupied(granary, out int existing));
+                Assert.AreEqual(9, existing);
+                Assert.IsTrue(binding.CurrentState.TryGetCargo(foreign.Good.OwnerGuid, ImportActor.CreationSequence, out var cargo));
+                Assert.AreEqual(ImportActor.Carried, cargo.Remaining);
+            }
         }
 
         [TestMethod]
