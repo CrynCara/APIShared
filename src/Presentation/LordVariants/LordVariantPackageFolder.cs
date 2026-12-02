@@ -18,7 +18,8 @@ namespace APIShared.Presentation
     {
         internal string Name;
         internal LordVariantSelector Selector;
-        internal int OwnerRadius = LordVariantManifest.DefaultOwnerRadius;
+        // Null when package.json has no ownerRadius: the package constructor chooses it from the loaded files.
+        internal int? OwnerRadius;
         internal int Priority;
         internal bool ReplaceExtenderOverrides;
         internal readonly List<LordVariantGroupPlan> Groups = new List<LordVariantGroupPlan>();
@@ -31,35 +32,55 @@ namespace APIShared.Presentation
     /// </summary>
     internal static class LordVariantPackageFolder
     {
-        internal const string Manifest = "package.json";
+        internal const string Manifest = "package.json", LegacyManifest = "gebaeude.json";
         internal const string Atlas = "atlas.png", AtlasManifest = "atlas.json", TeamMask = "atlas_m.png";
         internal const string UnitGroupPrefix = "body_";
 
         /// <summary>Finds the packages of <paramref name="folder"/> in ordinal folder order. Unknown groups, groups with
-        /// missing atlas files and unit groups without a team-colour mask are skipped with a note.</summary>
-        internal static List<LordVariantPackagePlan> Plan(string folder, IReadOnlyDictionary<string, int> groupFiles, Action<string> note)
+        /// missing atlas files and unit groups without a team-colour mask are skipped with a note. Other groups read
+        /// <c>atlas_m.png</c> when <paramref name="teamColour"/> says the game draws their file with team colour (a
+        /// missing mask is noted: those images are skipped at paint time) and ignore it with a note otherwise.
+        /// Manifest warnings (legacy field names, no selected player) and folders that still hold only a
+        /// gebaeude.json are noted as well.</summary>
+        internal static List<LordVariantPackagePlan> Plan(string folder, IReadOnlyDictionary<string, int> groupFiles, Action<string> note,
+            Func<int, bool> teamColour = null)
         {
             var plans = new List<LordVariantPackagePlan>();
             if (string.IsNullOrWhiteSpace(folder) || !Directory.Exists(folder)) { note("Folder not found: " + folder); return plans; }
             var candidates = new List<string>();
-            if (File.Exists(Path.Combine(folder, Manifest))) candidates.Add(folder);
-            else
+            bool legacy = false;
+            void Classify(string candidate)
+            {
+                if (File.Exists(Path.Combine(candidate, Manifest))) candidates.Add(candidate);
+                else if (File.Exists(Path.Combine(candidate, LegacyManifest)))
+                {
+                    legacy = true;
+                    note("[" + NameOf(candidate) + "] " + LegacyManifest + " is no longer read; rename it to " + Manifest +
+                        " and rename its fields (lord/lords -> aiLords, customLord -> customLords, lordTypen -> lordGraphicsTypes, " +
+                        "alleSpieler -> includeHumans, beschreibung -> description); package skipped.");
+                }
+            }
+            Classify(folder);
+            if (candidates.Count == 0 && !legacy)
             {
                 string[] children = Directory.GetDirectories(folder);
                 Array.Sort(children, StringComparer.Ordinal);
-                foreach (string child in children)
-                    if (File.Exists(Path.Combine(child, Manifest))) candidates.Add(child);
+                foreach (string child in children) Classify(child);
             }
-            if (candidates.Count == 0) { note("No " + Manifest + " in " + folder + " or its subfolders."); return plans; }
+            if (candidates.Count == 0)
+            {
+                if (!legacy) note("No " + Manifest + " in " + folder + " or its subfolders.");
+                return plans;
+            }
 
             foreach (string packageFolder in candidates)
             {
-                string name = Path.GetFileName(packageFolder.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar));
+                string name = NameOf(packageFolder);
                 string json;
                 try { json = File.ReadAllText(Path.Combine(packageFolder, Manifest)); }
                 catch (Exception error) { note("[" + name + "] manifest unreadable: " + error.Message); continue; }
-                if (!LordVariantManifest.TryReadPackage(json, out LordVariantSelector selector, out _, out int ownerRadius,
-                    out int priority, out bool replaceExtenderOverrides, out string error2))
+                if (!LordVariantManifest.TryReadPackage(json, out LordVariantSelector selector, out _, out int? ownerRadius,
+                    out int priority, out bool replaceExtenderOverrides, out string error2, message => note("[" + name + "] " + message)))
                 { note("[" + name + "] " + error2); continue; }
                 var plan = new LordVariantPackagePlan
                 {
@@ -81,11 +102,22 @@ namespace APIShared.Presentation
                     if (!File.Exists(png) || !File.Exists(atlas))
                     { note("[" + name + "] " + group + ": " + Atlas + " or " + AtlasManifest + " missing, skipped."); continue; }
                     bool unit = group.StartsWith(UnitGroupPrefix, StringComparison.OrdinalIgnoreCase);
-                    string mask = unit ? Path.Combine(groupFolder, TeamMask) : null;
-                    if (unit && !File.Exists(mask))
+                    string mask = Path.Combine(groupFolder, TeamMask);
+                    bool hasMask = File.Exists(mask);
+                    if (unit && !hasMask)
                     { note("[" + name + "] " + group + ": unit group without team-colour mask " + TeamMask + " skipped."); continue; }
                     if (!groupNames.Add(group))
                     { note("[" + name + "] duplicate graphics group \"" + group + "\" skipped."); continue; }
+                    if (!unit)
+                    {
+                        // Unit groups keep their mask unconditionally (the body paint always uses team materials).
+                        bool team = teamColour != null && teamColour(file);
+                        if (team && !hasMask)
+                            note("[" + name + "] " + group + " uses team colour; add " + TeamMask + " or the images are skipped.");
+                        else if (!team && hasMask)
+                            note("[" + name + "] " + group + ": " + TeamMask + " ignored, the game draws this group without team colour.");
+                        if (!team || !hasMask) mask = null;
+                    }
                     plan.Groups.Add(new LordVariantGroupPlan { Name = group, File = file, AtlasPng = png, AtlasJson = atlas, Mask = mask, IsUnit = unit });
                 }
                 if (plan.Groups.Count == 0) { note("[" + name + "] no usable graphics groups."); continue; }
@@ -93,6 +125,9 @@ namespace APIShared.Presentation
             }
             return plans;
         }
+
+        private static string NameOf(string folder) =>
+            Path.GetFileName(folder.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar));
 
         /// <summary>Loads the atlases of a plan; null when no sprite could be loaded. Unity main thread only.</summary>
         internal static LordVariantPackage Load(LordVariantPackagePlan plan, Action<string> note)
@@ -102,11 +137,11 @@ namespace APIShared.Presentation
             foreach (LordVariantGroupPlan group in plan.Groups)
             {
                 string label = "[" + plan.Name + "] " + group.Name + ": ";
-                // The public package binds unit masks per GM file. Keep one atlas per such file so another
-                // graphics group's frames can never use a mask with unrelated texture coordinates.
-                if (group.IsUnit && masks.ContainsKey(group.File))
+                // The public package binds team-colour masks per GM file. Keep one masked atlas per such file so
+                // another graphics group's frames can never use a mask with unrelated texture coordinates.
+                if (group.Mask != null && masks.ContainsKey(group.File))
                 {
-                    note(label + "another unit group in this package already supplies this GM file; group skipped.");
+                    note(label + "another masked group in this package already supplies this GM file; group skipped.");
                     continue;
                 }
                 IReadOnlyDictionary<string, Sprite> loaded = null;
@@ -118,7 +153,7 @@ namespace APIShared.Presentation
                     IReadOnlyList<LordVariantFrame> frames = LordVariantManifest.ReadAtlas(json, group.Name, message => note(label + message));
                     loaded = LordVariantAtlas.Load(group.AtlasPng, frames, out Texture2D atlas);
                     if (loaded.Count == 0) { note(label + "no sprite could be loaded."); continue; }
-                    if (group.IsUnit)
+                    if (group.Mask != null)
                     {
                         mask = LordVariantAtlas.LoadTexture(group.Mask);
                         if (mask == null || mask.width != atlas.width || mask.height != atlas.height)
@@ -185,7 +220,7 @@ namespace APIShared.Presentation
             { reason = "The Script Extender's graphics group names are unavailable."; return false; }
             var notes = new List<string>();
             int registered = 0;
-            foreach (LordVariantPackagePlan plan in LordVariantPackageFolder.Plan(folder, groups, notes.Add))
+            foreach (LordVariantPackagePlan plan in LordVariantPackageFolder.Plan(folder, groups, notes.Add, world.UsesTeamColour))
             {
                 LordVariantPackage package;
                 try { package = LordVariantPackageFolder.Load(plan, notes.Add); }

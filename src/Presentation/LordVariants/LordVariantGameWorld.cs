@@ -325,6 +325,8 @@ namespace APIShared.Presentation
             return names != null && names.Exists(n => n.StartsWith(LordVariantPackageFolder.UnitGroupPrefix, StringComparison.OrdinalIgnoreCase));
         }
 
+        public bool UsesTeamColour(int file) => LordVariantGmFiles.UsesTeamColour(file);
+
         public bool IsTileFile(int file)
         {
             LoadNames();

@@ -49,6 +49,8 @@ namespace APISharedTests
         private struct VanillaThrowSlot { }
         private struct KeepIndexSlot { }
         private struct WarmTileSlot { }
+        private struct TeamAnimSlot { }
+        private struct TeamAnimBodySlot { }
 
         [MethodImpl(MethodImplOptions.NoInlining)]
         private static void WallRadius(GameMap map, int objectId, int x, int y, float height, int image, int xoffset) =>
@@ -515,6 +517,50 @@ namespace APISharedTests
             Assert.AreSame(vanilla, world.SpriteOf(world.RendererOf(33)), "Another lord's animation stays vanilla.");
         }
 
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        private static void TeamAnimView(GameMap map, int objectId, int x, int y, int tileX, int tileY, int animLayer, int file, int image,
+            int colour, int transparency, int delay, bool hasSubSpecial, int halfPixelX, int halfPixelY) =>
+            BodyInTeamAnim(current.RendererOf(objectId), file, image, colour, false, 0, transparency);
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        private static void BodyInTeamAnim(SpriteRenderer renderer, int file, int image, int colour, bool alt, int chop, int transparency) =>
+            current.SetSprite(renderer, current.VanillaOf(file, image));
+
+        // Building animations such as anim_windmill are drawn with team colour: a code-built package without a mask
+        // is reported once and stays vanilla, a package with a mask is drawn with the mask's team material.
+        [TestMethod]
+        public void TeamColourAnimationsUseTheMaskAndWarnWithoutOne()
+        {
+            const int windmill = 26;
+            var world = new FakeWorld { Body = BodySite<TeamAnimBodySlot>(nameof(BodyInTeamAnim)), TilemapSize = 400 };
+            BuildingAnimSite<TeamAnimSlot>.Bind(PaintBinding.StandIn(() => Target(nameof(TeamAnimView)), typeof(void), PaintCalls.BuildingAnimSignature));
+            world.BuildingAnim = BuildingAnimSite<TeamAnimSlot>.Registry;
+            world.TeamColourFiles.Add(windmill);
+            Sprite vanilla = world.AddVanilla(windmill, 3), abbotArt = NewSprite(), ratArt = NewSprite();
+            world.Lords[2] = new LordIdentity("", "SK_ABBOT", 0, LordCulture.European, true);
+            world.Lords[3] = new LordIdentity("", "SK_RAT", 0, LordCulture.European, true);
+            world.Buildings[(150, 150)] = 2;
+            world.Buildings[(160, 160)] = 3;
+            LordGraphicVariantService service = NewService(world);
+            Assert.IsTrue(service.TryRegister("owner.mod", Package("abbot", Ai("SK_ABBOT"), (windmill, 3, abbotArt)), out string reason), reason);
+            Assert.IsTrue(service.TryRegister("owner.mod", Package("abbot2", Ai("SK_ABBOT"), (windmill, 4, NewSprite())), out reason), reason);
+            var masked = new LordVariantPackage("rat", Ai("SK_RAT"),
+                new Dictionary<(int file, int image), Sprite> { [(windmill, 3)] = ratArt },
+                new Dictionary<int, Texture2D> { [windmill] = Fake<Texture2D>() });
+            Assert.IsTrue(service.TryRegister("owner.mod", masked, out reason), reason);
+            Assert.AreEqual(1, world.Warnings.Count(w => w.Contains("owner.mod/abbot]") && w.Contains("file 26 uses team colour")),
+                "One warning per package and file.");
+            Assert.AreEqual(1, world.Warnings.Count(w => w.Contains("owner.mod/abbot2]") && w.Contains("file 26 uses team colour")));
+            Assert.AreEqual(0, world.Warnings.Count(w => w.Contains("owner.mod/rat]")));
+
+            LordTilemapCoordinates.ToTilemap(150, 150, 400, 0, out int tx, out int ty);
+            TeamAnimView(null, 41, tx, ty, 0, 0, 0, windmill, 3, 1, 0, 0, false, 0, 0);
+            Assert.AreSame(vanilla, world.SpriteOf(world.RendererOf(41)), "Without a mask the team-colour image is skipped.");
+            LordTilemapCoordinates.ToTilemap(160, 160, 400, 0, out tx, out ty);
+            TeamAnimView(null, 42, tx, ty, 0, 0, 0, windmill, 3, 1, 0, 0, false, 0, 0);
+            Assert.AreSame(ratArt, world.SpriteOf(world.RendererOf(42)));
+            Assert.AreSame(world.Materials[0], world.MaterialOf(world.RendererOf(42)), "The mask's team material is applied.");
+        }
+
         [TestMethod]
         public void LayerResolutionWithoutVariantIsCachedUntilRetry()
         {
@@ -703,6 +749,8 @@ namespace APISharedTests
             internal readonly List<(int x, int y)> OwnerQueries = new List<(int x, int y)>();
             internal readonly Dictionary<(int file, int image), Sprite> Vanilla = new Dictionary<(int file, int image), Sprite>();
             internal readonly HashSet<int> UnitFiles = new HashSet<int>();
+            internal readonly HashSet<int> TeamColourFiles = new HashSet<int>();
+            internal readonly Material PlainMaterial = Fake<Material>();
             internal readonly Dictionary<int, int> UnitOwners = new Dictionary<int, int>();
             internal readonly List<string> Warnings = new List<string>();
             internal readonly Material[] Materials = Enumerable.Range(0, 7).Select(_ => Fake<Material>()).ToArray();
@@ -779,9 +827,15 @@ namespace APISharedTests
             public void SetColour(SpriteRenderer renderer, Color colour) {}
             public bool TryGetVariantColour(int file, int colour, int transparency, bool teamColour, out Color result)
             { result = default; return true; }
+            // As in the game: only files drawn with the plain material have a plain layer material.
             public bool TryGetLayerMaterial(int file, out Material material)
-            { material = Materials[0]; return true; }
+            {
+                // Reference test: Unity's == treats the uninitialized test material as null.
+                material = TeamColourFiles.Contains(file) ? null : PlainMaterial;
+                return !ReferenceEquals(material, null);
+            }
             public bool IsUnitFile(int file) => UnitFiles.Contains(file);
+            public bool UsesTeamColour(int file) => TeamColourFiles.Contains(file);
             public bool IsTileFile(int file) => !UnitFiles.Contains(file) && file != 54 && file != 40;
             public IReadOnlyDictionary<string, int> GroupFiles() => new Dictionary<string, int>();
             public Sprite GetSprite(SpriteRenderer renderer) => SpriteOf(renderer);

@@ -38,6 +38,9 @@ namespace APIShared.Presentation
         /// <summary>True for files of building and ground tiles (group names starting with tile_), and for every
         /// file while the group names are unavailable.</summary>
         bool IsTileFile(int file);
+        /// <summary>True for files the game draws with the team-colour material, so a replacement needs a mask.
+        /// Answered from the vanilla file table, also before the sprite loader runs.</summary>
+        bool UsesTeamColour(int file);
         /// <summary>Script Extender graphics group names (case-insensitive) to sprite files, or null when unavailable.</summary>
         IReadOnlyDictionary<string, int> GroupFiles();
 

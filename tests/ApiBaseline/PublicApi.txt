@@ -3444,7 +3444,7 @@ APIShared.Presentation.LordMessageVideo | public static APIShared.Presentation.L
 APIShared.Presentation.LordMessageVideo | public static APIShared.Presentation.LordMessageVideo FromVanilla(APIShared.Presentation.VanillaLordMessage message)
 APIShared.Presentation.LordMessageVideo | public string Path { get; }
 APIShared.Presentation.LordVariantPackage | public sealed class APIShared.Presentation.LordVariantPackage
-APIShared.Presentation.LordVariantPackage | public .ctor(string name, APIShared.Presentation.LordVariantSelector selector, System.Collections.Generic.IReadOnlyDictionary<System.ValueTuple<int, int>, UnityEngine.Sprite> sprites, System.Collections.Generic.IReadOnlyDictionary<int, UnityEngine.Texture2D> teamMasks = null, int ownerRadius = 0, int priority = 0, bool replaceExtenderOverrides = false, System.Func<int, int, int> resolveOwner = null)
+APIShared.Presentation.LordVariantPackage | public .ctor(string name, APIShared.Presentation.LordVariantSelector selector, System.Collections.Generic.IReadOnlyDictionary<System.ValueTuple<int, int>, UnityEngine.Sprite> sprites, System.Collections.Generic.IReadOnlyDictionary<int, UnityEngine.Texture2D> teamMasks = null, int? ownerRadius = null, int priority = 0, bool replaceExtenderOverrides = false, System.Func<int, int, int> resolveOwner = null)
 APIShared.Presentation.LordVariantPackage | public APIShared.Presentation.LordVariantSelector Selector { get; }
 APIShared.Presentation.LordVariantPackage | public System.Collections.Generic.IReadOnlyDictionary<System.ValueTuple<int, int>, UnityEngine.Sprite> Sprites { get; }
 APIShared.Presentation.LordVariantPackage | public System.Collections.Generic.IReadOnlyDictionary<int, UnityEngine.Texture2D> TeamMasks { get; }

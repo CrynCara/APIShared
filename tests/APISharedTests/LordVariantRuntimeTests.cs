@@ -185,9 +185,110 @@ namespace APISharedTests
                 Assert.IsTrue(plans[0].Groups[0].IsUnit && plans[0].Groups[0].Mask != null);
                 Assert.AreEqual(1, notes.Count(n => n.Contains("body_swordsman") && n.Contains("atlas_m.png")));
                 Assert.AreEqual(1, notes.Count(n => n.Contains("no_such_group")));
-                Assert.AreEqual(2, notes.Count);
+                Assert.AreEqual(1, notes.Count(n => n.StartsWith("[Legacy] gebaeude.json is no longer read") && n.Contains("package.json")
+                    && n.Contains("lord/lords -> aiLords")), "A folder with only gebaeude.json explains the migration.");
+                Assert.AreEqual(3, notes.Count);
             }
             finally { Directory.Delete(root, true); }
+        }
+
+        [TestMethod]
+        public void FolderWithOnlyLegacyManifestsExplainsTheMigration()
+        {
+            string root = Path.Combine(Path.GetTempPath(), "LordVariantLegacy_" + Guid.NewGuid().ToString("N"));
+            try
+            {
+                Directory.CreateDirectory(Path.Combine(root, "tile_churches"));
+                File.WriteAllText(Path.Combine(root, "gebaeude.json"), @"{ ""lord"": ""SK_ABBOT"" }");
+                var notes = new List<string>();
+                Assert.AreEqual(0, LordVariantPackageFolder.Plan(root, new Dictionary<string, int> { ["tile_churches"] = 49 }, notes.Add).Count);
+                Assert.AreEqual(1, notes.Count, string.Join(" | ", notes));
+                StringAssert.Contains(notes[0], "gebaeude.json is no longer read");
+            }
+            finally { Directory.Delete(root, true); }
+        }
+
+        [TestMethod]
+        public void FolderPlanReadsMasksForTeamColourGroupsAndManifestWarnings()
+        {
+            string root = Path.Combine(Path.GetTempPath(), "LordVariantMasks_" + Guid.NewGuid().ToString("N"));
+            try
+            {
+                string package = Path.Combine(root, "Mills");
+                var groups = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase)
+                {
+                    ["anim_windmill"] = (int)Enums.GM.GM_WINDMILL_ANIMS,
+                    ["anim_stables"] = (int)Enums.GM.GM_STABLE_ANIMS,
+                    ["anim_castle"] = (int)Enums.GM.GM_CASTLE_ANIMS,
+                    ["tile_churches"] = (int)Enums.GM.GM_CHURCHS
+                };
+                foreach (string group in groups.Keys)
+                {
+                    Directory.CreateDirectory(Path.Combine(package, group));
+                    File.WriteAllText(Path.Combine(package, group, "atlas.png"), "fixture");
+                    File.WriteAllText(Path.Combine(package, group, "atlas.json"), "{}");
+                }
+                File.WriteAllText(Path.Combine(package, "anim_windmill", "atlas_m.png"), "fixture");
+                File.WriteAllText(Path.Combine(package, "anim_castle", "atlas_m.png"), "fixture");
+                File.WriteAllText(Path.Combine(package, "package.json"), @"{ ""lords"": [""SK_ABBOT""] }");
+                var notes = new List<string>();
+
+                List<LordVariantPackagePlan> plans = LordVariantPackageFolder.Plan(root, groups, notes.Add, LordVariantGmFiles.UsesTeamColour);
+
+                Assert.AreEqual(1, plans.Count, "Warnings do not refuse the package.");
+                Assert.IsNull(plans[0].OwnerRadius, "Without ownerRadius the package chooses it from its files.");
+                var byName = plans[0].Groups.ToDictionary(g => g.Name);
+                Assert.AreEqual(4, byName.Count, "Team-colour groups without a mask are kept: the paint skips them.");
+                Assert.IsNotNull(byName["anim_windmill"].Mask, "A team-colour building animation reads its mask.");
+                Assert.IsFalse(byName["anim_windmill"].IsUnit);
+                Assert.IsNull(byName["anim_stables"].Mask);
+                Assert.IsNull(byName["anim_castle"].Mask, "A mask beside a plain group is ignored.");
+                Assert.IsNull(byName["tile_churches"].Mask);
+                Assert.AreEqual(1, notes.Count(n => n == "[Mills] anim_stables uses team colour; add atlas_m.png or the images are skipped."));
+                Assert.AreEqual(1, notes.Count(n => n.StartsWith("[Mills] anim_castle: atlas_m.png ignored")));
+                Assert.AreEqual(1, notes.Count(n => n.StartsWith("[Mills] legacy gebaeude.json field(s)") && n.Contains("\"lords\" (use \"aiLords\")")));
+                Assert.AreEqual(1, notes.Count(n => n.StartsWith("[Mills] package.json selects no player")));
+                Assert.AreEqual(4, notes.Count, string.Join(" | ", notes));
+            }
+            finally { Directory.Delete(root, true); }
+        }
+
+        [TestMethod]
+        public void GmFileTableMatchesTheGameMaterials()
+        {
+            Assert.IsTrue(LordVariantGmFiles.UsesTeamColour((int)Enums.GM.GM_WINDMILL_ANIMS));
+            Assert.IsTrue(LordVariantGmFiles.UsesTeamColour((int)Enums.GM.GM_FLAG_ANIMS));
+            Assert.IsTrue(LordVariantGmFiles.UsesTeamColour((int)Enums.GM.GM_BODY_SWORDSMAN));
+            Assert.IsFalse(LordVariantGmFiles.UsesTeamColour((int)Enums.GM.GM_CASTLE_ANIMS), "anim_castle is plain.");
+            Assert.IsFalse(LordVariantGmFiles.UsesTeamColour((int)Enums.GM.GM_BUILDINGS2));
+            Assert.IsFalse(LordVariantGmFiles.UsesTeamColour((int)Enums.GM.GM_TREE_OAK), "Trees use the foliage material.");
+            Assert.IsFalse(LordVariantGmFiles.UsesTeamColour(1023));
+            Assert.IsTrue(LordVariantGmFiles.IsUnitFile((int)Enums.GM.GM_BODY_SIEGE_TOWER), "Plain body files are unit files too.");
+            Assert.IsTrue(LordVariantGmFiles.IsUnitFile((int)Enums.GM.GM_ANIM_MISSILE_FIRE), "body_missile_fire is a body group.");
+            Assert.IsFalse(LordVariantGmFiles.IsUnitFile((int)Enums.GM.GM_WINDMILL_ANIMS));
+            Assert.IsFalse(LordVariantGmFiles.IsUnitFile((int)Enums.GM.GM_PILLARS));
+        }
+
+        private static readonly UnityEngine.Sprite Art = (UnityEngine.Sprite)System.Runtime.Serialization.FormatterServices
+            .GetUninitializedObject(typeof(UnityEngine.Sprite));
+
+        // Building (churches), body (swordsman) and both; explicit radii always win.
+        [TestMethod]
+        [DataRow(new[] { (int)Enums.GM.GM_CHURCHS }, null, 3)]
+        [DataRow(new[] { (int)Enums.GM.GM_BODY_SWORDSMAN }, null, 0)]
+        [DataRow(new[] { (int)Enums.GM.GM_BODY_SWORDSMAN, (int)Enums.GM.GM_WINDMILL_ANIMS }, null, 3)]
+        [DataRow(new[] { (int)Enums.GM.GM_BODY_SWORDSMAN, (int)Enums.GM.GM_CHURCHS }, null, 3)]
+        [DataRow(new[] { (int)Enums.GM.GM_CHURCHS }, 0, 0)]
+        [DataRow(new[] { (int)Enums.GM.GM_BODY_SWORDSMAN }, 5, 5)]
+        [DataRow(new[] { (int)Enums.GM.GM_CHURCHS }, 5, 5)]
+        public void OwnerRadiusDefaultsToThreeForNonUnitArt(int[] files, int? explicitRadius, int expected)
+        {
+            var sprites = files.ToDictionary(f => (f, 1), _ => Art);
+            var selector = new LordVariantSelector(allAi: true);
+            Assert.AreEqual(expected, new LordVariantPackage("code", selector, sprites, ownerRadius: explicitRadius).OwnerRadius);
+            var atlas = files.ToDictionary(f => (f, "group 1"), _ => Art);
+            Assert.AreEqual(expected, new LordVariantPackage("folder", selector, atlas, null, explicitRadius, 0, false).OwnerRadius,
+                "Folder packages use the same rule.");
         }
 
         // Unity objects (Texture2D, Sprite) need the native engine and cannot be created in the test host,

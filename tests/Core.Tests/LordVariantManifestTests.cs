@@ -24,25 +24,62 @@ namespace Core.Tests
         }
 
         [TestMethod]
-        public void PackageDefaultsPreserveOverridesAndRequireDirectOwners()
+        public void PackageDefaultsPreserveOverridesAndLeaveTheRadiusAutomatic()
         {
             const string json = @"{ ""aiLords"": ""SK_ABBOT"" }";
-            Assert.IsTrue(LordVariantManifest.TryReadPackage(json, out _, out _, out int radius, out int priority,
-                out bool replace, out string error), error);
-            Assert.AreEqual(0, radius);
+            var warnings = new List<string>();
+            Assert.IsTrue(LordVariantManifest.TryReadPackage(json, out _, out _, out int? radius, out int priority,
+                out bool replace, out string error, warnings.Add), error);
+            Assert.IsNull(radius, "An absent ownerRadius is chosen by the package from its files.");
             Assert.AreEqual(0, priority);
             Assert.IsFalse(replace);
+            Assert.AreEqual(0, warnings.Count);
         }
 
         [TestMethod]
-        public void ReadsExplicitPackagePolicy()
+        [DataRow("0", 0)]
+        [DataRow("5", 5)]
+        [DataRow("10", 10)]
+        public void ReadsExplicitPackagePolicy(string radiusJson, int expected)
         {
-            const string json = @"{ ""allAi"": true, ""ownerRadius"": 10, ""priority"": -2, ""replaceExtenderOverrides"": true }";
-            Assert.IsTrue(LordVariantManifest.TryReadPackage(json, out _, out _, out int radius, out int priority,
+            string json = @"{ ""allAi"": true, ""ownerRadius"": " + radiusJson + @", ""priority"": -2, ""replaceExtenderOverrides"": true }";
+            Assert.IsTrue(LordVariantManifest.TryReadPackage(json, out _, out _, out int? radius, out int priority,
                 out bool replace, out string error), error);
-            Assert.AreEqual(10, radius);
+            Assert.AreEqual(expected, radius);
             Assert.AreEqual(-2, priority);
             Assert.IsTrue(replace);
+        }
+
+        [TestMethod]
+        public void LegacyFieldNamesAndAnEmptySelectorAreReportedOnce()
+        {
+            const string json = @"{ ""lord"": ""SK_ABBOT"", ""lordTypen"": [2], ""alleSpieler"": true, ""beschreibung"": ""x"",
+                ""customLord"": ""Bischof"", ""lords"": [""SK_RAT""] }";
+            var warnings = new List<string>();
+            Assert.IsTrue(LordVariantManifest.TryReadPackage(json, out var selector, out _, out _, out _, out _,
+                out string error, warnings.Add), error);
+            Assert.AreEqual(0, selector.AiLords.Count + selector.CustomLords.Count + selector.LordGraphicsTypes.Count,
+                "Legacy fields stay unread.");
+            Assert.AreEqual(2, warnings.Count);
+            foreach (string pair in new[] { "\"lord\" (use \"aiLords\")", "\"lords\" (use \"aiLords\")",
+                "\"customLord\" (use \"customLords\")", "\"lordTypen\" (use \"lordGraphicsTypes\")",
+                "\"alleSpieler\" (use \"includeHumans\")", "\"beschreibung\" (use \"description\")" })
+                StringAssert.Contains(warnings[0], pair);
+            StringAssert.Contains(warnings[1], "selects no player");
+        }
+
+        [TestMethod]
+        [DataRow(@"{ ""includeHumans"": true }", true)]
+        [DataRow(@"{ ""aiLords"": ""*"" }", false)]
+        [DataRow(@"{ ""cultures"": [""European""] }", false)]
+        [DataRow(@"{ ""lordGraphicsTypes"": [3] }", false)]
+        [DataRow(@"{ ""customLords"": ""Bischof"" }", false)]
+        public void EmptySelectorWarnsWithoutRefusing(string json, bool empty)
+        {
+            var warnings = new List<string>();
+            Assert.IsTrue(LordVariantManifest.TryReadPackage(json, out _, out _, out _, out _, out _,
+                out string error, warnings.Add), error);
+            Assert.AreEqual(empty ? 1 : 0, warnings.Count);
         }
 
         [TestMethod]
@@ -55,11 +92,11 @@ namespace Core.Tests
         public void InvalidPolicyRefusesThePackage(string key, string value)
         {
             string json = "{ \"" + key + "\": " + value + " }";
-            Assert.IsFalse(LordVariantManifest.TryReadPackage(json, out var selector, out _, out int radius,
+            Assert.IsFalse(LordVariantManifest.TryReadPackage(json, out var selector, out _, out int? radius,
                 out int priority, out bool replace, out string error));
             Assert.IsNull(selector);
             StringAssert.Contains(error, key);
-            Assert.AreEqual(0, radius);
+            Assert.IsNull(radius);
             Assert.AreEqual(0, priority);
             Assert.IsFalse(replace);
         }

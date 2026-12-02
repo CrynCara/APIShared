@@ -33,8 +33,10 @@ else Log("Lord graphic variants unavailable: " + reason);
 ```
 
 `reason` is empty on full success. When at least one package registered but something else was
-skipped (an unknown group, missing atlas files, a unit group without a team-colour mask), the
-call returns true and `reason` lists what was skipped. The same notes are logged once each.
+skipped or looks wrong (an unknown group, missing atlas files, a missing or ignored team-colour
+mask, legacy manifest fields, a manifest that selects no player, a folder with only
+`gebaeude.json`), the call returns true and `reason` lists the notes. The same notes are logged
+once each; see [Warnings](#warnings).
 
 The folder must exist where your plugin points: ship `LordVariantPackages` next to the plugin DLL
 and resolve it from `Info.Location` (the example project copies it to its output folder). Register
@@ -46,7 +48,10 @@ is needed.
 Packages built in code use `LordGraphicVariants.TryRegister(ownerGuid, new LordVariantPackage(name,
 selector, sprites, teamMasks, ownerRadius), out reason)`. Key the sprite dictionary by GM file
 and the actual image index in that file, as passed to `spriteLoader.GetGMSprite`. Atlas frame names
-can use a group-local number. Folder registration handles that translation for you. Sprites and
+can use a group-local number. Folder registration handles that translation for you. Supply a
+mask in `teamMasks` for every file the game draws with team colour (most units, flags and many
+building animations); without one the service logs one warning per package and file and skips
+those images. Leave `ownerRadius` null for the [automatic default](#owner-fallback). Sprites and
 masks supplied in code remain owned by the caller and must live as long as the process. The
 service owns the assets it loads from a folder and releases them if registration fails.
 
@@ -63,6 +68,10 @@ LordVariantPackages/
       atlas.png
       atlas.json
       atlas_m.png              team-colour mask, laid out like atlas.png
+    anim_windmill/             team-colour building animation: atlas_m.png is needed too
+      atlas.png
+      atlas.json
+      atlas_m.png
 ```
 
 `TryRegisterPackageFolder` accepts a folder containing `package.json` or a parent folder with
@@ -70,8 +79,9 @@ one package per direct subfolder.
 
 ### package.json
 
-All fields are optional. A manifest without a selector matches no player. Wrongly typed fields,
-an unknown culture name or an `ownerRadius` outside 0 to 10 reject the package with a message.
+All fields are optional. A manifest without a selector matches no player (registered, with a
+warning). Wrongly typed fields, an unknown culture name or an `ownerRadius` outside 0 to 10
+reject the package with a message.
 
 | Field | Type | Meaning |
 |---|---|---|
@@ -81,7 +91,7 @@ an unknown culture name or an `ownerRadius` outside 0 to 10 reject the package w
 | `cultures` | array | `"European"` or `"NonEuropean"` (case-insensitive) |
 | `allAi` | bool | Applies to every AI player |
 | `includeHumans` | bool | Extends `allAi` and `cultures` to human players |
-| `ownerRadius` | integer 0 to 10 | [Owner fallback](#owner-fallback) radius in tiles, default 0 |
+| `ownerRadius` | integer 0 to 10 | [Owner fallback](#owner-fallback) radius in tiles. Without the field: 3 when the package has any non-unit art (any group other than `body_*`), 0 when it has only unit art |
 | `priority` | integer | Lower values are tried first within a selection stage, default 0 |
 | `replaceExtenderOverrides` | bool | Allows this package to replace confirmed Script Extender overrides, default false |
 | `description` | string | Free text for authors |
@@ -98,10 +108,22 @@ Rename the manifest to `package.json` and use these equivalent fields.
 | `alleSpieler` | `includeHumans` |
 | `beschreibung` | `description` |
 
-Combine lists if the old manifest supplied multiple aliases. Set `"ownerRadius": 3` to keep a
-three-tile search. Ties between nearby buildings of different owners now leave the tile
-unassigned. Give one package a lower priority if it previously relied on being registered
-first among equally specific packages.
+Combine lists if the old manifest supplied multiple aliases. `gebaeude.json` is no longer read:
+a folder that holds only `gebaeude.json` is skipped with a note that explains this rename, and
+old field names left in `package.json` are reported but not read. Packages with building art keep
+a three-tile search without setting `ownerRadius` (the automatic default is 3); set
+`"ownerRadius": 0` to turn it off. Ties between nearby buildings of different owners now leave
+the tile unassigned. Give one package a lower priority if it previously relied on being
+registered first among equally specific packages.
+
+Packages built in code: the key of the `sprites` dictionary is now the actual slot in the GM
+file's sprite table (the index `spriteLoader.GetGMSprite` takes), not the number in the sprite
+name. Most files number both alike. `tile_sea_shore` differs: its images follow
+`tile_sea_new_01` in the shared GM file, so name number 7 is slot 2167 + 7. Groups whose own
+name contains '-' (for example `float_pop_circ-1`, `smoke-30x30`) were also affected, because
+the name number was cut at the last '-'. Re-key such sprites by slot, or build the package from
+a folder, where frame names are translated for you. `ownerRadius` is now `int?`; omitting it selects the automatic default
+described in [Owner fallback](#owner-fallback) instead of 0.
 
 ### Graphics groups and atlases
 
@@ -120,9 +142,33 @@ A replacement sprite is used for both the normal and the alternate frame of its 
 first valid frame takes precedence.
 
 Unit groups (`body_*`) need `atlas_m.png`, the team-colour mask. A unit group without one is
-skipped with a warning, as is a mask that cannot be read or differs in size from the atlas. A
-package can supply one unit atlas per GM file, because the file's frames must share the same
+skipped with a warning, as is a mask that cannot be read or differs in size from the atlas.
+
+Other groups need `atlas_m.png` when the game draws their file with team colour. That covers
+many building animations (for example `anim_windmill`, `anim_stables`, `anim_inn`,
+`anim_market`, `anim_baker`, `anim_flags`, `anim_woodcutter`, `anim_quarry`) and the flags
+`anim_crusader_flag` and `anim_arab_flag`. Such a group without a mask is kept but noted
+("uses team colour; add atlas_m.png or the images are skipped"); its images stay vanilla. A
+mask beside a group drawn without team colour (building and ground tiles, chevrons, walls,
+`anim_castle`, `anim_buildings2`, `anim_goods` and other plain animations) is ignored with a
+note. The classification follows the game's sprite loader (`plainShader` per file). Trees use a
+foliage material and are not supported.
+
+A package can supply one masked atlas per GM file, because the file's frames must share the same
 team-colour mask.
+
+### Warnings
+
+Registration reports these once per package (and file where relevant) without refusing the
+package:
+
+| Situation | Note |
+|---|---|
+| `package.json` selects no player | `package.json selects no player; set customLords, aiLords, lordGraphicsTypes, cultures or allAi.` |
+| Legacy field names in `package.json` | Lists each field with its replacement, for example `"lord" (use "aiLords")`; the fields stay unread |
+| Folder with `gebaeude.json` but no `package.json` | `gebaeude.json is no longer read; rename it to package.json and rename its fields (...)`; the folder is skipped |
+| Team-colour group or file without a mask | `... uses team colour; add atlas_m.png or the images are skipped.` |
+| Mask beside a group drawn without team colour | `atlas_m.png ignored, the game draws this group without team colour.` |
 
 ## Selection order
 
@@ -153,7 +199,11 @@ A paint belongs to a player:
   building. A tie between buildings of different owners leaves the tile unassigned.
 
 Set `ownerRadius` from 0 to 10 on each package. Only that package can use the result within
-its radius. The default of 0 disables the search. A package built in code can supply
+its radius; 0 disables the search. Without an explicit value the radius is automatic: 3 when
+the package contains any non-unit art (any GM file that is not a unit body file: buildings,
+castle and walls, chevrons, ground tiles, building animations, wall fill-ins), and 0 when it
+contains only unit (`body_*`) art. `LordVariantPackage.OwnerRadius` reports the effective value.
+An explicit value always wins. A package built in code can supply
 `resolveOwner` for a custom territory assignment on a tile without a direct building owner.
 Building animations and wall fill-ins report coordinates in the current tilemap view. The
 service converts them back to game tiles before resolving the owner.
@@ -175,7 +225,7 @@ only for the sprite files its packages cover:
 |---|---|
 | `TileGraphic` | Building and ground tile images, only in the `VisibleTile` pass (the shared tile-pass edit is enabled at the first registration of a package with `tile_*` files). Construction reference images and `Unknown` passes are left alone |
 | `Chevron` | The chevron sprite, through `TryReplace` |
-| `BuildingAnimLayer` | Building animations: the renderer's sprite |
+| `BuildingAnimLayer` | Building animations: the renderer's sprite, with the team-colour material of the package's mask for team-colour files |
 | `WallFillinLayer` | Wall fill-ins (file 54): the renderer's sprite |
 | `BodySprite` | Unit bodies, with a team-colour material built from the package's mask. Supplies the layer callbacks with sprite context for building animations and fill-ins |
 
@@ -204,7 +254,12 @@ The service is conservative about what it replaces:
   service learns renderer-to-unit bindings from unit visual events and does not repaint from
   inside an event.
 - Unit groups without `atlas_m.png` are skipped; unit files without a mask are skipped at paint
-  time with one warning per package and file.
+  time with one warning per package and file. Team-colour animation files without a mask are
+  warned about once per package and file at registration and stay vanilla.
+- Plain unit files (for example `body_siege_tower`, `body_fire`) still need a mask, because the
+  unit paint always applies a team-colour material. Tree files are not supported.
+- The team-colour classification is a table taken from the game's sprite loader; a game update
+  that changes a file's material needs a table update.
 - Registration, lifecycle setup and paint resolution assume the Unity main thread. Call
   `TryRegisterPackageFolder` and `TryRegister` from there. Only the mission start and end
   notifications may arrive on another thread; they merely advance a generation that the main
@@ -236,7 +291,8 @@ Unit tests exercise the production paint-site code with a fake game world. The u
 registration, selection and slot identification still need running-game acceptance:
 
 - Team colour: unit sprites drawn with the package mask and the `Unlit/TeamColour` material,
-  including chop feet and transparency.
+  including chop feet and transparency; team-colour building animations (for example
+  `anim_windmill`, `anim_flags`) drawn with the package mask.
 - Script Extender atlas and individual sprite overrides with replacement disabled and enabled.
 - Sprite-name and group matching for files other than `tile_buildings2`, and the frame numbers
   of unit bodies (drawn as image - 1), light tiles and alternate frames.

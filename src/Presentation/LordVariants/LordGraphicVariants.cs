@@ -19,9 +19,12 @@ namespace APIShared.Presentation
         /// <param name="selector">Which players the package applies to.</param>
         /// <param name="sprites">Replacement sprites keyed by GM file and actual table slot.</param>
         /// <param name="teamMasks">Optional team-colour masks per sprite file, laid out like the atlas of that file's
-        /// sprites. Unit sprites are used only for files with a mask.</param>
+        /// sprites. Needed for every file the game draws with team colour (most units, flags and many building
+        /// animations); unit sprites and team-colour animation sprites are used only for files with a mask.</param>
         /// <param name="ownerRadius">Ring radius in tiles, 0..10, within which a tile without a building of its own
-        /// (walls, fill-ins, ground) still belongs to the nearest building owner; 0 disables that fallback.</param>
+        /// (walls, fill-ins, ground) still belongs to the nearest building owner; 0 disables that fallback. Null
+        /// (the default) chooses automatically: 3 when the package has a sprite for any file that is not a unit body
+        /// file (buildings, castle and walls, chevrons, ground, building animations, wall fill-ins), otherwise 0.</param>
         /// <param name="priority">Lower values win within the same selector stage.</param>
         /// <param name="replaceExtenderOverrides">Allow replacement of confirmed Script Extender overrides.</param>
         /// <param name="resolveOwner">Optional Unity-thread resolver for tiles without a direct owner. Return a one-based player ID or 0.</param>
@@ -29,14 +32,29 @@ namespace APIShared.Presentation
         /// <exception cref="ArgumentOutOfRangeException"><paramref name="ownerRadius"/> is outside 0..10.</exception>
         public LordVariantPackage(string name, LordVariantSelector selector,
             IReadOnlyDictionary<(int file, int image), Sprite> sprites,
-            IReadOnlyDictionary<int, Texture2D> teamMasks = null, int ownerRadius = 0,
+            IReadOnlyDictionary<int, Texture2D> teamMasks = null, int? ownerRadius = null,
             int priority = 0, bool replaceExtenderOverrides = false, Func<int, int, int> resolveOwner = null)
+            : this(name, selector, sprites, null, teamMasks, ownerRadius, priority, replaceExtenderOverrides, resolveOwner)
+        {
+        }
+
+        internal LordVariantPackage(string name, LordVariantSelector selector,
+            IReadOnlyDictionary<(int file, string frame), Sprite> atlasSprites,
+            IReadOnlyDictionary<int, Texture2D> teamMasks, int? ownerRadius, int priority, bool replaceExtenderOverrides)
+            : this(name, selector, null, atlasSprites, teamMasks, ownerRadius, priority, replaceExtenderOverrides, null)
+        {
+        }
+
+        private LordVariantPackage(string name, LordVariantSelector selector,
+            IReadOnlyDictionary<(int file, int image), Sprite> sprites,
+            IReadOnlyDictionary<(int file, string frame), Sprite> atlasSprites,
+            IReadOnlyDictionary<int, Texture2D> teamMasks, int? ownerRadius,
+            int priority, bool replaceExtenderOverrides, Func<int, int, int> resolveOwner)
         {
             Name = name ?? throw new ArgumentNullException(nameof(name));
             Selector = selector ?? throw new ArgumentNullException(nameof(selector));
-            if (ownerRadius < 0 || ownerRadius > LordVariantManifest.MaxOwnerRadius)
+            if (ownerRadius.HasValue && (ownerRadius.Value < 0 || ownerRadius.Value > LordVariantManifest.MaxOwnerRadius))
                 throw new ArgumentOutOfRangeException(nameof(ownerRadius), ownerRadius, "The owner radius must be 0 to " + LordVariantManifest.MaxOwnerRadius + ".");
-            OwnerRadius = ownerRadius;
             Priority = priority;
             ReplaceExtenderOverrides = replaceExtenderOverrides;
             ResolveOwner = resolveOwner;
@@ -50,15 +68,20 @@ namespace APIShared.Presentation
                     if (!ReferenceEquals(entry.Value, null)) masks[entry.Key] = entry.Value;
             Sprites = new ReadOnlyDictionary<(int file, int image), Sprite>(copy);
             TeamMasks = new ReadOnlyDictionary<int, Texture2D>(masks);
+            AtlasSprites = atlasSprites;
+            OwnerRadius = ownerRadius ?? AutomaticOwnerRadius();
         }
 
-        internal LordVariantPackage(string name, LordVariantSelector selector,
-            IReadOnlyDictionary<(int file, string frame), Sprite> atlasSprites,
-            IReadOnlyDictionary<int, Texture2D> teamMasks, int ownerRadius, int priority, bool replaceExtenderOverrides)
-            : this(name, selector, (IReadOnlyDictionary<(int file, int image), Sprite>)null, teamMasks,
-                ownerRadius, priority, replaceExtenderOverrides)
+        // Unit body files are classified by their vanilla group names (body_*), see LordVariantGmFiles.
+        private int AutomaticOwnerRadius()
         {
-            AtlasSprites = atlasSprites;
+            foreach (var key in Sprites.Keys)
+                if (!LordVariantGmFiles.IsUnitFile(key.file)) return LordVariantManifest.AutomaticOwnerRadius;
+            if (AtlasSprites != null)
+                foreach (var entry in AtlasSprites)
+                    if (!ReferenceEquals(entry.Value, null) && !LordVariantGmFiles.IsUnitFile(entry.Key.file))
+                        return LordVariantManifest.AutomaticOwnerRadius;
+            return 0;
         }
 
         internal IReadOnlyDictionary<(int file, string frame), Sprite> AtlasSprites { get; }
@@ -69,9 +92,10 @@ namespace APIShared.Presentation
         public LordVariantSelector Selector { get; }
         /// <summary>Replacement sprites keyed by sprite file (GM number) and the actual image slot.</summary>
         public IReadOnlyDictionary<(int file, int image), Sprite> Sprites { get; }
-        /// <summary>Team-colour masks per sprite file; required for unit sprites.</summary>
+        /// <summary>Team-colour masks per sprite file; required for unit sprites and team-colour animation sprites.</summary>
         public IReadOnlyDictionary<int, Texture2D> TeamMasks { get; }
-        /// <summary>Ring radius in tiles (0..10, default 0) of the owner fallback for tiles without a building.</summary>
+        /// <summary>Effective ring radius in tiles (0..10) of the owner fallback for tiles without a building: the
+        /// explicit value, or without one 3 for packages with any non-unit art and 0 for unit-only packages.</summary>
         public int OwnerRadius { get; }
         /// <summary>Ascending priority within the same selector stage.</summary>
         public int Priority { get; }
@@ -108,7 +132,9 @@ namespace APIShared.Presentation
         /// <c>package.json</c>, otherwise each subfolder that does. A package holds
         /// one subfolder per graphics group, named like the Script Extender's groups (e.g. <c>tile_churches</c>), with
         /// <c>atlas.png</c>, <c>atlas.json</c> and optionally the team-colour mask <c>atlas_m.png</c>. Unit groups
-        /// (<c>body_*</c>) without a mask are skipped with a warning. Unity main thread only.
+        /// (<c>body_*</c>) without a mask are skipped with a warning; other groups whose file the game draws with team
+        /// colour (for example <c>anim_windmill</c>) need the mask too and are noted without one, and a mask beside a
+        /// group drawn without team colour is ignored with a note. Unity main thread only.
         /// </summary>
         /// <param name="ownerGuid">Your plugin GUID.</param>
         /// <param name="folder">Absolute folder path.</param>

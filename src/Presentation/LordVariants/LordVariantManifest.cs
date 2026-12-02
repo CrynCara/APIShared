@@ -61,17 +61,30 @@ namespace APIShared.Presentation
     internal static class LordVariantManifest
     {
         private const float DefaultPixelsPerUnit = 64f;
-        internal const int DefaultOwnerRadius = 0;
         internal const int MaxOwnerRadius = 10;
+        /// <summary>Owner radius of a package without an explicit one that contains non-unit art.</summary>
+        internal const int AutomaticOwnerRadius = 3;
+
+        // gebaeude.json field names, which package.json does not read, and their replacements.
+        private static readonly string[][] LegacyFields =
+        {
+            new[] { "lord", "aiLords" }, new[] { "lords", "aiLords" }, new[] { "customLord", "customLords" },
+            new[] { "lordTypen", "lordGraphicsTypes" }, new[] { "alleSpieler", "includeHumans" },
+            new[] { "beschreibung", "description" }
+        };
 
         /// <summary>
         /// Reads a package manifest. Returns false with a message for malformed JSON, wrongly typed
-        /// fields, unknown culture names or an owner radius outside 0 to 10.
+        /// fields, unknown culture names or an owner radius outside 0 to 10. <paramref name="ownerRadius"/> is null
+        /// when the field is absent (automatic default, see <see cref="LordVariantPackage.OwnerRadius"/>).
+        /// <paramref name="warn"/> receives at most one message each for legacy gebaeude.json field names (which
+        /// stay unread) and for a selector that matches no player; neither refuses the package.
         /// </summary>
         public static bool TryReadPackage(string json, out LordVariantSelector selector, out string description,
-            out int ownerRadius, out int priority, out bool replaceExtenderOverrides, out string error)
+            out int? ownerRadius, out int priority, out bool replaceExtenderOverrides, out string error,
+            Action<string> warn = null)
         {
-            selector = null; description = string.Empty; error = null; ownerRadius = DefaultOwnerRadius;
+            selector = null; description = string.Empty; error = null; ownerRadius = null;
             priority = 0; replaceExtenderOverrides = false;
             try
             {
@@ -101,9 +114,13 @@ namespace APIShared.Presentation
                 }
                 if (ReadBool(root, "allAi")) allAi = true;
                 includeHumans = ReadBool(root, "includeHumans");
-                ownerRadius = ReadInt(root, "ownerRadius", DefaultOwnerRadius);
-                if (ownerRadius < 0 || ownerRadius > MaxOwnerRadius)
-                    throw new FormatException("Field \"ownerRadius\" must be an integer from 0 to " + MaxOwnerRadius + ".");
+                if (root.TryGetValue("ownerRadius", out object radiusValue) && radiusValue != null)
+                {
+                    int radius = ReadInt(root, "ownerRadius", 0);
+                    if (radius < 0 || radius > MaxOwnerRadius)
+                        throw new FormatException("Field \"ownerRadius\" must be an integer from 0 to " + MaxOwnerRadius + ".");
+                    ownerRadius = radius;
+                }
                 priority = ReadInt(root, "priority", 0);
                 replaceExtenderOverrides = ReadBool(root, "replaceExtenderOverrides");
 
@@ -112,11 +129,21 @@ namespace APIShared.Presentation
                 description = text.Count > 0 ? text[0] : string.Empty;
 
                 selector = new LordVariantSelector(custom, ai, types, cultures, allAi, includeHumans);
+                if (warn != null)
+                {
+                    var legacy = new List<string>();
+                    foreach (string[] field in LegacyFields)
+                        if (root.ContainsKey(field[0])) legacy.Add("\"" + field[0] + "\" (use \"" + field[1] + "\")");
+                    if (legacy.Count > 0)
+                        warn("legacy gebaeude.json field(s) are not read: " + string.Join(", ", legacy.ToArray()) + ".");
+                    if (custom.Count == 0 && ai.Count == 0 && types.Count == 0 && cultures.Count == 0 && !allAi)
+                        warn("package.json selects no player; set customLords, aiLords, lordGraphicsTypes, cultures or allAi.");
+                }
                 return true;
             }
             catch (Exception ex) when (ex is System.IO.InvalidDataException || ex is FormatException)
             {
-                selector = null; description = string.Empty; ownerRadius = DefaultOwnerRadius;
+                selector = null; description = string.Empty; ownerRadius = null;
                 priority = 0; replaceExtenderOverrides = false;
                 error = ex.Message;
                 return false;

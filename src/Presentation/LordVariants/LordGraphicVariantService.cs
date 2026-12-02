@@ -232,16 +232,23 @@ namespace APIShared.Presentation
         }
 
         // Drops invalid files and unit files without a team-colour mask (one warning per file), and files outside
-        // the paint file table (one warning per package).
+        // the paint file table (one warning per package). Other team-colour files without a mask stay indexed (the
+        // layer paint skips them while the game draws them with team colour) but are reported once per package and
+        // file; folder packages report them per group while planning instead.
         private LordVariantEntry Index(string owner, LordVariantPackage package)
         {
             var entry = new LordVariantEntry(owner, package);
             var skippedUnits = new SortedSet<int>();
+            var unmasked = new SortedSet<int>();
             bool outOfRange = false;
             void AddFile(int file)
             {
                 if ((uint)file >= PaintRegistry<BodySpritePaint>.FileTableSize) { outOfRange = true; return; }
-                if (!package.TeamMasks.ContainsKey(file) && world.IsUnitFile(file)) { skippedUnits.Add(file); return; }
+                if (!package.TeamMasks.ContainsKey(file))
+                {
+                    if (world.IsUnitFile(file)) { skippedUnits.Add(file); return; }
+                    if (package.AtlasSprites == null && world.UsesTeamColour(file)) unmasked.Add(file);
+                }
                 entry.Files.Add(file);
             }
             foreach (var sprite in package.Sprites) AddFile(sprite.Key.file);
@@ -250,6 +257,9 @@ namespace APIShared.Presentation
             foreach (int file in skippedUnits)
                 WarnOnce("unit-mask:" + entry.Label + ":" + file,
                     "[" + entry.Label + "] unit sprites of file " + file + " skipped: no team-colour mask (atlas_m.png).");
+            foreach (int file in unmasked)
+                WarnOnce("team-mask:" + entry.Label + ":" + file,
+                    "[" + entry.Label + "] file " + file + " uses team colour; add a team-colour mask (atlas_m.png) or the images are skipped.");
             if (outOfRange)
                 WarnOnce("file-range:" + entry.Label,
                     "[" + entry.Label + "] sprites of files outside 0.." + (PaintRegistry<BodySpritePaint>.FileTableSize - 1) + " ignored.");
@@ -468,7 +478,7 @@ namespace APIShared.Presentation
                 {
                     materials = null;
                     WarnOnce("materials:" + entry.Label + ":" + file,
-                        "[" + entry.Label + "] team-colour material for file " + file + " unavailable; units stay vanilla: " + reason);
+                        "[" + entry.Label + "] team-colour material for file " + file + " unavailable; its images stay vanilla: " + reason);
                 }
             }
             entry.Materials[file] = materials;

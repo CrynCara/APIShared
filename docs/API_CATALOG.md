@@ -955,8 +955,9 @@ draws replacement building, wall, ground, animation and unit sprites per lord th
 graphics group) or code-built `LordVariantPackage` objects on the Unity main thread. Each package
 selects players by custom lord, AI lord, graphics type, culture or all AI. The first
 eligible frame wins by selector stage, then package priority, owner GUID and package name.
-For tiles without a building, each package can opt into nearest-owner lookup or provide a
-custom resolver. Confirmed Script Extender overrides can be replaced only by opted-in packages.
+For tiles without a building, each package uses a nearest-owner lookup (radius 3 by default for
+packages with non-unit art, configurable 0 to 10) or provides a custom resolver. Team-colour
+files, including many building animations, need a team-colour mask. Confirmed Script Extender overrides can be replaced only by opted-in packages.
 The service respects existing paint claims and leaves simulation state untouched.
 See [Lord graphic variants](LORD_GRAPHIC_VARIANTS.md) for the package format and
 [example](../examples/ThirdPartyMod/LordGraphicVariantExample.cs).
