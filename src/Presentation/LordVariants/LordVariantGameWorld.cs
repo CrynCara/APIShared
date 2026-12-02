@@ -45,6 +45,7 @@ namespace APIShared.Presentation
         private Material[][] currentMaterials;
         private Color[][] currentPalettes;
         private LordVariantSpriteIndex<Sprite> spriteIndex;
+        private bool? hasAuditedSlotMapping;
         private bool warnedSpriteIndex, warnedExtenderRegistry;
         private bool namesAttempted, namesFailureLogged, namesEmptyLogged;
         private int namesAttemptTick;
@@ -187,8 +188,9 @@ namespace APIShared.Presentation
                 Func<int, bool> extender = ReadExtenderMaterialRegistry();
                 var candidate = new LordVariantSpriteIndex<Sprite>(Math.Max(main.Length, alternate.Length),
                     LordVariantReferenceComparer<Sprite>.Instance);
-                IndexTables(candidate, main, resources, extender);
-                IndexTables(candidate, alternate, resources, extender);
+                bool audited = VerifySlotMapping();
+                IndexTables(candidate, main, resources, extender, audited);
+                IndexTables(candidate, alternate, resources, extender, audited);
 
                 currentMaterials = GmMaterials?.GetValue(loader) as Material[][];
                 currentPalettes = GmColours?.GetValue(loader) as Color[][];
@@ -213,7 +215,7 @@ namespace APIShared.Presentation
         }
 
         private static void IndexTables(LordVariantSpriteIndex<Sprite> index, Sprite[][] tables,
-            HashSet<Sprite> resources, Func<int, bool> isExtenderOverride)
+            HashSet<Sprite> resources, Func<int, bool> isExtenderOverride, bool audited)
         {
             for (int file = 0; file < tables.Length; file++)
             {
@@ -228,7 +230,7 @@ namespace APIShared.Presentation
                     if (!vanilla && !extender) continue;
                     string frame = LordVariantFrameNames.Normalize(sprite.name);
                     var evidence = LordVariantSpriteIndex<Sprite>.SlotEvidence.Unqualified;
-                    if (vanilla && TryGetVanillaChevronSlot(file, frame, out int originalSlot))
+                    if (audited && vanilla && LordVariantGmFiles.TryGetCanonicalSlot(file, frame, out int originalSlot))
                     {
                         // The loader installs the resource at its numbered slot. A second table
                         // position for that same resource is not a second atlas mapping.
@@ -240,26 +242,24 @@ namespace APIShared.Presentation
             }
         }
 
-        // The audited spriteLoader adds each of these named groups without a table offset,
-        // and SpriteMapping.getChevronImage passes its image argument straight to GetGMSprite.
-        private static bool TryGetVanillaChevronSlot(int file, string frame, out int slot)
+        private bool VerifySlotMapping()
         {
-            slot = -1;
-            string expectedGroup;
-            switch ((ExtenderGM)file)
+            if (hasAuditedSlotMapping.HasValue) return hasAuditedSlotMapping.Value;
+            try
             {
-                case ExtenderGM.GM_PILLARS: expectedGroup = "tile_chevrons"; break;
-                case ExtenderGM.GM_CLIFFS: expectedGroup = "tile_cliffs"; break;
-                case ExtenderGM.GM_WALLS: expectedGroup = "tile_walls"; break;
-                default: return false;
+                const string managed = "BC8B6A395F01D48557DB413600C8DD8D1FDFD3ABDF97BFBBB68A3C56B04FD789";
+                InstalledAssemblyIdentity.Verify(typeof(SpriteMapping).Assembly,
+                    InstalledAssemblyIdentity.GameAssemblyPath(BepInEx.Paths.GameRootPath), managed);
+                hasAuditedSlotMapping = true;
             }
-            if (!LordVariantFrameNames.TrySplit(frame, out string group, out int image) ||
-                !string.Equals(group, expectedGroup, StringComparison.Ordinal))
-                return false;
-            slot = image;
-            return true;
+            catch (Exception error)
+            {
+                hasAuditedSlotMapping = false;
+                Warn("LordGraphicVariants: exact GM slot mapping unavailable: " + error.Message +
+                    ". Ambiguous sprite aliases will be left alone.");
+            }
+            return hasAuditedSlotMapping.Value;
         }
-
         private Func<int, bool> ReadExtenderMaterialRegistry()
         {
             // The Extender exposes a public query on an internal type. Bind its exact shape without
@@ -319,18 +319,15 @@ namespace APIShared.Presentation
             spriteIndex != null && !ReferenceEquals(indexedLoader, null) &&
             ReferenceEquals(indexedLoader, spriteLoader.instance) && indexedLoader.spritesLoaded;
 
-        public bool TryIdentifySprite(Sprite sprite, int file, out int realSlot, out bool extenderOverride)
+        public bool TryIdentifyPaintSprite(Sprite sprite, PaintSite site, int file, int image,
+            out int slot, out bool extenderOverride)
         {
-            if (HasCurrentIndex) return spriteIndex.TryIdentify(sprite, file, out realSlot, out extenderOverride);
-            realSlot = -1;
+            slot = -1;
             extenderOverride = false;
-            return false;
-        }
-
-        public bool TryIdentifyChevronSprite(Sprite sprite, int file, int slot, out bool extenderOverride)
-        {
-            extenderOverride = false;
-            return HasCurrentIndex && spriteIndex.TryIdentifyAtSlot(sprite, file, slot, out extenderOverride);
+            if (!HasCurrentIndex) return false;
+            if (hasAuditedSlotMapping == true && LordVariantPaintSlots.TryGet(site, file, image, out slot))
+                return spriteIndex.TryIdentifyAtSlot(sprite, file, slot, out extenderOverride);
+            return spriteIndex.TryIdentify(sprite, file, out slot, out extenderOverride);
         }
 
         public bool TryResolveSpriteSlot(int file, string frame, out int realSlot)

@@ -32,8 +32,7 @@ namespace APIShared.Presentation
         /// <summary>Controlling player of a unit, or a value &lt;= 0.</summary>
         int UnitOwner(int unitId);
         bool RefreshSpriteIndex();
-        bool TryIdentifySprite(Sprite sprite, int file, out int realSlot, out bool extenderOverride);
-        bool TryIdentifyChevronSprite(Sprite sprite, int file, int slot, out bool extenderOverride);
+        bool TryIdentifyPaintSprite(Sprite sprite, PaintSite site, int file, int image, out int slot, out bool extenderOverride);
         bool TryResolveSpriteSlot(int file, string frame, out int realSlot);
         /// <summary>True for files of unit bodies (Script Extender group names starting with body_).</summary>
         bool IsUnitFile(int file);

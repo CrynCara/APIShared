@@ -371,12 +371,12 @@ namespace APIShared.Presentation
             }
         }
 
-        private bool TryGetFrame(Sprite current, int file, out long key, out bool extenderOverride)
+        private bool TryGetFrame(Sprite current, PaintSite site, int file, int image, out long key, out bool extenderOverride)
         {
             key = -1;
             extenderOverride = false;
             if (!spriteIndexReady || ReferenceEquals(current, null) ||
-                !world.TryIdentifySprite(current, file, out int slot, out extenderOverride)) return false;
+                !world.TryIdentifyPaintSprite(current, site, file, image, out int slot, out extenderOverride)) return false;
             key = Key(file, slot);
             return wantedFrames.Contains(key);
         }

@@ -807,8 +807,10 @@ namespace APISharedTests
                 return Corners.TryGetValue((gameX, gameY), out corner);
             }
 
-            public bool TryIdentifyChevronSprite(Sprite sprite, int file, int slot, out bool extenderOverride) =>
-                TryIdentifySprite(sprite, file, out int indexedSlot, out extenderOverride) && indexedSlot == slot;
+            public bool TryIdentifyPaintSprite(Sprite sprite, PaintSite site, int file, int image,
+                out int slot, out bool extenderOverride) =>
+                TryIdentifySprite(sprite, file, out slot, out extenderOverride) &&
+                (site != PaintSite.Chevron || slot == image);
             public bool TryGetTilemapView(out int tilemapSize, out int quarterTurns) { tilemapSize = TilemapSize; quarterTurns = QuarterTurns; return true; }
             public int UnitOwner(int unitId) => UnitOwners.TryGetValue(unitId, out int owner) ? owner : -1;
             private object indexedSource;

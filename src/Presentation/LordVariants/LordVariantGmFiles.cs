@@ -27,6 +27,8 @@ namespace APIShared.Presentation
     {
         private static readonly Dictionary<int, LordVariantMaterialKind> Materials = new Dictionary<int, LordVariantMaterialKind>();
         private static readonly HashSet<int> UnitFiles = new HashSet<int>();
+        private static readonly Dictionary<(int File, string Group), int> SlotOffsets =
+            new Dictionary<(int File, string Group), int>();
 
         static LordVariantGmFiles()
         {
@@ -49,7 +51,7 @@ namespace APIShared.Presentation
             Add("pitch_ditches", Enums.GM.GM_PITCH_DITCHES, P);
             Add("tile_ruins", Enums.GM.GM_TILE_RUINS, P);
             Add("tile_sea_new_01", Enums.GM.GM_NEW_SEA, P);
-            Add("tile_sea_shore", Enums.GM.GM_NEW_SEA, P);
+            Add("tile_sea_shore", Enums.GM.GM_NEW_SEA, P, 2167);
             Add("tile_flatties", Enums.GM.GM_TILE_FLATTIES, P);
             Add("tile_chevrons", Enums.GM.GM_PILLARS, P);
             Add("tile_cliffs", Enums.GM.GM_CLIFFS, P);
@@ -231,11 +233,24 @@ namespace APIShared.Presentation
 
         // The first registration of a file decides its material (spriteLoader.addGMFile: first sprite found).
         // A body_* group marks its file as a unit file, the same rule as LordVariantGameWorld.IsUnitFile.
-        private static void Add(string group, Enums.GM file, LordVariantMaterialKind kind)
+        private static void Add(string group, Enums.GM file, LordVariantMaterialKind kind, int slotOffset = 0)
         {
             int id = (int)file;
+            SlotOffsets[(id, group.ToLowerInvariant())] = slotOffset;
             if (!Materials.ContainsKey(id)) Materials.Add(id, kind);
             if (group.StartsWith(LordVariantPackageFolder.UnitGroupPrefix, StringComparison.OrdinalIgnoreCase)) UnitFiles.Add(id);
+        }
+
+        // A normal frame carries its group's local image number. The second new-sea group
+        // is the only occupied GM group whose loader registration uses a nonzero offset.
+        internal static bool TryGetCanonicalSlot(int file, string frame, out int slot)
+        {
+            slot = -1;
+            if (!LordVariantFrameNames.TrySplit(frame, out string group, out int image) ||
+                !SlotOffsets.TryGetValue((file, group), out int offset) || image > int.MaxValue - offset)
+                return false;
+            slot = image + offset;
+            return true;
         }
 
         /// <summary>The material the game draws a vanilla file with; Unknown for files outside the table.</summary>

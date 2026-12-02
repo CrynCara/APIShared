@@ -24,7 +24,7 @@ namespace APIShared.Presentation
             try
             {
                 if (!Prepare()) return;
-                if (!TryGetFrame(tile.tileImage, paint.File, out long key, out bool extenderOverride)) return;
+                if (!TryGetFrame(tile.tileImage, PaintSite.TileGraphic, paint.File, paint.Image, out long key, out bool extenderOverride)) return;
                 Sprite variant = PickAt(tile.gameMapX, tile.gameMapY, key, extenderOverride, true, out _);
                 if (ReferenceEquals(variant, null) || !paint.TryClaim()) return;
                 tile.tileImage = variant;
@@ -40,9 +40,7 @@ namespace APIShared.Presentation
             try
             {
                 if (!Prepare()) return;
-                long key = Key(paint.File, paint.Image);
-                if (!wantedFrames.Contains(key) || !world.TryIdentifyChevronSprite(paint.NativeResult, paint.File,
-                    paint.Image, out bool extenderOverride)) return;
+                if (!TryGetFrame(paint.NativeResult, PaintSite.Chevron, paint.File, paint.Image, out long key, out bool extenderOverride)) return;
                 Sprite variant = PickAt(tile.gameMapX, tile.gameMapY, key, extenderOverride, false, out _);
                 if (!ReferenceEquals(variant, null)) paint.TryReplace(variant);
             }
@@ -66,12 +64,12 @@ namespace APIShared.Presentation
                         // Another registration owns this repaint: forget the renderer so the layer callback
                         // cannot replace over that claim later.
                         if (paint.IsClaimed) RememberClaim(scope.Layer, scope.ObjectId, scope.Image, renderer);
-                        else Remember(scope.Layer, scope.ObjectId, scope.Image, renderer, paint.File);
+                        else Remember(scope.Layer, scope.ObjectId, scope.Image, renderer, paint.File, paint.Image);
                     }
                     return;
                 }
                 if (!activePackages || paint.IsClaimed || !units.TryGet(renderer, out int unitId)) return;
-                if (!TryGetFrame(world.GetSprite(renderer), paint.File, out long key, out bool extenderOverride)) return;
+                if (!TryGetFrame(world.GetSprite(renderer), PaintSite.BodySprite, paint.File, paint.Image, out long key, out bool extenderOverride)) return;
                 Sprite variant = Pick(world.UnitOwner(unitId), key, true, extenderOverride, out LordVariantEntry chosen);
                 if (ReferenceEquals(variant, null)) return;
                 Material[] materials = MaterialsFor(chosen, paint.File);
@@ -86,11 +84,11 @@ namespace APIShared.Presentation
             catch (Exception error) { Failed(FailedBody, "body", error); }
         }
 
-        private void Remember(PaintLayer layer, int objectId, int image, SpriteRenderer renderer, int file)
+        private void Remember(PaintLayer layer, int objectId, int image, SpriteRenderer renderer, int file, int bodyImage)
         {
             long id = LayerId(layer, objectId);
             Sprite current = world.GetSprite(renderer);
-            bool valid = TryGetFrame(current, file, out long key, out bool extenderOverride);
+            bool valid = TryGetFrame(current, PaintSite.BodySprite, file, bodyImage, out long key, out bool extenderOverride);
             if (layerByRenderer.TryGetValue(renderer, out long previous) && previous != id) layerRenderers.Remove(previous);
             if (!valid) { Forget(id, renderer); return; }
             if (layerRenderers.TryGetValue(id, out LayerEntry replaced) && !ReferenceEquals(replaced.Renderer, renderer))
@@ -148,7 +146,7 @@ namespace APIShared.Presentation
                     (!ReferenceEquals(renderer, null) && !ReferenceEquals(renderer, entry.Renderer)))
                 {
                     if (ReferenceEquals(renderer, null) || !activePackages) return;
-                    Remember(paint.Layer, paint.ObjectId, paint.Image, renderer, paint.File);
+                    Remember(paint.Layer, paint.ObjectId, paint.Image, renderer, paint.File, paint.Image);
                     if (!layerRenderers.TryGetValue(id, out entry)) return;
                 }
 
