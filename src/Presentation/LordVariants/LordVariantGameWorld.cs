@@ -174,13 +174,16 @@ namespace APIShared.Presentation
                 Dictionary<string, string> paths = SpriteResourcePaths.Value(loader);
                 if (main == null || alternate == null || paths == null || paths.Count == 0)
                     return false;
+                long resourcesStarted = System.Diagnostics.Stopwatch.GetTimestamp();
+                var resourcePaths = new HashSet<string>(paths.Values, StringComparer.Ordinal);
                 var resources = new HashSet<Sprite>(LordVariantReferenceComparer<Sprite>.Instance);
-                foreach (string path in new HashSet<string>(paths.Values, StringComparer.Ordinal))
+                foreach (string path in resourcePaths)
                     if (!string.IsNullOrEmpty(path))
                         foreach (Sprite sprite in Resources.LoadAll<Sprite>(path))
                             if (sprite != null) resources.Add(sprite);
                 if (resources.Count == 0) return false;
 
+                long indexingStarted = System.Diagnostics.Stopwatch.GetTimestamp();
                 Func<int, bool> extender = ReadExtenderMaterialRegistry();
                 var candidate = new LordVariantSpriteIndex<Sprite>(Math.Max(main.Length, alternate.Length),
                     LordVariantReferenceComparer<Sprite>.Instance);
@@ -191,6 +194,11 @@ namespace APIShared.Presentation
                 currentPalettes = GmColours?.GetValue(loader) as Color[][];
                 spriteIndex = candidate;
                 indexedLoader = loader;
+
+                long finished = System.Diagnostics.Stopwatch.GetTimestamp();
+                double millisecondsPerTick = 1000d / System.Diagnostics.Stopwatch.Frequency;
+                NativeApiLog.Info(log(), FormattableString.Invariant(
+                    $"LordGraphicVariants: sprite index ready; paths={resourcePaths.Count}; sprites={resources.Count}; resourcesMs={(indexingStarted - resourcesStarted) * millisecondsPerTick:F1}; indexMs={(finished - indexingStarted) * millisecondsPerTick:F1}."));
                 return true;
             }
             catch (Exception error)

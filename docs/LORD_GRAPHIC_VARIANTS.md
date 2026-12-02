@@ -203,6 +203,14 @@ world state and publish a lookup that can be read without waiting on the simulat
 Building animations and wall fill-ins report current tilemap coordinates. The service
 converts these to game tiles for world reads.
 
+## Sprite index startup diagnostics
+
+When the service builds a sprite index, it logs the number of resource paths and
+sprites, the time spent loading and collecting resource sprites (`resourcesMs`),
+and the time spent identifying and indexing the GM entries (`indexMs`). These
+timings describe the one-time build for the current sprite loader. Paint
+callbacks use the prepared index.
+
 ## Switching packages off
 
 `LordGraphicVariants.TrySetActive(ownerGuid, false, out reason)` switches all packages of an owner
