@@ -53,8 +53,9 @@ after emission. `UnitType` and `SourceKey` identify the snapshot provenance;
 there are no unit/player IDs. Unknown or unsafe origins remain `Unknown`.
 `SituationEvidence` is source-specific: `Unknown`, `Inferred`, `NativeAudited`,
 `InGameConfirmed`. `SituationConfirmed` is true only for the last value.
-The Arabian draw entry is confirmed; the other interpretations are inferred,
-including currently unconfirmed Arabian sheathing reachability. Enum values stay
+The Arabian draw entry is confirmed; the other soldier-action interpretations are inferred,
+including currently unconfirmed Arabian sheathing reachability. Pain cues carry
+`NativeAudited` evidence as described below. Enum values stay
 stable when an individual source is confirmed. A named context alone does not
 imply in-game confirmation.
 
