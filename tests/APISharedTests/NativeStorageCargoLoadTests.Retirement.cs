@@ -13,12 +13,15 @@ namespace APISharedTests
     {
         private static NativeStorageState RetirementState(RuntimeBinding fixture) => fixture.CurrentState ??
             (NativeStorageState)typeof(NativeStorageRuntime).GetField("staged", BindingFlags.Instance | BindingFlags.NonPublic).GetValue(fixture.Runtime);
-        private static NativeStorageProbe RetirementBuilding(int slot) =>
-            new NativeStorageProbe(true, slot, (uint)(100 + slot), 1, StoragePool.Granary, 0, 250);
-        private static void RetirementStock(NativeStorageState state, CustomGoodId good, int slot, int quantity)
+        private static NativeStorageProbe RetirementBuilding(int slot) => RetirementBuilding(slot, StoragePool.Granary);
+
+        private static NativeStorageProbe RetirementBuilding(int slot, StoragePool pool) =>
+            new NativeStorageProbe(true, slot, (uint)(100 + slot), 1, pool, 0, NativeStorageState.PoolCapacity(pool));
+        private static void RetirementStock(NativeStorageState state, CustomGoodId good, int slot, int quantity,
+            StoragePool pool = StoragePool.Granary)
         {
             Assert.AreEqual(GoodsTransactionStatus.Applied, state.PrepareExchange(good, state.GetLastSequence(good.OwnerGuid) + 1,
-                RetirementBuilding(slot), quantity, 0, out var change, out string reason), reason);
+                RetirementBuilding(slot, pool), quantity, 0, out var change, out string reason), reason);
             using (change) change.Publish();
         }
         private static void RetirementProbes(RuntimeBinding fixture, Func<int, NativeStorageProbe> read) =>

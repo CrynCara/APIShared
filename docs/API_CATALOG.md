@@ -40,7 +40,8 @@ store under the existing [protected read contract](NATIVE_STORAGE.md#read-one-go
 startup without an active-good registration or capacity installation. Its handle
 prepares and commits an immutable per-building drain in a matching SP/editor load;
 private-ledger and joint-save acceptance remain the consumer's responsibility.
-See [saved-good retirement](NATIVE_STORAGE.md#retire-one-saved-good).
+See [saved-good retirement](NATIVE_STORAGE.md#retire-one-saved-good) and
+[protected private restore](NATIVE_STORAGE.md#restore-private-ownership-from-a-retired-checkpoint).
 
 `NativeStorageClient.TryPrepareImport` and `TryCommitImport` support bounded typed
 cold migration of an enrolled owner's physical allocations and final cargo. A

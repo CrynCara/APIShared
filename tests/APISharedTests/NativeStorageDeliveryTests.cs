@@ -29,7 +29,7 @@ namespace APISharedTests
             public bool TryGetGoldCell(int player, out int* cell)
             { cell = null; throw new InvalidOperationException("Delivery must not access native gold."); }
         }
-        private sealed class ActorBuffer : IDisposable
+        internal sealed class ActorBuffer : IDisposable
         {
             private readonly IntPtr unit = Marshal.AllocHGlobal(Marshal.SizeOf(typeof(GameUnit)));
             private readonly IntPtr home = Marshal.AllocHGlobal(Marshal.SizeOf(typeof(GameBuilding)));

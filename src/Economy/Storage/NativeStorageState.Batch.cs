@@ -25,7 +25,8 @@ namespace APIShared.Economy
         }
 
         internal GoodsTransactionStatus PrepareBatchExchange(NativeStorageBatch batch, long sequence,
-            NativeStorageProbe[] currentByRow, out PreparedExchange prepared, out string reason)
+            NativeStorageProbe[] currentByRow, out PreparedExchange prepared, out string reason,
+            NativeStoragePrivateArmoryOccupancy privateOccupancy = null)
         {
             prepared = null;
             GoodsTransactionStatus status = ValidateBatch(batch, sequence, out reason);
@@ -76,7 +77,8 @@ namespace APIShared.Economy
                 {
                     long occupied = store.Before + store.Delta;
                     if (occupied < 0 || occupied > PoolCapacity(store.Probe.Kind) ||
-                        occupied > store.Before && (long)store.Probe.NativeUsed + occupied > store.Probe.Capacity)
+                        store.Delta > 0 && !NativeStoragePrivateArmoryOccupancy.AllowsIncrease(
+                            store.Probe, store.Before, store.Delta, privateOccupancy))
                         return Reject(GoodsTransactionStatus.CapacityExceeded, "The batch exceeds joint native/virtual pooled capacity.", out reason);
                 }
                 if (nextCount > MaximumRows)

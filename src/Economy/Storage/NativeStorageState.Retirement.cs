@@ -11,9 +11,14 @@ namespace APIShared.Economy
 
         // Private activation must prove an existing saved identity with no target stock
         // remaining. Both the decoded original and the current owner use this check.
-        internal bool TryValidateRetiredTarget(CustomGoodId good, out string reason)
+        internal bool TryValidateRetiredTarget(CustomGoodId good, out string reason) =>
+            TryValidateRetiredTarget(good, null, out reason);
+
+        internal bool TryValidateRetiredTarget(CustomGoodId good, StoragePool? requiredPool, out string reason)
         {
             if (!TryValidateRetirementGood(good, out reason)) return false;
+            if (requiredPool.HasValue && catalog[good].Kind != requiredPool.Value)
+            { reason = "The saved retirement good belongs to a different storage pool."; return false; }
             foreach (Row row in published.Rows)
                 if (row.Good.Equals(good))
                 { reason = "The storage good still has physical stock."; return false; }

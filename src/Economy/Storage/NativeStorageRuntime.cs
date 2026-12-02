@@ -294,7 +294,7 @@ namespace APIShared.Economy
             { publishNativeCapacityDemand(requested); return; }
             lock (importSync)
                 publishNativeCapacityDemand(requested || HasPendingImports || blocked ||
-                    Volatile.Read(ref boundWorld) == null);
+                    privateArmoryCapacityOwner != null || Volatile.Read(ref boundWorld) == null);
         }
 
         // No native occupancy is implied by cargo alone. Unbound protected state,
@@ -310,7 +310,8 @@ namespace APIShared.Economy
             if (!EnsureWorld(out object world, out reason)) return false;
             if (!NativeStorageNativeRuntime.TryRead(slot, out NativeStorageProbe probe) || !probe.IsLive)
             { reason = "The building is not an exact live supported storage."; return false; }
-            int occupied = state.GetOccupied(probe.Slot, probe.GlobalId, probe.PlayerId, probe.Kind);
+            if (!TryGetEffectiveOccupied(probe, world, out int occupied))
+            { reason = "The exact elected Armory capacity still awaits a supported world selection."; return false; }
             if (!ReferenceEquals(world, MissionLifecycleService.NativeWorld)) { reason = "The native world changed during observation."; return false; }
             snapshot = new NativeStorageSnapshot(world, probe, occupied); reason = string.Empty; return true;
         }
@@ -369,9 +370,8 @@ namespace APIShared.Economy
         internal bool TryGetNativeOccupied(NativeStorageProbe probe, out int occupied)
         {
             occupied = 0;
-            if (!EnsureWorld(out _, out _)) return false;
-            occupied = state.GetOccupied(probe.Slot, probe.GlobalId, probe.PlayerId, probe.Kind);
-            return true;
+            if (!EnsureWorld(out object world, out _)) return false;
+            return TryGetEffectiveOccupied(probe, world, out occupied);
         }
 
         internal bool TryExchange(NativeStoredGood good, NativeStorageSnapshot expected, long sequence, int quantityDelta, int goldDelta,
@@ -389,7 +389,9 @@ namespace APIShared.Economy
             { status = receipt; return status == GoodsTransactionStatus.AlreadyApplied; }
             if (!Reconcile(out reason)) return false;
             NativeStorageNativeRuntime.TryRead(expected.BuildingId, out NativeStorageProbe current);
-            bool applied = exchanges.TryExchange(state, good.Key, expected, current, sequence, quantityDelta, goldDelta, out status, out reason);
+            var armory = ArmoryTransaction.Capture(this, world, expected.Probe.Kind);
+            bool applied = exchanges.TryExchange(state, good.Key, expected, current, sequence, quantityDelta,
+                goldDelta, out status, out reason, armory);
             if (applied) PublishCapacityDemand(state.HasRows);
             return applied;
         }

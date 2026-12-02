@@ -16,6 +16,7 @@
     <Compile Include="../../src/Economy/Storage/NativeStorageState.Cargo.cs" Link="Production/NativeStorageState.Cargo.cs" />
     <Compile Include="../../src/Economy/Storage/NativeStorageState.Import.cs" Link="Production/NativeStorageState.Import.cs" />
     <Compile Include="../../src/Economy/Storage/NativeStorageState.Retirement.cs" Link="Production/NativeStorageState.Retirement.cs" />
+    <Compile Include="../../src/Economy/Storage/NativeStoragePrivateArmoryOccupancy.cs" Link="Production/NativeStoragePrivateArmoryOccupancy.cs" />
     <Compile Include="../../src/Economy/Storage/NativeStorageBatch.cs" Link="Production/NativeStorageBatch.cs" />
     <Compile Include="../../src/Economy/Storage/NativeStorageState.Batch.cs" Link="Production/NativeStorageState.Batch.cs" />
   </ItemGroup>

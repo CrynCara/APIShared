@@ -67,13 +67,14 @@ namespace APIShared.Economy
         internal readonly VersionedSavePreparedSource NativeSource;
         internal readonly byte[] NativeRecordDigest;
         internal readonly long SessionId;
+        internal readonly NativeStorageRuntime.PrivateArmoryRestoreClaims ArmoryClaims;
 
         internal NativeStoragePrivateRestore(NativeStorageRetirement handle, TState state,
             VersionedSavePreparedOrigin consumerOrigin, VersionedSavePreparedSource nativeSource,
-            byte[] nativeRecordDigest, long sessionId)
+            byte[] nativeRecordDigest, long sessionId, NativeStorageRuntime.PrivateArmoryRestoreClaims armoryClaims)
         {
             Handle = handle; State = state; ConsumerOrigin = consumerOrigin; NativeSource = nativeSource;
-            NativeRecordDigest = nativeRecordDigest; SessionId = sessionId;
+            NativeRecordDigest = nativeRecordDigest; SessionId = sessionId; ArmoryClaims = armoryClaims;
         }
 
         /// <summary>Selects this exact state for its current completed single-player or editor archive.</summary>

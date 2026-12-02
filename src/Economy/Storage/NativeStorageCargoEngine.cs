@@ -39,7 +39,8 @@ namespace APIShared.Economy
         }
         internal bool TryDeposit(NativeStorageState state, string owner, NativeStorageState.CargoLot expected,
             object world, bool offline, NativeStorageProbe requested, NativeStorageProbe current, int quantity,
-            out NativeStorageState.CargoLot result, out GoodsTransactionStatus status, out string reason)
+            out NativeStorageState.CargoLot result, out GoodsTransactionStatus status, out string reason,
+            NativeStorageRuntime.ArmoryTransaction armory = default)
         {
             result = default; status = GoodsTransactionStatus.InvalidRequest; reason = string.Empty;
             NativeStorageState.PreparedCargoChange plan = null;
@@ -56,10 +57,11 @@ namespace APIShared.Economy
                 // disappeared. A genuinely new application still requires this live flag.
                 var destination = new NativeStorageProbe(live, requested.Slot, requested.GlobalId, requested.PlayerId,
                     requested.Kind, live ? current.NativeUsed : 0, live ? current.Capacity : requested.Capacity);
-                status = state.PrepareDepositCargo(expected, destination, quantity, out plan, out next, out reason);
+                status = state.PrepareDepositCargo(expected, destination, quantity, out plan, out next, out reason,
+                    armory.Occupancy, armory.CanPrepare);
             }
             catch (Exception error) { plan?.Dispose(); reason = "Cargo preparation failed: " + error.Message; status = GoodsTransactionStatus.InvalidRequest; return false; }
-            return Finish(world, offline, plan, next, out result, ref status, ref reason);
+            return Finish(world, offline, plan, next, out result, ref status, ref reason, armory, current);
         }
         internal bool TryDiscard(NativeStorageState state, string owner, NativeStorageState.CargoLot expected, object world, bool offline,
             out NativeStorageState.CargoLot result, out GoodsTransactionStatus status, out string reason)
@@ -78,20 +80,30 @@ namespace APIShared.Economy
             return Finish(world, offline, plan, next, out result, ref status, ref reason);
         }
         private bool Finish(object world, bool offline, NativeStorageState.PreparedCargoChange plan, NativeStorageState.CargoLot next,
-            out NativeStorageState.CargoLot result, ref GoodsTransactionStatus status, ref string reason)
+            out NativeStorageState.CargoLot result, ref GoodsTransactionStatus status, ref string reason,
+            NativeStorageRuntime.ArmoryTransaction armory = default, NativeStorageProbe current = default)
         {
             result = default;
             if (status != GoodsTransactionStatus.AlreadyApplied && (status != GoodsTransactionStatus.Applied || plan == null))
             { plan?.Dispose(); if (status == GoodsTransactionStatus.Applied) status = GoodsTransactionStatus.InvalidRequest; return false; }
             bool admitted = false;
-            try { admitted = Context(world, offline, out reason) && (plan == null || plan.IsPrepared); }
-            catch (Exception error) { reason = "Cargo final admission failed: " + error.Message; }
+            NativeStorageRuntime.ArmoryTransaction.CommitLease publicationLease = default;
+            try
+            {
+                admitted = Context(world, offline, out reason) && (plan == null || plan.IsPrepared);
+                // A retained receipt has no publication plan. Its established context
+                // and identity checks never require newly available capacity.
+                if (admitted && plan != null && armory.IsElected)
+                    admitted = armory.ConfirmDestination(current, out reason) && plan.IsPrepared &&
+                        armory.TryAcquire(out publicationLease, out reason);
+            }
+            catch (Exception error) { admitted = false; reason = "Cargo final admission failed: " + error.Message; }
             if (!admitted)
             { plan?.Dispose(); status = GoodsTransactionStatus.InvalidRequest; if (reason.Length == 0) reason = "The cargo publication changed before commit."; return false; }
             // No backend, producer callback or allocation follows the first published effect.
             // Unexpected invariant failures propagate rather than pretending a partial effect
             // was an ordinary refusal. Process faults/asynchronous termination are excluded.
-            if (plan != null) using (plan) Publish(plan);
+            using (publicationLease) if (plan != null) using (plan) Publish(plan);
             result = next; reason = string.Empty; return true;
         }
         internal static void WarmCommitPath()

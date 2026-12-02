@@ -52,7 +52,8 @@ namespace APIShared.Economy
             if (!NativeStorageNativeRuntime.TryRead(destinationId, out NativeStorageProbe destination) ||
                 !destination.IsLive || destination.GlobalId != destinationGid || destination.Kind != good.Kind)
             { reason = "The selected destination is not this exact live storage."; return false; }
-            bool accepted = deliveries.TryDeliver(state, good.Key, world, destination, actor, out _, out reason);
+            var armory = ArmoryTransaction.Capture(this, world, StoragePool.Armory);
+            bool accepted = deliveries.TryDeliver(state, good.Key, world, destination, actor, out _, out reason, armory);
             if (accepted) PublishCapacityDemand(state.HasRows);
             return accepted;
         }
