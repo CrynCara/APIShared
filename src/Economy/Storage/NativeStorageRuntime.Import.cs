@@ -32,6 +32,7 @@ namespace APIShared.Economy
             {
                 if (generation <= importGeneration) return;
                 importGeneration = generation;
+                ReleasePrivateRestoresBefore(generation);
                 // Publish protection before revoking binding or releasing pending
                 // metadata. Every delayed empty-stock writer uses this same gate.
                 PublishCapacityDemand(true);
@@ -54,6 +55,8 @@ namespace APIShared.Economy
                 !StringComparer.Ordinal.Equals(owner, participant.OwnerGuid) ||
                 !ReferenceEquals(participant.Registry, criticalPreparedSource.Registry))
             { reason = "The exact owner participant must jointly enroll initialized protected storage."; return false; }
+            if (ReferenceEquals(Volatile.Read(ref privateArmoryCapacityOwner)?.Participant, participant))
+            { reason = "The elected private Armory participant must use its protected selection, not a legacy import."; return false; }
             if (load == null || load.Status != VersionedSaveLoadStatus.Restored || load.MissionSessionId <= 0 ||
                 load.MissionSessionId != MissionLifecycleService.ExecutingSessionId ||
                 !participant.TryGetPreparedOrigin(owner, load, out var origin, out reason))
@@ -159,6 +162,7 @@ namespace APIShared.Economy
                 foreach (var pending in pendingBefore) if (ReferenceEquals(pending, plan)) { found = true; break; }
                 if (!found) { reason = "The exact prepared import is not pending."; return false; }
             }
+            if (!ArmoryTransaction.TryCaptureImport(this, world, plan, out var armory, out reason)) return false;
             object publication = before.PublicationIdentity, cargoPublication = before.CargoPublicationIdentity;
             NativeStoragePreparedLoad prepared = preparedLoad;
             var observed = new Dictionary<int, NativeStorageProbe>();
@@ -177,7 +181,7 @@ namespace APIShared.Economy
                 }
                 if (!before.Reconcile(Probe, out var reconciled, out reason) || !ReferenceEquals(reconciled, before))
                 { reason = "Existing shared allocations require independent reconciliation before this import."; return false; }
-                if (!before.TryImport(owner, plan.Rows, plan.Lots, plan.Intent, Probe, out candidate, out reason)) return false;
+                if (!before.TryImport(owner, plan.Rows, plan.Lots, plan.Intent, Probe, out candidate, out reason, armory.Occupancy)) return false;
                 if (!ImportContext(plan, out object after, out NativeStorageState afterState, out reason) || !ReferenceEquals(world, after) || !ReferenceEquals(afterState, before) ||
                     !ReferenceEquals(preparedLoad, prepared) ||
                     !ReferenceEquals(publication, before.PublicationIdentity) || !ReferenceEquals(cargoPublication, before.CargoPublicationIdentity))
@@ -239,6 +243,7 @@ namespace APIShared.Economy
                     plan.Origin, criticalPreparedSource, plan.MissionSessionId, out var lease, out reason)) return false;
                 using (lease)
                 {
+                    if (!armory.ValidateInImportLease(out reason)) return false;
                     manufacturing?.PublishManaged();
                     state = candidate; completedImports = next; importWorld = world;
                     Volatile.Write(ref boundWorld, world); staged = null;

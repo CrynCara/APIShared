@@ -582,7 +582,7 @@ namespace APIShared.Savegames
             }
             byte[] loaded;
             VersionedSaveCriticalCapture frozen;
-            bool trackedCapture;
+            bool trackedCapture, retirementCapture;
             bool keep;
             List<KeyValuePair<string, byte[]>> unknown;
             lock (sync)
@@ -595,6 +595,8 @@ namespace APIShared.Savegames
                 frozen = slot.CriticalCapture;
                 trackedCapture = frozen == null && !keep && slot.CriticalSource != null && !slot.CriticalSource.WriterCohortJoined;
                 if (trackedCapture) slot.ActiveCriticalSourceCaptures++;
+                retirementCapture = slot.TrackStorageRetirementCaptures && frozen == null && !keep && slot.CriticalSource?.WriterCohortJoined != true;
+                if (retirementCapture) slot.ActiveStorageRetirementCaptures++;
             }
             if (frozen != null) return ServeCriticalRecord(slot, context, frozen, !freezing);
             if (!keep && slot.CriticalSource?.WriterCohortJoined == true)
@@ -617,6 +619,7 @@ namespace APIShared.Savegames
             finally
             {
                 if (trackedCapture) lock (sync) slot.ActiveCriticalSourceCaptures--;
+                if (retirementCapture) lock (sync) slot.ActiveStorageRetirementCaptures--;
             }
         }
 
@@ -750,13 +753,18 @@ namespace APIShared.Savegames
             internal VersionedSaveCriticalSource CriticalSource;
             internal VersionedSaveCriticalCapture CriticalCapture;
             internal int ActiveCriticalSourceCaptures;
+            // Process-lived opt-in for the closed retirement publisher only. Existing
+            // critical-source capture admission continues to use its original counter.
+            internal bool TrackStorageRetirementCaptures;
+            internal int ActiveStorageRetirementCaptures;
             internal byte[] LoadedBytes;
             internal bool KeepLoaded;
             internal List<KeyValuePair<string, byte[]>> Unknown;
 
             internal void ResetMission()
             {
-                PreparedOrigin?.Invalidate(); PreparedOrigin = null; CreatedWorldOrigin = null;
+                PreparedOrigin?.Invalidate(); PreparedOrigin = null;
+                CreatedWorldOrigin?.Invalidate(); CreatedWorldOrigin = null;
                 if (CriticalCapture != null)
                 {
                     CriticalCapture.Failed = true;

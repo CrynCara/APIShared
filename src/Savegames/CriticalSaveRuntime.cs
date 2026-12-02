@@ -37,8 +37,12 @@ namespace APIShared.Savegames
         }
 
         internal static bool TryConfirmCreatedWorld(string owner, CriticalSaveParticipant participant,
-            MissionContext context, out string reason)
+            MissionContext context, out string reason) => TryConfirmCreatedWorld(owner, participant, context, out _, out reason);
+
+        internal static bool TryConfirmCreatedWorld(string owner, CriticalSaveParticipant participant,
+            MissionContext context, out VersionedSaveCriticalCreatedWorldOrigin origin, out string reason)
         {
+            origin = null;
             if (participant == null || !string.Equals(owner, participant.OwnerGuid, StringComparison.Ordinal) ||
                 !ReferenceEquals(participant.Registry, VersionedSaveDataRuntime.CurrentRegistry))
             { reason = "The exact live owner-bound participant is required."; return false; }
@@ -56,7 +60,8 @@ namespace APIShared.Savegames
                     context.SessionId != (MissionLifecycleService.ActiveContext?.SessionId ?? 0) ||
                     WorkerProductionWorldSafety.IsFaulted)
                 { reason = "Only the exact current explicit single-player/editor-created world may confirm empty source state."; return false; }
-                return participant.Registry.TryAuthorizeCriticalCreatedWorld(participant.PreparedSource, world, context.SessionId, out reason);
+                return participant.Registry.TryAuthorizeCriticalCreatedWorld(participant.PreparedSource, world, context.SessionId,
+                    out origin, out reason);
             }
         }
 

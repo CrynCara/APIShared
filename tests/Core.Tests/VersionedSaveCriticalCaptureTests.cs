@@ -49,9 +49,9 @@ public partial class VersionedSaveDataTests
             Enrollment = enrollment;
         }
 
-        internal void Load(byte[] bytes = null)
+        internal void Load(byte[] bytes = null, long sessionId = 0)
         {
-            Extender.Registry.BeginLoad(VersionedSaveLoadSource.SaveGame, "loaded-source.sav");
+            Extender.Registry.BeginLoad(VersionedSaveLoadSource.SaveGame, "loaded-source.sav", sessionId);
             if (bytes != null) Mod.Load(bytes);
             Extender.Registry.PrepareLoad(); Extender.Registry.EndLoad();
             Assert.IsNull(OriginError);
@@ -888,6 +888,38 @@ public partial class VersionedSaveDataTests
     }
 
     [TestMethod]
+    public void CreatedOriginLivenessFollowsExactSlotReplacementAndUnload()
+    {
+        var extender = new FakeExtender();
+        var first = new CriticalSourceFixture("Critical.Writer.CreatedTokenFirst", extender);
+        var second = new CriticalSourceFixture("Critical.Writer.CreatedTokenSecond", extender);
+        var registry = extender.Registry;
+        Assert.IsTrue(registry.TryJoinCriticalWriterCohort(first.Enrollment, out string reason), reason);
+        Assert.IsTrue(registry.TryJoinCriticalWriterCohort(second.Enrollment, out reason), reason);
+        object priorWorld = new object(), nextWorld = new object();
+        Assert.IsTrue(registry.TryAuthorizeCriticalCreatedWorld(first.PreparedSource, priorWorld, 31, out var oldFirst, out reason), reason);
+        Assert.IsTrue(registry.TryAuthorizeCriticalCreatedWorld(second.PreparedSource, priorWorld, 31, out var oldSecond, out reason), reason);
+        Assert.IsTrue(oldFirst.IsCurrent && oldSecond.IsCurrent);
+        long generation = registry.CurrentGeneration;
+
+        Assert.IsTrue(registry.TryAuthorizeCriticalCreatedWorld(first.PreparedSource, nextWorld, 32, out var nextFirst, out reason), reason);
+        Assert.AreEqual(generation, registry.CurrentGeneration);
+        Assert.IsFalse(oldFirst.IsCurrent);
+        Assert.IsTrue(oldSecond.IsCurrent && nextFirst.IsCurrent);
+        Assert.IsFalse(registry.TryAcquireCriticalWorldPublication(first.PreparedSource, null, nextFirst,
+            nextWorld, 32, out _, out _), "A retained peer in the older world cannot join the new pair.");
+        Assert.IsTrue(registry.TryAuthorizeCriticalCreatedWorld(second.PreparedSource, nextWorld, 32, out var nextSecond, out reason), reason);
+        Assert.IsFalse(oldSecond.IsCurrent);
+        Assert.IsTrue(registry.TryAcquireCriticalWorldPublication(first.PreparedSource, null, nextFirst,
+            nextWorld, 32, out var lease, out reason), reason);
+        lease.Dispose();
+
+        registry.Unload();
+        Assert.AreNotEqual(generation, registry.CurrentGeneration);
+        Assert.IsFalse(nextFirst.IsCurrent || nextSecond.IsCurrent);
+    }
+
+    [TestMethod]
     public void CriticalCreatedWorldCannotBorrowAnotherParticipantsArchiveOrigin()
     {
         var extender = new FakeExtender();
@@ -1696,12 +1728,139 @@ public partial class VersionedSaveDataTests
     [TestMethod]
     [DataRow(false)]
     [DataRow(true)]
-    public void CriticalImportCommitLeaseBlocksGenerationReplacementUntilPublicationFinishes(bool worldPublication)
+    public void StorageRetirementCommitAcceptsOnlyItsCompletedIdleOrdinarySource(bool absent)
+    {
+        var extender = new FakeExtender();
+        VersionedSavePreparedSource source = null;
+        VersionedSavePreparedOrigin origin = null;
+        object world = new object();
+        bool preparedRefused = false, loadedRefused = false, captureRefused = false, captureOriginStillValid = false;
+        var registration = new VersionedSaveDataRegistration("owner", "Storage.Retirement.Ordinary", 2, 2, new[] { "value" }, writer =>
+        {
+            bool accepted = extender.Registry.TryAcquireStorageRetirementCommit(source, origin, world, 77, false, out var nested, out _);
+            nested?.Dispose(); captureRefused = !accepted;
+            captureOriginStillValid = source.TryValidateCompleted(origin, out _);
+            writer.Write("value", new byte[] { 9 }); return true;
+        }, ignored =>
+        {
+            bool accepted = extender.Registry.TryAcquireStorageRetirementCommit(source, origin, world, 77, false, out var nested, out _);
+            nested?.Dispose(); loadedRefused = !accepted;
+        });
+        registration.Scope = VersionedSaveScope.SaveGamesAndMaps;
+        registration.SimulationRelevant = true;
+        registration.Prepared = load =>
+        {
+            Assert.IsTrue(source.TryGetCurrent(load, out origin, out string reason), reason);
+            bool accepted = extender.Registry.TryAcquireStorageRetirementCommit(source, origin, world, 77, false, out var nested, out _);
+            nested?.Dispose(); preparedRefused = !accepted;
+        };
+        var mod = extender.Register(registration);
+        Assert.IsTrue(extender.Registry.TryTrackPreparedSource("owner", mod.Handle, out source, out string detail), detail);
+        Assert.IsFalse(extender.Registry.TryTrackStorageRetirementCaptures(null, out _));
+        Assert.IsTrue(extender.Registry.TryTrackStorageRetirementCaptures(source, out detail), detail);
+        extender.Registry.BeginLoad(VersionedSaveLoadSource.SaveGame, "ordinary.sav", 77);
+        if (!absent) mod.Load(SaveWith(2, 2, new[] { "value" }, new() { ["value"] = new byte[] { 1 } }));
+        extender.Registry.PrepareLoad();
+        Refuse(source, origin, world, 77);
+        extender.Registry.EndLoad();
+        Assert.IsTrue(preparedRefused); Assert.IsTrue(loadedRefused);
+        Assert.IsNotNull(origin);
+        Assert.AreEqual(absent ? VersionedSaveLoadStatus.NoRecord : VersionedSaveLoadStatus.Restored, origin.Status);
+        Assert.IsFalse(extender.Registry.HasCriticalWriterDemand, "Tracking reader-2 origins must not enroll a protected writer.");
+
+        Assert.IsTrue(extender.Registry.TryAcquireStorageRetirementCommit(source, origin, world, 77, false, out var lease, out detail), detail);
+        lease.Dispose(); lease.Dispose();
+        Refuse(source, origin, null, 77);
+        Refuse(source, origin, world, 0);
+        Refuse(source, origin, world, 78);
+        Refuse(null, origin, world, 77);
+        Refuse(source, null, world, 77);
+        Refuse(new VersionedSavePreparedSource(extender.Registry, mod.Handle, source.Scope, 2, 2), origin, world, 77);
+        Refuse(source, new VersionedSavePreparedOrigin(source, origin.Generation, origin.Status, origin.LoadSource, null), world, 77);
+        Refuse(source, origin, world, 77, true);
+
+        var atomic = extender.Registry.BeginAtomicSave(CriticalLogicalContext);
+        try { Refuse(source, origin, world, 77); }
+        finally { extender.Registry.EndAtomicSave(atomic); }
+        using (VersionedSaveFactoryFrame.BeginOwnedPreparation(_ => throw new InvalidOperationException("No capture requested.")))
+            Refuse(source, origin, world, 77);
+        Assert.IsNotNull(extender.Save(mod));
+        Assert.IsTrue(captureRefused, "The actual ordinary SaveCore capture must exclude reentrant retirement without critical enrollment.");
+        Assert.IsTrue(captureOriginStillValid, "The retirement opt-in must not change ordinary completed-origin validation during capture.");
+        Assert.IsTrue(extender.Registry.TryAcquireStorageRetirementCommit(source, origin, world, 77, false, out lease, out detail), detail);
+        lease.Dispose();
+        extender.Registry.Unload();
+        Refuse(source, origin, world, 77);
+        Assert.IsFalse(extender.Registry.TryTrackStorageRetirementCaptures(source, out _), "A later world cannot add retirement capture tracking.");
+
+        void Refuse(VersionedSavePreparedSource candidate, VersionedSavePreparedOrigin retained, object currentWorld,
+            long session, bool protectedSource = false)
+        {
+            bool accepted = extender.Registry.TryAcquireStorageRetirementCommit(candidate, retained, currentWorld, session,
+                protectedSource, out var rejected, out _);
+            rejected?.Dispose(); Assert.IsFalse(accepted); Assert.IsNull(rejected);
+        }
+    }
+
+    [TestMethod]
+    public void StorageRetirementCommitPreservesTheProtectedCohortAndFrozenSourceGuards()
+    {
+        var fixture = new CriticalSourceFixture("Storage.Retirement.Cohort");
+        var partner = new CriticalSourceFixture("Storage.Retirement.Partner", fixture.Extender);
+        Assert.IsTrue(fixture.Extender.Registry.TryJoinCriticalWriterCohort(fixture.Enrollment, out string reason), reason);
+        Assert.IsTrue(fixture.Extender.Registry.TryJoinCriticalWriterCohort(partner.Enrollment, out reason), reason);
+        Assert.IsTrue(fixture.Extender.Registry.TryTrackStorageRetirementCaptures(fixture.PreparedSource, out reason), reason);
+        fixture.Load(sessionId: 77);
+        var world = new object();
+        Assert.IsTrue(fixture.Extender.Registry.TryAcquireStorageRetirementCommit(fixture.PreparedSource, fixture.Origin,
+            world, 77, true, out var lease, out reason), reason);
+        lease.Dispose();
+        FaultCriticalPreparedSession(fixture.Extender.Registry, partner.Mod.Handle, 78);
+        foreach (bool protectedSource in new[] { false, true })
+        {
+            bool accepted = fixture.Extender.Registry.TryAcquireStorageRetirementCommit(fixture.PreparedSource, fixture.Origin,
+                world, 77, protectedSource, out var rejected, out _);
+            rejected?.Dispose(); Assert.IsFalse(accepted); Assert.IsNull(rejected);
+        }
+
+        var ordinary = new CriticalSourceFixture("Storage.Retirement.Frozen");
+        Assert.IsTrue(ordinary.Extender.Registry.TryTrackStorageRetirementCaptures(ordinary.PreparedSource, out reason), reason);
+        ordinary.Load(sessionId: 77);
+        Assert.IsTrue(ordinary.Freeze(out var frozen, out reason), reason);
+        try
+        {
+            bool accepted = ordinary.Extender.Registry.TryAcquireStorageRetirementCommit(ordinary.PreparedSource, ordinary.Origin,
+                world, 77, false, out var rejected, out _);
+            rejected?.Dispose(); Assert.IsFalse(accepted); Assert.IsNull(rejected);
+        }
+        finally { frozen.Dispose(); }
+        Assert.IsTrue(ordinary.Extender.Registry.TryAcquireStorageRetirementCommit(ordinary.PreparedSource, ordinary.Origin,
+            world, 77, false, out lease, out reason), reason);
+        lease.Dispose();
+
+        var untracked = new CriticalSourceFixture("Storage.Retirement.Untracked");
+        untracked.Load(sessionId: 77);
+        bool untrackedAccepted = untracked.Extender.Registry.TryAcquireStorageRetirementCommit(untracked.PreparedSource, untracked.Origin,
+            world, 77, false, out var untrackedLease, out _);
+        untrackedLease?.Dispose(); Assert.IsFalse(untrackedAccepted); Assert.IsNull(untrackedLease);
+        Assert.IsFalse(untracked.Extender.Registry.TryTrackStorageRetirementCaptures(untracked.PreparedSource, out _));
+    }
+
+    [TestMethod]
+    [DataRow(false, false)]
+    [DataRow(true, false)]
+    [DataRow(false, true)]
+    public void CriticalImportCommitLeaseBlocksGenerationReplacementUntilPublicationFinishes(bool worldPublication, bool storageRetirement)
     {
         var fixture = new CriticalParticipantFixture("atomic.import.owner", "Participant.AtomicImport");
         var storage = new CriticalSourceFixture("framework.atomic.storage", fixture.Extender);
-        fixture.Enroll(CriticalParticipantOptions(true));
-        Assert.IsTrue(fixture.Extender.Registry.TryJoinNativeStorageCriticalSource(storage.Enrollment, out string reason), reason);
+        string reason;
+        if (!storageRetirement)
+        {
+            fixture.Enroll(CriticalParticipantOptions(true));
+            Assert.IsTrue(fixture.Extender.Registry.TryJoinNativeStorageCriticalSource(storage.Enrollment, out reason), reason);
+        }
+        else Assert.IsTrue(fixture.Extender.Registry.TryTrackStorageRetirementCaptures(storage.PreparedSource, out reason), reason);
         var started = new ManualResetEvent(false);
         var notified = new ManualResetEvent(false);
         var finished = new ManualResetEvent(false);
@@ -1713,13 +1872,16 @@ public partial class VersionedSaveDataTests
             if (Interlocked.Increment(ref notifications) > 1) notified.Set();
         }, out reason), reason);
         fixture.LoadAbsent();
-        VersionedSavePreparedOrigin previous = fixture.Origin;
+        var source = storageRetirement ? storage.PreparedSource : fixture.Participant.PreparedSource;
+        VersionedSavePreparedOrigin previous = storageRetirement ? storage.Origin : fixture.Origin;
         Assert.IsNotNull(previous); Assert.AreEqual(1, Volatile.Read(ref notifications));
         long originalGeneration = Interlocked.Read(ref observedGeneration);
         object world = new object();
-        long replacementSession = worldPublication ? 77 : 78;
+        long replacementSession = worldPublication || storageRetirement ? 77 : 78;
         CriticalImportCommitLease lease;
-        bool acquired = worldPublication
+        bool acquired = storageRetirement
+            ? fixture.Extender.Registry.TryAcquireStorageRetirementCommit(source, previous, world, 77, false, out lease, out reason)
+            : worldPublication
             ? fixture.Extender.Registry.TryAcquireCriticalWorldPublication(fixture.Participant.PreparedSource,
                 previous, null, world, 77, out lease, out reason)
             : fixture.Extender.Registry.TryAcquireCriticalImportCommit(fixture.Participant.PreparedSource,
@@ -1763,9 +1925,11 @@ public partial class VersionedSaveDataTests
         Assert.IsTrue(joined); Assert.IsNull(workerFailure);
         Assert.AreEqual(2, Volatile.Read(ref notifications));
         Assert.IsTrue(Interlocked.Read(ref observedGeneration) > originalGeneration);
-        Assert.IsFalse(fixture.Participant.PreparedSource.TryValidateCompleted(previous, out _));
+        Assert.IsFalse(source.TryValidateCompleted(previous, out _));
         CriticalImportCommitLease stale, current;
-        bool staleAccepted = worldPublication
+        bool staleAccepted = storageRetirement
+            ? fixture.Extender.Registry.TryAcquireStorageRetirementCommit(source, previous, world, replacementSession, false, out stale, out _)
+            : worldPublication
             ? fixture.Extender.Registry.TryAcquireCriticalWorldPublication(fixture.Participant.PreparedSource,
                 previous, null, world, replacementSession, out stale, out _)
             : fixture.Extender.Registry.TryAcquireCriticalImportCommit(fixture.Participant.PreparedSource,
@@ -1790,7 +1954,9 @@ public partial class VersionedSaveDataTests
         }
         // The world-publication row reuses mission 77 deliberately. Only the actual
         // replacement origin may publish; an equal session cannot revive the old token.
-        bool currentAccepted = worldPublication
+        bool currentAccepted = storageRetirement
+            ? fixture.Extender.Registry.TryAcquireStorageRetirementCommit(source, storage.Origin, world, replacementSession, false, out current, out reason)
+            : worldPublication
             ? fixture.Extender.Registry.TryAcquireCriticalWorldPublication(fixture.Participant.PreparedSource,
                 fixture.Origin, null, world, replacementSession, out current, out reason)
             : fixture.Extender.Registry.TryAcquireCriticalImportCommit(fixture.Participant.PreparedSource,

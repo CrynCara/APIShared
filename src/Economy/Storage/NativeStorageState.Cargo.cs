@@ -136,13 +136,16 @@ namespace APIShared.Economy
             reason = string.Empty; return GoodsTransactionStatus.Applied;
         }
         internal GoodsTransactionStatus PrepareDepositCargo(CargoLot expected, NativeStorageProbe destination, int quantity,
-            out PreparedCargoChange prepared, out CargoLot result, out string reason)
+            out PreparedCargoChange prepared, out CargoLot result, out string reason,
+            NativeStoragePrivateArmoryOccupancy privateOccupancy = null, bool armoryReady = true)
         {
             prepared = null; result = default;
             if (!CargoCanPrepare(out reason)) return GoodsTransactionStatus.InvalidRequest;
             GoodsTransactionStatus status = CheckCargoCheckpoint(expected, CargoReceiptKind.Deposit, quantity, destination, out CargoLot current, out reason);
             if (status == GoodsTransactionStatus.AlreadyApplied) { result = current; return status; }
             if (status != GoodsTransactionStatus.Applied) return status;
+            if (!armoryReady)
+                return Reject(GoodsTransactionStatus.InvalidRequest, "The elected private Armory selection is unavailable.", out reason);
             if (!destination.IsLive || destination.Kind != current.Kind || destination.PlayerId != current.Player)
                 return Reject(GoodsTransactionStatus.InvalidRequest, "The live storage pool/player does not match this production lot.", out reason);
             long last = GetLastSequence(current.Good.OwnerGuid);
@@ -152,7 +155,7 @@ namespace APIShared.Economy
                 new CargoReceipt(CargoReceiptKind.Deposit, current.Remaining, quantity, destination));
             next.Lots[new CargoKey(current.Good.OwnerGuid, current.Sequence)] = result;
             byte[] intent = CargoIntent(current, destination, quantity);
-            status = PreparePhysicalChange(current.Good, last + 1, destination, quantity, intent, out PreparedExchange physical, out reason);
+            status = PreparePhysicalChange(current.Good, last + 1, destination, quantity, intent, out PreparedExchange physical, out reason, privateOccupancy);
             if (status != GoodsTransactionStatus.Applied || physical == null) { physical?.Dispose(); result = default; return status; }
             try { prepared = new PreparedCargoChange(this, cargo, next, physical); activeCargoPlan = prepared; physical = null; }
             finally { physical?.Dispose(); }

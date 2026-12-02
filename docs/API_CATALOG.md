@@ -38,6 +38,13 @@ Consumer migration remains separate. See
 `NativeStoredGood.TryGetQuantity` reads one registered good in an exact observed
 store under the existing [protected read contract](NATIVE_STORAGE.md#read-one-good-in-one-store).
 
+`NativeStorageClient.TryRegisterRetirement` declares one owner's saved good at
+startup without an active-good registration or capacity installation. Its handle
+prepares and commits an immutable per-building drain in a matching SP/editor load;
+private-ledger and joint-save acceptance remain the consumer's responsibility.
+See [saved-good retirement](NATIVE_STORAGE.md#retire-one-saved-good) and
+[protected private restore](NATIVE_STORAGE.md#restore-private-ownership-from-a-retired-checkpoint).
+
 `NativeStorageClient.TryPrepareImport` and `TryCommitImport` support bounded typed
 cold migration of an enrolled owner's physical allocations and final cargo. A
 successful prepared plan keeps shared publication passive until every matching
@@ -148,7 +155,9 @@ See [troop-command observation](THIRD_PARTY_GUIDE.md#troop-command-observation).
 `ModApiClient.CriticalSaves` enrolls an owner-matching versioned record in the shared
 SP/editor protected writer, with private prepare/release state and original-record
 protection observations. Acquisition is dormant; enrollment is explicit and
-process-lived. See [startup, prerequisites and limits](SAVE_DATA.md#opt-in-protected-save-participants)
+process-lived. Participants requiring NativeStorage can read the exact frozen
+or original protected companion fingerprint. See
+[startup, prerequisites and limits](SAVE_DATA.md#opt-in-protected-save-participants)
 and the [compiled example](../examples/ThirdPartyMod/SaveDataExample.cs).
 
 ## Managed save calls
@@ -331,7 +340,7 @@ Rounded fear coefficients and fixed contributions per signed level use [`Economy
 
 | Area / entry | Purpose and availability | Thread, ownership and lifetime |
 |---|---|---|
-| `TryGetMissionLifecycle` | Managed initialization checkpoints, completed mission start/end and current context; startup member check | Register on Unity thread; publisher-thread notifications; no guaranteed observer sort; late start replay only; process lifetime |
+| `TryGetMissionLifecycle` | Managed initialization checkpoints, completed mission start/end and current context, including orderly Unity quit; startup member check ([guide](MISSION_LIFECYCLE.md)) | Register on Unity thread; publisher-thread notifications; no guaranteed observer sort; late start replay only; process lifetime |
 | `ModApiClient.TryGetNativeWorldReads` | Coherent managed-ready metadata for the current native world; [read workflow and limits](MISSION_LIFECYCLE.md#acquire-protected-native-world-reads) | Caller holds the validated actual engine monitor; known-mode immutable value; retained world reads return fresh metadata; point-in-time observation grants no mutation or pointer lifetime authority |
 | `ModApiClient.TryGetMissionPlayStateReadiness` | First fresh PlayState after managed mission Start, without a loading/pause timeout; see [guide](THIRD_PARTY_GUIDE.md#current-mission-playstate-readiness) | Unity callbacks and ready replay; immutable session receipt; end/replacement invalidates Current; no HUD/identity/authority guarantee |
 | `ModApiClient.TryGetCoopAiStartImport` | Single owner of Vanilla's Coop Trail default-castle upload: imports provider plans (standard/community/historical castles or explicit candidates, optional custom AIC) per AI slot; startup member check ([guide](THIRD_PARTY_GUIDE.md#coop-trail-ai-start-import)) | Register on Unity thread; providers run once per Coop start attempt inside the native multiplayer initialization; contradicting plans abort the attempt; Vanilla unchanged without plans; process lifetime. The same object implements `ICoopAiStartPreviewCapability` for start-button checks; plans may confirm fewer candidates than they list (`ConfirmedCandidateCount`) |
@@ -443,6 +452,8 @@ Member-level documentation is also shipped as `APIShared.xml` beside the DLL.
 |---|---|---|---|
 | Client and readiness | [ModApiClient](../src/Core/ModApiClient.cs), [core contracts](../src/Core/Contracts.cs) | [ApiSharedRuntime](../src/Core/ApiSharedRuntime.cs) | [Plugin](../examples/ThirdPartyMod/ExamplePlugin.cs) |
 | External production cargo | [Cargo snapshots and methods](../src/Economy/Storage/NativeStorageCargo.Contracts.cs) | [Closed cargo engine](../src/Economy/Storage/NativeStorageCargoEngine.cs), [world state](../src/Economy/Storage/NativeStorageState.Cargo.cs), [prepared load](../src/Economy/Storage/NativeStoragePreparedLoad.cs) | [Cargo and custody](../examples/ThirdPartyMod/ExternalCargoExample.cs) |
+| Saved-good retirement | [Owner handle and immutable plan](../src/Economy/Storage/NativeStorageRetirement.Contracts.cs) | [Retirement owner](../src/Economy/Storage/NativeStorageRuntime.Retirement.cs), [state transform](../src/Economy/Storage/NativeStorageState.Retirement.cs) | [Alternative storage startup](../examples/ThirdPartyMod/NativeStorageExample.cs) |
+| Retired private state | [Prepared restore token](../src/Economy/Storage/NativeStorageRetirement.Contracts.cs) | [Generation-bound publication](../src/Economy/Storage/NativeStorageRuntime.PrivateRestore.cs) | [Protected archive workflow](NATIVE_STORAGE.md#restore-private-ownership-from-a-retired-checkpoint) |
 | Mission notifications | [Mission contracts](../src/Missions/MissionLifecycleContracts.cs) | [Capability](../src/Missions/MissionLifecycleService.cs), [relay](../src/Missions/Internal/MissionEventRelay.cs) | [Mission observer](../examples/ThirdPartyMod/MissionExample.cs) |
 | Protected native-world observations | [Read contracts](../src/Missions/NativeWorldReadContracts.cs), [guide](MISSION_LIFECYCLE.md) | [Reader](../src/Missions/NativeWorldReadReader.cs), existing mission owner | [Mission observer](../examples/ThirdPartyMod/MissionExample.cs) |
 | Lobby observations | [Lobby contracts](../src/Lobby/LobbyStateContracts.cs) | [Capability](../src/Lobby/LobbyStateService.cs) | â€” |
@@ -1012,7 +1023,8 @@ migration steps upgrade older records, entries the current version does not know
 back unchanged, and too-new, unrecognized or unmigratable data is kept byte for byte. The load
 callback runs once per archive load with a documented status, including `NoRecord`. Records
 declared `SimulationRelevant` are compared across players before a multiplayer save loads.
-Usage, the record-version migration policy, the comparison boundary, limits and
+`VersionedSaveWriter.UseVersion` selects a compatible envelope version and reader floor
+for one capture. Usage, the record-version migration policy, the comparison boundary, limits and
 implementation are in [Save data](SAVE_DATA.md).
 The readonly `VersionedSaveLoad.MissionSessionId` associates synchronous archive
 callbacks with queued lifecycle notifications; see the [association contract](SAVE_DATA.md#associating-archive-callbacks-with-a-mission-attempt).
@@ -1086,6 +1098,18 @@ record is appended: the 91 soldier catalog sources and melee kill cues. `SoundSo
 carries the acting unit's game ID, GlobalId and type, the killed victim for kill cues, and
 `TryReplaceSound`. Use it for exact-unit cue changes instead of detouring 0x2960.
 See [native source events](AUDIO.md#native-source-events).
+
+### Pain playback
+
+Select `SoundSituation.MeleePain` to observe ordinary nonfatal melee vocals
+before the Unity playback call. Availability depends on validation of the
+original native producer. The normal playback veto supports a consumer's
+volume or rate policy without changing simulation or adding a hook.
+See [the playback contract](AUDIO.md#melee-pain-playback).
+
+`SoundSituation.ProjectilePain` selects ordinary projectile vocals from a
+verified living victim. It preserves fatal reactions and has its own
+[availability and attribution contract](AUDIO.md#projectile-pain-playback).
 
 ### Audio source selections
 

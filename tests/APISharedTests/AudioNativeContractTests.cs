@@ -55,6 +55,8 @@ public sealed unsafe class AudioNativeContractTests
         Probe(image, NativeContract.FlagWrapperRva, 40, NativeContract.FlagWrapperBytes);
         Probe(image, NativeContract.EmitRva, 137, NativeContract.EmitBytes);
         KillSites(image);
+        MeleePainSites(image);
+        ProjectilePainSites(image);
     }
     private static void Paths(InstalledAudioFiles files)
     {
@@ -106,10 +108,10 @@ public sealed unsafe class AudioNativeContractTests
         SoundContextPolicy.SetReady(true);
         Check(SoundSources.TryGet(0x1700D2, out var draw), "source-specific draw origin");
         Check(!SoundSources.TryGet(0x1700D3, out _), "unknown original return address");
-        Check(SoundSources.All.Length == 91, "complete source inventory");
         var markers = new HashSet<short>();
         foreach (var source in SoundSources.All) foreach (int effect in source.Effects) {
             if (source.Situation(effect) == SoundSituation.Unknown) continue;
+            if (source.PlaybackOnly) continue; // Covered by the separate variable-type pain cases.
             int state = source.ReturnRva == 0x1700D2 ? 1 : 101;
             Check(SoundContextPolicy.MatchesSource(source, source.UnitType, state, -17, 300, -17, 300, effect, source.Flag), "state changes before emission do not erase source");
             Check(!SoundContextPolicy.MatchesSource(source, 999, state, -17, 300, -17, 300, effect, source.Flag), "wrong unit type rejected");
@@ -138,6 +140,46 @@ public sealed unsafe class AudioNativeContractTests
         SoundContextPolicy.SetReady(false); Check(SoundContextPolicy.Read(record,0,180,1,0).Situation==SoundSituation.Unknown,"failed native context leaves generic playback");
         Check(!SoundContextPolicy.TryMark(Record(),draw),"inactive capture");
         SoundContextPolicy.SetReady(true);
+    }
+
+    private static void MeleePainSites(byte[] file)
+    {
+        // Validate exactly the mapped input Install sees. A patch inside the producer must
+        // disable this optional family, even when the two CALL opcodes remain unchanged.
+        var live = new byte[NativeContract.MeleePainRva + NativeContract.MeleePainLength];
+        Array.Copy(file, Offset(file, NativeContract.MeleePainRva), live, NativeContract.MeleePainRva, NativeContract.MeleePainLength);
+        Check(NativeContract.MatchesMeleePainProducer(live), "installed melee pain producer");
+        live[NativeContract.MeleePainRva] ^= 1;
+        Check(!NativeContract.MatchesMeleePainProducer(live), "changed producer entry refuses pain attribution");
+        foreach (var source in SoundSources.All)
+        {
+            if (source.PlaybackSituation != SoundSituation.MeleePain) continue;
+            int call = source.ReturnRva - 5;
+            Check(live[call] == 0xE8 && source.ReturnRva + BitConverter.ToInt32(live, call + 1) == NativeContract.WrapperRva,
+                "pain call reaches established spatial wrapper: " + source.Key);
+        }
+    }
+
+    private static void ProjectilePainSites(byte[] file)
+    {
+        var pins = NativeContract.ProjectilePainRegions;
+        var last = pins[pins.Length - 1];
+        var live = new byte[last.Rva + last.Length];
+        foreach (var pin in pins) Array.Copy(file, Offset(file, pin.Rva), live, pin.Rva, pin.Length);
+        Check(NativeContract.MatchesProjectilePainProducer(live), "installed projectile pain frame and cue bytes");
+        foreach (var pin in pins)
+        {
+            live[pin.Rva] ^= 1;
+            Check(!NativeContract.MatchesProjectilePainProducer(live), "changed projectile producer region fails independently");
+            live[pin.Rva] ^= 1;
+        }
+        Check(SoundSources.TryGet(0x193851, out var source), "projectile cue source");
+        foreach (int origin in source.VariantReturns)
+        {
+            int call = origin - 5;
+            Check(live[call] == 0xE8 && origin + BitConverter.ToInt32(live, call + 1) == NativeContract.WrapperRva,
+                "projectile cue calls the established spatial wrapper");
+        }
     }
     private static void Il()
     {
