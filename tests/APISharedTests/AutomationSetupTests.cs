@@ -90,5 +90,98 @@ namespace APISharedTests
             using(var iterator=old.GetEnumerator())Assert.ThrowsExactly<ArgumentException>(()=>iterator.MoveNext());
             using(var iterator=added.GetEnumerator())Assert.ThrowsExactly<ArgumentException>(()=>iterator.MoveNext());
         }
+
+        [TestMethod]
+        public void SpectatorOverloadRetainsDeferredArgumentValidationInBothModes()
+        {
+            var run=(AutomationRun)System.Runtime.Serialization.FormatterServices.GetUninitializedObject(typeof(AutomationRun));
+            foreach(bool spectator in new[]{false,true})
+            {
+                var iterators=new[]{
+                    run.StartSkirmish(null,new[]{AILords.SK_RAT},null,null,spectator),
+                    run.StartSkirmish("map",new AILords[0],null,null,spectator),
+                    run.StartSkirmish("map",new[]{AILords.SK_RAT},-1,null,spectator)};
+                using(var iterator=iterators[0].GetEnumerator())Assert.ThrowsExactly<ArgumentException>(()=>iterator.MoveNext());
+                using(var iterator=iterators[1].GetEnumerator())Assert.ThrowsExactly<ArgumentException>(()=>iterator.MoveNext());
+                using(var iterator=iterators[2].GetEnumerator())Assert.ThrowsExactly<ArgumentOutOfRangeException>(()=>iterator.MoveNext());
+            }
+        }
+
+        [TestMethod]
+        public void SpectatorModeIsEnabledOnceAndTheSameLobbyMustAcceptIt()
+        {
+            var lobby=new object();int enables=0;
+            Assert.AreSame(lobby,AutomationRun.EnterSpectatorMode(lobby,l=>{Assert.AreSame(lobby,l);enables++;},
+                ()=>lobby,()=>{Assert.Fail("An accepted lobby needs no description.");return null;}));
+            Assert.AreEqual(1,enables);
+        }
+
+        [TestMethod]
+        public void RefusedOrReplacedSpectatorLobbyFailsWithTheGameState()
+        {
+            var lobby=new object();
+            foreach(Func<object> accepted in new Func<object>[]{()=>null,()=>new object()})
+            {
+                int enables=0;
+                var error=Assert.ThrowsExactly<InvalidOperationException>(()=>AutomationRun.EnterSpectatorMode(lobby,
+                    _=>enables++,accepted,()=>"spectator flag=False, human rows=1"));
+                StringAssert.Contains(error.Message,"refused spectator mode");
+                StringAssert.Contains(error.Message,"human rows=1");
+                Assert.AreEqual(1,enables,"The option is pressed exactly once; there is no retry.");
+            }
+        }
+
+        [TestMethod]
+        public void SpectatorStartRequiresASpectatorPlayState()
+        {
+            AutomationRun.RequireSpectatorStart(1);
+            StringAssert.Contains(Assert.ThrowsExactly<InvalidOperationException>(()=>AutomationRun.RequireSpectatorStart(0)).Message,
+                "without spectator mode");
+            StringAssert.Contains(Assert.ThrowsExactly<InvalidOperationException>(()=>AutomationRun.RequireSpectatorStart(null)).Message,
+                "unavailable");
+        }
+
+        [TestMethod]
+        public void SpectatorWaitsForAPopulatedHumanRowLikeVanillasSearch()
+        {
+            var humans=new HashSet<int>{3};
+            Func<int,bool> isHuman=humans.Contains;
+            Assert.IsFalse(AutomationRun.HasKickableHumanRow(new int?[8],isHuman),"Unpopulated rows kick nobody.");
+            Assert.IsFalse(AutomationRun.HasKickableHumanRow(new int?[0],isHuman));
+            Assert.IsFalse(AutomationRun.HasKickableHumanRow(new int?[]{1,2,null,0,9,-1,4,5},isHuman),"Only AI or invalid rows.");
+            Assert.IsTrue(AutomationRun.HasKickableHumanRow(new int?[]{null,1,3},isHuman));
+            Assert.IsFalse(AutomationRun.HasKickableHumanRow(new int?[]{1,2,4,5,6,7,8,2,3},isHuman),"Vanilla searches only the first eight rows.");
+        }
+
+        [TestMethod]
+        public void FailingSpectatorOptionIsWrappedWithContextAndInnerException()
+        {
+            var inner=new NullReferenceException("rows");int accepts=0;
+            var error=Assert.ThrowsExactly<InvalidOperationException>(()=>AutomationRun.EnterSpectatorMode(new object(),
+                _=>throw inner,()=>{accepts++;return null;},()=>"spectator flag=False, human rows=1"));
+            Assert.AreSame(inner,error.InnerException);
+            StringAssert.Contains(error.Message,"EnableSpectatorMode");
+            StringAssert.Contains(error.Message,"human rows=1");
+            Assert.AreEqual(0,accepts,"A failed option is not treated as accepted.");
+            var described=Assert.ThrowsExactly<InvalidOperationException>(()=>AutomationRun.EnterSpectatorMode(new object(),
+                _=>throw inner,()=>null,()=>throw new InvalidCastException()));
+            Assert.AreSame(inner,described.InnerException);
+            StringAssert.Contains(described.Message,"state unavailable");
+        }
+
+        [TestMethod]
+        public void MissingPeaceTimeNamesSpectatorModeOnlyInSpectatorRuns()
+        {
+            Assert.AreEqual("Peace time is not offered by this lobby.",AutomationRun.PeaceTimeNotOffered(false));
+            StringAssert.Contains(AutomationRun.PeaceTimeNotOffered(true),"spectator mode may be the cause");
+        }
+
+        [TestMethod]
+        public void InstalledLobbyExposesThePlayerRowsTheSpectatorWaitReads()
+        {
+            var field=typeof(CrusaderDE.FRONT_Multiplayer).GetField("playerRows",System.Reflection.BindingFlags.Instance|System.Reflection.BindingFlags.NonPublic);
+            Assert.AreEqual(typeof(CrusaderDE.FRONT_Multiplayer.PlayerRow[]),field?.FieldType);
+            Assert.AreEqual(typeof(int),typeof(CrusaderDE.FRONT_Multiplayer.PlayerRow).GetField("playerID")?.FieldType);
+        }
     }
 }

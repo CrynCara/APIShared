@@ -1017,6 +1017,36 @@ Script Extender hooks beneath the broker on `SetBodySprite` and `setTileColour` 
 Extender update. A BepInEx update that changes MonoMod.RuntimeDetour's private `Detour._DetourMap`
 makes the detour count unknown: on Mono every site whose entry is already hooked (`SetBodySprite`
 and `setTileColour` under Script Extender) is then refused until the guard is updated.
+
+## Automation sprite probes and spectator Skirmish start
+
+The [in-game test automation](docs/THIRD_PARTY_GUIDE.md#in-game-test-automation) helpers
+install no hooks and use no native address. They read managed Assembly-CSharp state, partly
+through private members resolved by name. A missing or retyped member makes the helper return
+false with a reason (sprite probes) or fail the step (spectator start); runtime tests in
+[AutomationSpriteProbeTests](tests/APISharedTests/AutomationSpriteProbeTests.cs) and
+[AutomationSetupTests](tests/APISharedTests/AutomationSetupTests.cs) check the installed types.
+
+| Member | Used by |
+|---|---|
+| private `spriteLoader.gmSprites`, `gmAltSprites` (`Sprite[][]`) | Vanilla slot search ([GameDrawnSpriteScene](src/Automation/GameDrawnSpriteScene.cs)) |
+| private `spriteLoader.spriteToFileMatch` (`Dictionary<string, string>`), public `spritesLoaded` | The game's own sprite set |
+| private `GameMap.chimps` (`Dictionary<int, Chimp>`), public `Chimp.sprRenderer` | Unit body sprite |
+| public `GameMap.mapGameTileToTilemapCoord`, `getMapTile`, `GameMapTile.tilemapRef` | Tile cell lookup |
+| private `FRONT_Multiplayer.playerRows` (`PlayerRow[]`), public `PlayerRow.playerID`, static `FRONT_Multiplayer.spectatorMode` | Spectator lobby step ([AutomationSetup](src/Automation/AutomationSetup.cs)) |
+| `GameData.lastGameState.spectatorMode` | Spectator start confirmation |
+| `MainViewModel.Show_HUD_Briefing` | Only the [example](examples/ThirdPartyMod/AutomationExample.cs) |
+
+After a game update also re-check these behavioural assumptions:
+
+- The row tilemap of a map cell holds the tile image at z 0 and the chevron at z 1
+  (`gameTile.GetTileData`), and `mapGameTileToTilemapCoord` still applies the current rotation.
+- `GameMap.chimps` is keyed by the object ID that equals the Script Extender unit ID.
+- `Resources.LoadAll<Sprite>` over the `spriteToFileMatch` paths returns the same sprite objects
+  that `addGMFile` puts into `gmSprites`/`gmAltSprites`; otherwise everything reports non-Vanilla.
+- `ButtonClicked("EnableSpectatorMode")` finds the human through `playerRows` and kicks it
+  synchronously, then sets `spectatorMode`.
+- `lastGameState.spectatorMode` is nonzero in a spectator game from its first PlayState.
 ## Explicit gate-routing backend
 
 Native SHA-256: FBCB93195FC7EFCA9BDAC5204852EFDD76F9818F59A6711750D77C9CEF2831E2.

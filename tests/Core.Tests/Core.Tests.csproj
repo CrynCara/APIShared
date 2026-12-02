@@ -3,6 +3,9 @@
   <ItemGroup>
     <Compile Include="../../src/World/WorldMutationContracts.cs" Link="Production/WorldMutationContracts.cs" />
     <Compile Include="../../src/World/WorldMutationRegistry.cs" Link="Production/WorldMutationRegistry.cs" />
+    <Compile Include="../../src/Automation/DrawnSpriteContracts.cs" Link="Production/DrawnSpriteContracts.cs" />
+    <Compile Include="../../src/Automation/DrawnSpriteQuery.cs" Link="Production/DrawnSpriteQuery.cs" />
+    <Compile Include="../../src/Automation/ScreenshotTarget.cs" Link="Production/ScreenshotTarget.cs" />
 
     <Compile Include="../../src/Units/Identity/UnitIdentitySnapshot.cs" Link="Production/UnitIdentitySnapshot.cs" />
     <Compile Include="../../src/Units/Identity/UnitIdentityRegistry.cs" Link="Production/UnitIdentityRegistry.cs" />

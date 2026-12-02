@@ -337,8 +337,13 @@ APIShared.Automation.AutomationRun | public System.Collections.Generic.IEnumerab
 APIShared.Automation.AutomationRun | public System.Collections.Generic.IEnumerable<APIShared.Automation.AutomationWait> SetPause(APIShared.MissionContext mission, bool paused)
 APIShared.Automation.AutomationRun | public System.Collections.Generic.IEnumerable<APIShared.Automation.AutomationWait> StartSkirmish(string map, System.Collections.Generic.IEnumerable<SHCDESE.Interop.AILords> opponents, int? peaceTimeMinutes = null)
 APIShared.Automation.AutomationRun | public System.Collections.Generic.IEnumerable<APIShared.Automation.AutomationWait> StartSkirmish(string map, System.Collections.Generic.IEnumerable<SHCDESE.Interop.AILords> opponents, int? peaceTimeMinutes, System.Action beforeLaunch)
+APIShared.Automation.AutomationRun | public System.Collections.Generic.IEnumerable<APIShared.Automation.AutomationWait> StartSkirmish(string map, System.Collections.Generic.IEnumerable<SHCDESE.Interop.AILords> opponents, int? peaceTimeMinutes, System.Action beforeLaunch, bool spectator)
 APIShared.Automation.AutomationRun | public System.Collections.Generic.IEnumerable<APIShared.Automation.AutomationWait> ZoomStep(APIShared.MissionContext mission, bool zoomIn, System.Action<float> actualScale)
 APIShared.Automation.AutomationRun | public T InSimulation<T>(APIShared.MissionContext mission, System.Func<T> action)
+APIShared.Automation.AutomationRun | public bool TryCaptureScreenshot(string path, out string reason)
+APIShared.Automation.AutomationRun | public bool TryGetDrawnTileSprite(int gameX, int gameY, APIShared.Automation.DrawnSpriteLayer layer, out APIShared.Automation.DrawnSpriteInfo info, out string reason)
+APIShared.Automation.AutomationRun | public bool TryGetDrawnTileSprite(int gameX, int gameY, out APIShared.Automation.DrawnSpriteInfo info, out string reason)
+APIShared.Automation.AutomationRun | public bool TryGetDrawnUnitSprite(int unitId, out APIShared.Automation.DrawnSpriteInfo info, out string reason)
 APIShared.Automation.AutomationRun | public bool TrySpawnBuilding(APIShared.MissionContext mission, int playerId, int tileX, int tileY, SHCDESE.Interop.eMappers mapper, int spriteVariation, out int buildingId, out uint globalId)
 APIShared.Automation.AutomationRun | public void Cancel()
 APIShared.Automation.AutomationStatus | public enum APIShared.Automation.AutomationStatus : int
@@ -351,6 +356,17 @@ APIShared.Automation.AutomationWait | public sealed class APIShared.Automation.A
 APIShared.Automation.AutomationWait | public static APIShared.Automation.AutomationWait Delay(System.TimeSpan duration)
 APIShared.Automation.AutomationWait | public static APIShared.Automation.AutomationWait NextFrame { get; }
 APIShared.Automation.AutomationWait | public static APIShared.Automation.AutomationWait Until(string description, System.Func<bool> condition)
+APIShared.Automation.DrawnSpriteInfo | public sealed class APIShared.Automation.DrawnSpriteInfo
+APIShared.Automation.DrawnSpriteInfo | public APIShared.Automation.DrawnSpriteLayer Layer { get; }
+APIShared.Automation.DrawnSpriteInfo | public bool IsVanilla { get; }
+APIShared.Automation.DrawnSpriteInfo | public int File { get; }
+APIShared.Automation.DrawnSpriteInfo | public int Image { get; }
+APIShared.Automation.DrawnSpriteInfo | public string SpriteName { get; }
+APIShared.Automation.DrawnSpriteInfo | public string TextureName { get; }
+APIShared.Automation.DrawnSpriteLayer | public enum APIShared.Automation.DrawnSpriteLayer : int
+APIShared.Automation.DrawnSpriteLayer | Chevron = 1
+APIShared.Automation.DrawnSpriteLayer | Tile = 0
+APIShared.Automation.DrawnSpriteLayer | UnitBody = 2
 APIShared.BriefingGoldAdjuster | public delegate int APIShared.BriefingGoldAdjuster(APIShared.BriefingGoldContext context)
 APIShared.BriefingGoldAdjustmentStage | public enum APIShared.BriefingGoldAdjustmentStage : int
 APIShared.BriefingGoldAdjustmentStage | ModAdjustment = 100

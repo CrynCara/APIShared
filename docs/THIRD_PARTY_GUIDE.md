@@ -226,6 +226,22 @@ third `null` remains unambiguous and argument validation stays deferred until
 enumeration. Do not interleave preparation with unspecified iterator yields:
 old frontend lobby objects may remain visible before the SDK opens a new room.
 
+To watch AI lords without a human player, use the five-argument overload
+`StartSkirmish(map, opponents, peaceTimeMinutes, beforeLaunch, spectator: true)`.
+It follows the game's own order: once the lobby shows its human player row the SDK
+presses Vanilla's "EnableSpectatorMode" lobby option, which removes the human row
+and sets the spectator flag, and only then selects the map and adds the opponents.
+The step fails with a reason when the option throws, a human row remains or the
+flag is not set. If the lobby then offers no peace time, the failure names
+spectator mode as a possible cause. All later
+lobby checks, including the final revalidation before Play, expect the same room
+with no human row and the flag still set. After the managed start the step waits
+for the first fresh PlayState and fails unless the engine reports spectator mode.
+The resulting mission is an ordinary local Skirmish; do not rely on a local player
+ID in it. With `spectator: false` the overload is identical to the four-argument one;
+the existing overloads are unchanged. A `bool` overload matches how the other
+`StartSkirmish` options are passed; there is no options type yet.
+
 `AutomationRun.StartSkirmish` accepts the native `AILords` enum (Rat is1),
 and translates it to Vanilla's distinct zero-based lobby type (Rat is0) for
 both adding and confirming opponents. Earlier builds passed the native value
@@ -256,6 +272,75 @@ existing Extender event. Supply the audited sprite variant for the chosen mapper
 Noesis clicks send input through the active game view. Verify the outcome as a
 separate assertion. The helpers target local tests and leave lobby and mission
 settings policy to the regular game and APIShared entry points.
+
+To check graphics, call `TryGetDrawnTileSprite(gameX, gameY, out info, out reason)`
+or `TryGetDrawnUnitSprite(unitId, out info, out reason)` from a step. Both are
+read-only, Unity-thread only, need a current mission and never throw: outside
+the map, off the Unity thread, without a mission or when nothing is drawn they
+return false with a reason. The tile query converts the game tile with the game's
+own conversion for the current view rotation and reads the sprite from that
+cell's tilemap as Unity last refreshed it, so yield a frame after changing the
+world or the view. The default layer is the tile image; pass
+`DrawnSpriteLayer.Chevron` for the cell's raised-edge overlay. A tile without a
+building reports its ground sprite. The unit query reads the game's body renderer
+for that unit ID, which exists only while the unit is in the drawn area of the map;
+flags, health bars and other attached renderers are not reported.
+
+`DrawnSpriteInfo.IsVanilla` is true only when the drawn sprite is one of the game's
+own sprite objects, as it loaded them from its resources, and that object sits in a
+slot of a sprite file (GM) table, primary or alternate frame. Then `File` and
+`Image` give the GM number and the image index the game and `PaintEvents` use;
+otherwise both are -1. Art appended to the game's tables or swapped into existing
+slots by other mods (including Script Extender sprite and atlas overrides) is not
+Vanilla, even when it reuses the Vanilla sprite name, file and image number: the
+GM tables alone cannot tell, because such mods extend or overwrite them while the
+game loads. APIShared therefore reloads the game's own sprite resources once and
+caches them; the first query after loading is slower. Compare `SpriteName` and
+`TextureName` to recognize your own art. Non-Vanilla does not necessarily mean
+mod art: the game's own sprites outside its GM tables, such as the open-tile
+fallback ("XXXSH1 Big Tile"), "Debug Logic" images and debug tile overlays, also
+report `IsVanilla` false. Each query scans the game's sprite tables once, so avoid
+calling it every frame.
+
+Verified in game (build 24816905): the unit query's keys are the Script Extender
+unit IDs; tile queries on visible tiles work; art another mod appended to a GM table
+reports `IsVanilla` false while the game's own art in the same table reports true;
+the spectator Skirmish start works; and a 3840x2160 screenshot is a PNG of about
+17 MB, so keep screenshot runs short. Not verified in game: the compiled example
+below, the `Chevron` layer, rotated views (only the North view was tested) and
+overrides swapped into existing slots (covered by stand-in tests only).
+
+`TryCaptureScreenshot(path, out reason)` asks Unity for a PNG of the game window.
+It does not change the game or simulation; it writes only a removed probe file and
+the screenshot. The path must be fully qualified, end in `.png`, lie in an existing
+directory that accepts a test write and must not exist yet; device and
+extended-length forms (`\\.\`, `\\?\`) are refused and no directory is created.
+APIShared never overwrites an existing file, but Unity writes at the end of the
+frame: a file that someone else creates at that path within that frame may be
+overwritten, so use a path only your run writes. False with a reason replaces exceptions. True only means
+that Unity accepted the request: Unity writes the file asynchronously at the end of
+the frame and reports no later failure. Wait in the step before using the file:
+
+```csharp
+if (!run.TryCaptureScreenshot(path, out string reason)) throw new InvalidOperationException(reason);
+yield return AutomationWait.Until("screenshot " + path, () => File.Exists(path));
+yield return AutomationWait.NextFrame;
+```
+
+The step deadline bounds this wait. A minimized or hidden game window may produce
+no file. APIShared does not compare images.
+
+The compiled [example](../examples/ThirdPartyMod/AutomationExample.cs) shows both helpers
+in an opt-in run (config entry `Automation.RunSpriteProbeExample`, off by default):
+after the player starts a local mission (it stops with a log note in real
+multiplayer, the tutorial or the map editor) it waits for PlayState and the closed
+briefing, finds the origin tile of the local player's keep inside `InSimulation`,
+logs the tile sprite drawn in that cell and saves a screenshot under
+`BepInEx/APISharedExample/screenshots`. That cell sprite is not necessarily "the
+building's image": which cell of a multi-tile building carries which image (a
+building part, ground or nothing) is decided by the game. Where another mod, for
+example a lord graphics package, has replaced the image in that cell, the same
+query reports `IsVanilla` false.
 
 ## Namespaces and packaging
 
