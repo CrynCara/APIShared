@@ -12,8 +12,18 @@ namespace APIShared.Audio
         // Readiness is one input of the native demand bytes; republish them on every change.
         internal static void SetReady(bool value) { Volatile.Write(ref ready, value ? 1 : 0); SoundNativeDemand.Refresh(); }
         internal static bool MatchesSource(SoundSource source, int type, int state, short unitX, short unitY, short x, short y, int sound, int flag)
-            => source != null && !source.IsMeleePain && source.UnitType == type && source.Flag == flag && source.Situation(sound) != SoundSituation.Unknown &&
+            => source != null && !source.PlaybackOnly && source.UnitType == type && source.Flag == flag && source.Situation(sound) != SoundSituation.Unknown &&
                 unitX == x && unitY == y && (source.ReturnRva != 0x1700D2 || state == 1);
+        // Caller-slot and typed manager views must describe the same immediate actor.
+        internal static bool ProjectileVictimAddressMatches(ulong manager, int slot, ulong actor)
+        {
+            if (manager == 0 || slot <= 0) return false;
+            ulong displacement = 0x65CUL + (ulong)slot * 0x490;
+            return manager <= ulong.MaxValue - displacement && actor == manager + displacement;
+        }
+        internal static bool ProjectileVictimCanCry(int health, uint globalId, short deathMarker,
+            short tileX, short tileY, short soundX, short soundY) =>
+            health > 0 && globalId != 0 && deathMarker == 0 && tileX == soundX && tileY == soundY;
         internal static bool TryMark(Span<short> record, SoundSource source)
         {
             if (!Active || source == null || record.Length != RecordWords || record[0] != 16 ||
@@ -36,7 +46,7 @@ namespace APIShared.Audio
                 known ? source.Situation(sound) : SoundSituation.Unknown,
                 spatial ? buffer[offset + 1] : (int?)null, spatial ? buffer[offset + 2] : (int?)null,
                 known ? source.Evidence(sound) : SituationEvidence.Unknown,
-                known && !source.IsMeleePain ? source.UnitType : (int?)null, known ? source.Key : null);
+                known && !source.PlaybackOnly ? source.UnitType : (int?)null, known ? source.Key : null);
         }
     }
 }

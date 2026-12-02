@@ -5,6 +5,11 @@ using System.IO;
 using System.Linq;
 using System.Reflection;
 using System.Runtime.InteropServices;
+using System.Runtime.Serialization;
+using RedBird.Core.Memory;
+using RedBird.Core.Memory.Managed;
+using SHCDESE.API;
+using SHCDESE.Interop;
 using APIShared.Audio;
 using APIShared;
 using BepInEx.Logging;
@@ -96,6 +101,196 @@ namespace APISharedTests
             {
                 process.PriorityClass = priority; System.Threading.Thread.CurrentThread.Priority = threadPriority;
                 source?.SetEnabled(false); playback?.SetEnabled(false); selected?.SetEnabled(false); status.SetValue(null, old); SoundContextPolicy.SetReady(wasReady);
+            }
+        }
+
+        // These bounded functional cases reuse the benchmark's copied wrapper/emitter,
+        // real bridges and OnWrapper/OnEmit. They force private-runtime readiness;
+        // actual startup hashing, Unity Mono and audible acceptance stay separate.
+        [TestMethod]
+        public void MeleePainCopiedNativePathMarksOnlyAdmittedPlayback()
+        {
+            byte[] image = PainImage();
+            WithPainPlayback(registration => {
+                foreach (int origin in new[] { 0x196E17, 0x196F68 })
+                {
+                    Assert.IsTrue(SoundSources.TryGet(origin, out var source));
+                    var fixture = InstallPain(image, origin, true, false);
+                    int sound = source.Effects[0];
+                    registration.SetEnabled(false);
+                    short[] ordinary = CapturePain(fixture, sound, 0, IntPtr.Zero);
+                    registration.SetEnabled(true);
+                    AssertPain(CapturePain(fixture, sound, 0, IntPtr.Zero), ordinary, sound, SoundSituation.MeleePain, source.Key);
+                    AssertOrdinary(CapturePain(fixture, 1, 0, IntPtr.Zero), 1);
+                    registration.SetEnabled(false);
+                    AssertOrdinary(CapturePain(fixture, sound, 0, IntPtr.Zero), sound);
+                    registration.SetEnabled(true);
+                }
+                AssertOrdinary(CapturePain(InstallPain(image, 0x196E17, false, false), 120, 0, IntPtr.Zero), 120);
+                AssertOrdinary(CapturePain(InstallPain(image, 0x196E17, true, false, true), 120, 0, IntPtr.Zero), 120);
+                AssertOrdinary(CapturePain(InstallPain(image, 0x196E18, true, false), 120, 0, IntPtr.Zero), 120);
+            });
+        }
+
+        [TestMethod]
+        public void ProjectilePainCopiedNativePathChecksRealLookupAndCallerFrame()
+        {
+            byte[] image = PainImage();
+            using (var world = new PainWorld())
+            {
+                WithPainPlayback(registration => {
+                    const int sound = 120;
+                    var fixture = InstallPain(image, 0x193851, false, true);
+                    registration.SetEnabled(false);
+                    short[] ordinary = CapturePain(fixture, sound, 1, world.Manager);
+                    registration.SetEnabled(true);
+                    AssertPain(CapturePain(fixture, sound, 1, world.Manager), ordinary, sound, SoundSituation.ProjectilePain, "ProjectilePain");
+                    // Traverse actual frame reads, public UnitAccess/SE lookup and the
+                    // same-manager join. No liveness/lookup predicate is doubled.
+                    world.Unit->r_CurrentHealth = 0;
+                    AssertOrdinary(CapturePain(fixture, sound, 1, world.Manager), sound);
+                    world.Reset(); world.Unit->r_IsKilledByProjectile = 1;
+                    AssertOrdinary(CapturePain(fixture, sound, 1, world.Manager), sound);
+                    world.Reset(); world.Unit->r_GlobalId = 0;
+                    AssertOrdinary(CapturePain(fixture, sound, 1, world.Manager), sound);
+                    world.Reset(); world.Unit->r_CurrentTilePositionY = 24;
+                    AssertOrdinary(CapturePain(fixture, sound, 1, world.Manager), sound);
+                    world.Reset();
+                    foreach (long slot in new long[] { 0, -1, 2 }) AssertOrdinary(CapturePain(fixture, sound, slot, world.Manager), sound);
+                    AssertOrdinary(CapturePain(fixture, sound, 1, IntPtr.Zero), sound);
+                    AssertOrdinary(CapturePain(fixture, sound, 1, world.Manager + 1), sound);
+                    world.SetArrayAvailable(false);
+                    AssertOrdinary(CapturePain(fixture, sound, 1, world.Manager), sound);
+                    world.SetArrayAvailable(true);
+                    AssertOrdinary(CapturePain(fixture, 155, 1, world.Manager), 155);
+                    // A positive control after the rejections catches sticky scope failure.
+                    AssertPain(CapturePain(fixture, sound, 1, world.Manager), ordinary, sound, SoundSituation.ProjectilePain, "ProjectilePain");
+                    registration.SetEnabled(false);
+                    AssertOrdinary(CapturePain(fixture, sound, 1, world.Manager), sound);
+                    registration.SetEnabled(true);
+                    AssertOrdinary(CapturePain(InstallPain(image, 0x193851, false, false), sound, 1, world.Manager), sound);
+                    AssertOrdinary(CapturePain(InstallPain(image, 0x193851, false, true, true), sound, 1, world.Manager), sound);
+                });
+            }
+        }
+
+        private static byte[] PainImage()
+        {
+            var files = new InstalledAudioFiles(InstalledTestEnvironment.GameDirectory());
+            files.Validate(); return File.ReadAllBytes(files.Native);
+        }
+        private static void WithPainPlayback(Action<SoundRegistration> exercise)
+        {
+            var status = typeof(SoundRuntime).GetField("playbackStatus", BindingFlags.Static | BindingFlags.NonPublic);
+            object previous = status.GetValue(null); bool wasReady = SoundContextPolicy.Active;
+            SoundRegistration registration = null;
+            try
+            {
+                Assert.AreEqual(0, SoundEvents.Demand.ActiveCount); Assert.AreEqual(0, SoundSourceEvents.Demand.ActiveCount);
+                Assert.AreEqual(0, SoundNativeDemand.ArmedValue);
+                status.SetValue(null, "Ready"); SoundContextPolicy.SetReady(true);
+                Assert.IsTrue(SoundSourceSelection.TryCreate(null, new[] { SoundSituation.MeleePain, SoundSituation.ProjectilePain }, out var selection, out string reason), reason);
+                Assert.IsTrue(SoundEvents.TryRegister("bridge.pain." + Guid.NewGuid(), "playback", a => { }, null, selection, out registration, out reason), reason);
+                exercise(registration);
+            }
+            finally { registration?.SetEnabled(false); status.SetValue(null, previous); SoundContextPolicy.SetReady(wasReady); }
+        }
+        private static void AssertOrdinary(short[] record, int sound)
+        {
+            Assert.AreEqual((short)sound, record[3], "Forward the original sound unchanged.");
+            Assert.AreEqual((short)-1, record[11], "A rejected call must retain its native unmarked record.");
+            Assert.AreEqual(SoundSituation.Unknown, SoundContextPolicy.Read(record, 0, sound, 1, 0).Situation);
+        }
+        private static void AssertPain(short[] record, short[] ordinary, int sound, SoundSituation situation, string key)
+        {
+            for (int word = 0; word < record.Length; word++)
+                if (word != 11) Assert.AreEqual(ordinary[word], record[word], "Only marker word 11 may change: " + word);
+            Assert.AreNotEqual((short)-1, record[11]);
+            var context = SoundContextPolicy.Read(record, 0, sound, 1, 0);
+            Assert.AreEqual(situation, context.Situation); Assert.AreEqual(key, context.SourceKey);
+            Assert.AreEqual(SituationEvidence.NativeAudited, context.SituationEvidence); Assert.IsNull(context.UnitType);
+        }
+        private static short[] CapturePain(PainFixture fixture, int sound, long victim, IntPtr manager)
+        {
+            Marshal.WriteInt32(fixture.Manager, 8, 0); IntPtr buffer = Marshal.ReadIntPtr(fixture.Manager);
+            new Span<byte>(buffer.ToPointer(), SoundContextPolicy.RecordWords * sizeof(short)).Clear();
+            fixture.Call(sound, victim, manager, 17, 23);
+            Assert.AreEqual(1, Marshal.ReadInt32(fixture.Manager, 8), "Append exactly one native record for both accepted and rejected calls.");
+            Assert.AreEqual(0, SoundNativeDemand.ArmedValue, "The actual marker scope must always disarm.");
+            var record = new short[SoundContextPolicy.RecordWords]; Marshal.Copy(buffer, record, 0, record.Length); return record;
+        }
+        [UnmanagedFunctionPointer(CallingConvention.Winapi)]
+        private delegate void PainCall(int sound, long victim, IntPtr manager, int x, int y);
+        private sealed class PainFixture { internal IntPtr Manager; internal PainCall Call; }
+        private static PainFixture InstallPain(byte[] image, int origin, bool meleeReady, bool projectileReady, bool flagged = false)
+        {
+            IntPtr page = Page(image, out IntPtr manager);
+            var runtime = new SoundRuntime(new ManualLogSource("audio-pain-fixture"), new NativeOwnershipRegistry());
+            var code = RedBird.X64.Assembly.ExecutableFunction.Create(asm => {
+                // Save fifth incoming argument before allocating the frame. Three pushes
+                // plus 0x80 locals keep Win64 CALL alignment and all spills in bounds.
+                asm.mov(eax, __dword_ptr[rsp + 0x28]);
+                asm.push(rbx); asm.push(rbp); asm.push(rdi); asm.sub(rsp, 0x80);
+                asm.mov(ebx, ecx); asm.mov(rbp, rdx); asm.mov(rdi, r8);
+                asm.mov(ecx, 123); asm.mov(edx, r9d); asm.mov(r8d, eax); asm.mov(r9d, ebx);
+                asm.xor(r10, r10);
+                for (int offset = 0x20; offset < 0x80; offset += 8) asm.mov(__qword_ptr[rsp + offset], r10);
+                // Wrapper-entry RSP is one return word below this frame. Production
+                // frame+0x30/+0x78 must therefore read exactly these two caller slots.
+                asm.mov(__qword_ptr[rsp + 0x28], rbp); asm.mov(__qword_ptr[rsp + 0x70], rdi);
+                asm.mov(rax, unchecked((ulong)(page + (flagged ? 64 : 0)).ToInt64())); asm.call(rax);
+                asm.add(rsp, 0x80); asm.pop(rdi); asm.pop(rbp); asm.pop(rbx); asm.ret();
+            });
+            var decoder = Iced.Intel.Decoder.Create(64, new Iced.Intel.ByteArrayCodeReader(ReadCode(code.EntryPoint, 256)));
+            decoder.IP = unchecked((ulong)code.EntryPoint.ToInt64()); Iced.Intel.Instruction call;
+            do { call = decoder.Decode(); Assert.AreNotEqual(Iced.Intel.Code.INVALID, call.Code); } while (call.Mnemonic != Iced.Intel.Mnemonic.Call);
+            typeof(SoundRuntime).GetField("moduleBase", BindingFlags.Instance | BindingFlags.NonPublic).SetValue(runtime, call.NextIP - (ulong)origin);
+            typeof(SoundRuntime).GetField("meleePainReady", BindingFlags.Instance | BindingFlags.NonPublic).SetValue(runtime, meleeReady);
+            typeof(SoundRuntime).GetField("projectilePainReady", BindingFlags.Instance | BindingFlags.NonPublic).SetValue(runtime, projectileReady);
+            ulong wrapper = unchecked((ulong)page.ToInt64());
+            runtime.CreateHooks(wrapper, wrapper + 64, wrapper + 256, suspendThreads: false);
+            runtime.ValidateHooks(wrapper, wrapper + 64, wrapper + 256);
+            runtime.WrapperHook.Enable(); runtime.FlagWrapperHook.Enable(); runtime.EmitHook.Enable();
+            runtime.ValidateHooks(wrapper, wrapper + 64, wrapper + 256);
+            var result = new PainFixture { Manager = manager, Call = Marshal.GetDelegateForFunctionPointer<PainCall>(code.EntryPoint) };
+            // Published hooks/private pages follow the existing fixture's process
+            // lifetime; every registration is disabled in the surrounding finally.
+            roots.Add(runtime); roots.Add(code); roots.Add(result.Call); return result;
+        }
+        private sealed class PainWorld : IDisposable
+        {
+            private static readonly FieldInfo singleton = typeof(GameUnitManagerAPI).GetField("_lazy", BindingFlags.Static | BindingFlags.NonPublic);
+            private readonly object previous = singleton.GetValue(null); // Never evaluate the real Lazy.
+            private readonly GameUnitManagerAPI api;
+            internal readonly IntPtr Manager = Marshal.AllocHGlobal(0x65C + 2 * sizeof(GameUnit));
+            internal GameUnit* Unit => (GameUnit*)((byte*)Manager + 0x65C + 0x490);
+            internal PainWorld()
+            {
+                try
+                {
+                    Assert.AreEqual(0x490, sizeof(GameUnit), "Require the real supported SE layout.");
+                    new Span<byte>(Manager.ToPointer(), 0x65C + 2 * sizeof(GameUnit)).Clear();
+                    api = (GameUnitManagerAPI)FormatterServices.GetUninitializedObject(typeof(GameUnitManagerAPI));
+                    typeof(GameUnitManagerAPI).GetField("_unitManager", BindingFlags.Instance | BindingFlags.NonPublic)
+                        .SetValue(api, Pointer.Box(Manager.ToPointer(), typeof(GameUnitManager*)));
+                    SetArrayAvailable(true); Reset();
+                    // Existing BuildingRepair fixture pattern. Unsupported CLR readonly
+                    // replacement must fail, never fall back to the real constructor.
+                    singleton.SetValue(null, new Lazy<GameUnitManagerAPI>(() => api)); Assert.AreSame(api, GameUnitManagerAPI.Instance);
+                }
+                catch { singleton.SetValue(null, previous); Marshal.FreeHGlobal(Manager); throw; }
+            }
+            internal void SetArrayAvailable(bool available) => typeof(GameUnitManagerAPI).GetField("_unitArray", BindingFlags.Instance | BindingFlags.NonPublic)
+                .SetValue(api, new SimpleNativeArray<GameUnit>(available ? (byte*)Unit : null, 1));
+            internal void Reset()
+            {
+                *Unit = default; Unit->r_CurrentHealth = 1; Unit->r_GlobalId = 7; Unit->r_IsKilledByProjectile = 0;
+                Unit->r_CurrentTilePositionX = 17; Unit->r_CurrentTilePositionY = 23;
+            }
+            public void Dispose()
+            {
+                singleton.SetValue(null, previous); Assert.AreSame(previous, singleton.GetValue(null), "Restore the original Lazy before freeing fixture memory.");
+                Marshal.FreeHGlobal(Manager);
             }
         }
 
