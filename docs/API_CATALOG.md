@@ -338,7 +338,7 @@ Rounded fear coefficients and fixed contributions per signed level use [`Economy
 
 | Area / entry | Purpose and availability | Thread, ownership and lifetime |
 |---|---|---|
-| `TryGetMissionLifecycle` | Managed initialization checkpoints, completed mission start/end and current context; startup member check | Register on Unity thread; publisher-thread notifications; no guaranteed observer sort; late start replay only; process lifetime |
+| `TryGetMissionLifecycle` | Managed initialization checkpoints, completed mission start/end and current context, including orderly Unity quit; startup member check ([guide](MISSION_LIFECYCLE.md)) | Register on Unity thread; publisher-thread notifications; no guaranteed observer sort; late start replay only; process lifetime |
 | `ModApiClient.TryGetNativeWorldReads` | Coherent managed-ready metadata for the current native world; [read workflow and limits](MISSION_LIFECYCLE.md#acquire-protected-native-world-reads) | Caller holds the validated actual engine monitor; known-mode immutable value; retained world reads return fresh metadata; point-in-time observation grants no mutation or pointer lifetime authority |
 | `ModApiClient.TryGetMissionPlayStateReadiness` | First fresh PlayState after managed mission Start, without a loading/pause timeout; see [guide](THIRD_PARTY_GUIDE.md#current-mission-playstate-readiness) | Unity callbacks and ready replay; immutable session receipt; end/replacement invalidates Current; no HUD/identity/authority guarantee |
 | `ModApiClient.TryGetCoopAiStartImport` | Single owner of Vanilla's Coop Trail default-castle upload: imports provider plans (standard/community/historical castles or explicit candidates, optional custom AIC) per AI slot; startup member check ([guide](THIRD_PARTY_GUIDE.md#coop-trail-ai-start-import)) | Register on Unity thread; providers run once per Coop start attempt inside the native multiplayer initialization; contradicting plans abort the attempt; Vanilla unchanged without plans; process lifetime. The same object implements `ICoopAiStartPreviewCapability` for start-button checks; plans may confirm fewer candidates than they list (`ConfirmedCandidateCount`) |
@@ -1021,7 +1021,8 @@ migration steps upgrade older records, entries the current version does not know
 back unchanged, and too-new, unrecognized or unmigratable data is kept byte for byte. The load
 callback runs once per archive load with a documented status, including `NoRecord`. Records
 declared `SimulationRelevant` are compared across players before a multiplayer save loads.
-Usage, the record-version migration policy, the comparison boundary, limits and
+`VersionedSaveWriter.UseVersion` selects a compatible envelope version and reader floor
+for one capture. Usage, the record-version migration policy, the comparison boundary, limits and
 implementation are in [Save data](SAVE_DATA.md).
 The readonly `VersionedSaveLoad.MissionSessionId` associates synchronous archive
 callbacks with queued lifecycle notifications; see the [association contract](SAVE_DATA.md#associating-archive-callbacks-with-a-mission-attempt).

@@ -45,7 +45,8 @@ namespace APIShared.Economy
             // Its changed rack totals must match changes, including zero removals.
             // The provider takes the reference on success and keeps state and claims
             // in one publication. The owner resolves the new selection for every
-            // operation and keeps old and proposed objects detached on refusal.
+            // operation. Leave selected and previously returned snapshots immutable.
+            // A retained prior snapshot no longer authorizes changes after replacement.
             internal bool TryReplaceCurrent<TState>(NativeStoragePrivateRestore<TState> restore, TState expectedState,
                 TState replacementState, ReadOnlySpan<NativeStoragePrivateArmoryOccupancy.Claim> changes,
                 out string reason) where TState : class =>
