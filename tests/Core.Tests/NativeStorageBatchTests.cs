@@ -46,6 +46,39 @@ namespace Core.Tests
         { var after = Capture(state); CollectionAssert.AreEqual(before.Goods, after.Goods); CollectionAssert.AreEqual(before.Stores, after.Stores); }
 
         [TestMethod]
+        public void PrivateArmoryClaimsConstrainBatchIncreaseAndAllowNeutralAndDrainingLots()
+        {
+            var state = new NativeStorageState();
+            var good = Register(state);
+            var second = Register(state, "sword");
+            var live = Store(used: 44);
+            Seed(state, good, 1, live, 4);
+            Assert.IsTrue(NativeStoragePrivateArmoryOccupancy.TryBuild(
+                new[] { new NativeStoragePrivateArmoryOccupancy.Claim(live.Slot, live.GlobalId, live.PlayerId, 3) },
+                out var index, out string reason), reason);
+            var before = Capture(state);
+            var increase = Batch(Change(good, live, 1));
+            Assert.AreEqual(GoodsTransactionStatus.CapacityExceeded,
+                state.PrepareBatchExchange(increase, 2, Current(increase), out var refused, out reason, index), reason);
+            Assert.IsNull(refused);
+            EqualSnapshot(before, state);
+
+            // Two same-store rows net to zero. Add one unit in another store so the
+            // existing all-accounts-zero restriction does not mask the capacity check.
+            var neutral = Batch(Change(good, live, -1), Change(second, live, 1), Change(good, Store(2), 1));
+            Assert.AreEqual(GoodsTransactionStatus.Applied,
+                state.PrepareBatchExchange(neutral, 2, Current(neutral), out var moved, out reason, index), reason);
+            using (moved) moved.Publish();
+
+            var drain = Batch(Change(good, live, -1));
+            Assert.AreEqual(GoodsTransactionStatus.Applied,
+                state.PrepareBatchExchange(drain, 3, Current(drain), out var drained, out reason, index), reason);
+            using (drained) drained.Publish();
+            Assert.AreEqual(2, state.GetQuantity(good, live));
+            Assert.AreEqual(1, state.GetQuantity(second, live));
+        }
+
+        [TestMethod]
         public void HundredUnitTwoArmoryLotHasOnePublicationAndCanBeWithdrawnAsOneLot()
         {
             var state = new NativeStorageState(); var good = Register(state);

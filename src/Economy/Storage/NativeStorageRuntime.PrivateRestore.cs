@@ -1,0 +1,200 @@
+using System;
+using System.Collections.Generic;
+using System.Threading;
+using APIShared.Goods;
+using APIShared.Savegames;
+
+namespace APIShared.Economy
+{
+    internal sealed unsafe partial class NativeStorageRuntime
+    {
+        // A generation owns one immutable table. Candidate dictionaries are built
+        // before the registry lease. Readers need only the engine monitor and the
+        // selected generation and origin checks.
+        private PrivateRestoreSet privateRestoreSet;
+
+        private sealed class PrivateRestoreSet
+        {
+            internal readonly long Generation;
+            internal readonly Dictionary<NativeStorageRetirement, PrivateRestoreSelection> Selections;
+
+            internal PrivateRestoreSet(long generation, PrivateRestoreSet previous,
+                NativeStorageRetirement handle, PrivateRestoreSelection selection)
+            {
+                Generation = generation;
+                Selections = previous?.Generation == generation
+                    ? new Dictionary<NativeStorageRetirement, PrivateRestoreSelection>(previous.Selections)
+                    : new Dictionary<NativeStorageRetirement, PrivateRestoreSelection>();
+                Selections.Add(handle, selection);
+            }
+        }
+
+        private sealed class PrivateRestoreSelection
+        {
+            internal readonly object Token;
+            internal readonly VersionedSavePreparedOrigin NativeOrigin, ConsumerOrigin;
+            internal readonly WeakReference<object> World;
+            internal readonly long NativeEpoch;
+            internal readonly PrivateArmoryRestoreClaims ArmoryClaims;
+
+            internal PrivateRestoreSelection(object token, VersionedSavePreparedOrigin nativeOrigin,
+                VersionedSavePreparedOrigin consumerOrigin, object world, long nativeEpoch, PrivateArmoryRestoreClaims armoryClaims)
+            {
+                Token = token; ArmoryClaims = armoryClaims; NativeOrigin = nativeOrigin; ConsumerOrigin = consumerOrigin;
+                World = new WeakReference<object>(world); NativeEpoch = nativeEpoch;
+            }
+        }
+
+        // The registry notifies outside its monitor. importSync serializes this
+        // cleanup with publication. A later generation stays visible to readers
+        // even when its notification has not yet acquired this lock.
+        private void ReleasePrivateRestoresBefore(long generation)
+        {
+            if (privateRestoreSet?.Generation < generation)
+                Volatile.Write(ref privateRestoreSet, null);
+        }
+
+        internal bool TryPublishPrivateRestore<TState>(NativeStoragePrivateRestore<TState> token,
+            out GoodsTransactionStatus status, out string reason) where TState : class
+        {
+            status = GoodsTransactionStatus.InvalidRequest;
+            if (!OwnsRetirement(token.Handle))
+            { reason = "The exact retirement handle and actual engine monitor are required."; return false; }
+
+            lock (importSync)
+            {
+                var elected = privateArmoryCapacityOwner;
+                if (elected != null && ReferenceEquals(elected.Retirement, token.Handle) &&
+                    (token.ArmoryClaims == null || !ReferenceEquals(token.ConsumerOrigin.Source, elected.Participant.PreparedSource)))
+                { reason = "Only the elected protected Armory source can select this retirement handle."; return false; }
+                var source = RetirementSource;
+                var nativeOrigin = preparedStorageOrigin;
+                var checkpointEngine = WorkerProductionWorldSafety.EngineGate;
+                long generation = token.ConsumerOrigin.Generation;
+                if (source == null || !ReferenceEquals(source, token.NativeSource) ||
+                    nativeOrigin == null || !nativeOrigin.HasRecord || nativeOrigin.Generation != generation ||
+                    source.Registry.CurrentGeneration != generation || !ReferenceEquals(checkpointEngine, engine))
+                { reason = "The matching protected storage origin and engine generation are required."; return false; }
+                if (!RetirementContext(out object world, out NativeStorageState current, out reason)) return false;
+                if (stagedSession != token.SessionId || !nativeOrigin.Completed ||
+                    !TryGetPrivateRestoreClock(token.SessionId, out var clock) || !ReferenceEquals(clock.World, world))
+                { reason = "The exact managed-ready archive mission is required."; return false; }
+                StoragePool? requiredPool = token.ArmoryClaims == null ? (StoragePool?)null : StoragePool.Armory;
+                if (!current.TryValidateRetiredTarget(token.Handle.Good, requiredPool, out reason)) return false;
+
+                long nativeEpoch = WorkerProductionWorldSafety.Generation;
+                var selected = privateRestoreSet;
+                PrivateRestoreSelection prior = null;
+                bool repeat = selected?.Generation == generation &&
+                    selected.Selections.TryGetValue(token.Handle, out prior);
+                PrivateRestoreSet candidate = null;
+                if (repeat)
+                {
+                    if (!ReferenceEquals(prior.Token, token) || !MatchesPrivateRestoreWorld(prior, world, nativeEpoch) ||
+                        !ReferenceEquals(prior.NativeOrigin, nativeOrigin))
+                    { reason = "Another or superseded private selection owns this retirement generation."; return false; }
+                }
+                else
+                {
+                    var entry = new PrivateRestoreSelection(token, nativeOrigin, token.ConsumerOrigin, world, nativeEpoch, token.ArmoryClaims);
+                    candidate = new PrivateRestoreSet(generation, selected, token.Handle, entry);
+                }
+
+                // Native epoch transitions use the same engine monitor. No native
+                // query, allocation or callback belongs inside the registry lease.
+                if (WorkerProductionWorldSafety.Generation != nativeEpoch ||
+                    !ReferenceEquals(clock, MissionLifecycleService.NativeClock) ||
+                    !ReferenceEquals(nativeOrigin, preparedStorageOrigin))
+                { reason = "The archive world changed before private publication."; return false; }
+                var registry = source.Registry;
+                if (!registry.TryAcquireStorageRetirementCommit(source, nativeOrigin, world, token.SessionId, true,
+                    out var lease, out reason)) return false;
+                using (lease)
+                {
+                    if (!registry.ValidatePrivateRetirementRestore(token.ConsumerOrigin, nativeOrigin,
+                        token.NativeRecordDigest, world, token.SessionId, out reason)) return false;
+                    if (!ReferenceEquals(clock, MissionLifecycleService.NativeClock))
+                    { reason = "The managed-ready world changed before private publication."; return false; }
+                    if (!repeat) Volatile.Write(ref privateRestoreSet, candidate);
+                }
+                status = repeat ? GoodsTransactionStatus.AlreadyApplied : GoodsTransactionStatus.Applied;
+                reason = string.Empty; return true;
+            }
+        }
+
+        internal bool TryReadPrivateRestore<TState>(NativeStoragePrivateRestore<TState> token,
+            out TState current, out string reason) where TState : class
+        {
+            current = null;
+            if (!TryReadPrivateRestoreSelection(token, out _, out reason)) return false;
+            current = token.State;
+            return true;
+        }
+
+        // Only a published exact source may supply Armory capacity. True with a
+        // null index is an actual empty prepared snapshot. Ordinary or obsolete
+        // selections return false, so an elected caller cannot interpret absence as zero.
+        internal bool TryReadPrivateArmoryRestore<TState>(NativeStoragePrivateRestore<TState> token,
+            out NativeStoragePrivateArmoryOccupancy occupancy, out string reason) where TState : class
+        {
+            occupancy = null;
+            if (!TryReadPrivateRestoreSelection(token, out var selected, out reason)) return false;
+            if (selected.ArmoryClaims == null)
+            { reason = "The selected private state supplies no Armory claims."; return false; }
+            occupancy = selected.ArmoryClaims.Index;
+            return true;
+        }
+
+        private bool TryReadPrivateRestoreSelection<TState>(NativeStoragePrivateRestore<TState> token,
+            out PrivateRestoreSelection selection, out string reason) where TState : class
+        {
+            selection = null;
+            if (!OwnsRetirement(token.Handle))
+            { reason = "The exact retirement handle and actual engine monitor are required."; return false; }
+
+            var selected = Volatile.Read(ref privateRestoreSet);
+            var consumer = token.ConsumerOrigin;
+            if (selected == null || selected.Generation != consumer.Generation ||
+                !selected.Selections.TryGetValue(token.Handle, out var entry) || !ReferenceEquals(entry.Token, token))
+            { reason = "This private state is not selected."; return false; }
+            if (!IsCurrentPrivateRestoreSelection(selected, entry, token.NativeSource, token.SessionId, null))
+            { reason = "The selected private state has lost its source or native world."; return false; }
+
+            selection = entry; reason = string.Empty; return true;
+        }
+
+        // The cold selection uses a registry lease. Hot readers retain the immutable
+        // entry and confirm both origin completion and the current generation after
+        // the world/epoch checks, including the interval before observer cleanup.
+        private bool IsCurrentPrivateRestoreSelection(PrivateRestoreSet selected, PrivateRestoreSelection entry,
+            VersionedSavePreparedSource nativeSource, long sessionId, object expectedWorld)
+        {
+            var consumer = entry.ConsumerOrigin;
+            return !blocked && TryGetPrivateRestoreClock(sessionId, out var clock) &&
+                (expectedWorld == null || ReferenceEquals(expectedWorld, clock.World)) &&
+                MatchesPrivateRestoreWorld(entry, clock.World, WorkerProductionWorldSafety.Generation) &&
+                ReferenceEquals(entry.NativeOrigin, preparedStorageOrigin) &&
+                consumer.Completed && entry.NativeOrigin.Completed &&
+                ReferenceEquals(clock, MissionLifecycleService.NativeClock) &&
+                selected.Generation == nativeSource.Registry.CurrentGeneration;
+        }
+
+        private bool TryGetPrivateRestoreClock(long sessionId, out MissionLifecycleState.NativeClockState clock)
+        {
+            clock = MissionLifecycleService.NativeClock;
+            // The native load can complete before the managed Ready transition.
+            // A current clock must identify the actual started mission context.
+            return ReferenceEquals(WorkerProductionWorldSafety.EngineGate, engine) &&
+                !WorkerProductionWorldSafety.IsFaulted && clock?.World != null && sessionId > 0 &&
+                MissionLifecycleService.HasStartedMission &&
+                ReferenceEquals(clock.Context, MissionLifecycleService.ActiveContext) &&
+                clock.Context.SessionId == sessionId && clock.World.Mission == sessionId &&
+                clock.Context.Mode.Kind != GameModes.GameModeKind.Unknown &&
+                !clock.Context.Mode.IsRealMultiplayer && !clock.Context.Mode.HasConflictingCustomizedOrigin;
+        }
+
+        private static bool MatchesPrivateRestoreWorld(PrivateRestoreSelection entry, object world, long nativeEpoch) =>
+            world != null && entry.NativeEpoch == nativeEpoch &&
+            entry.World.TryGetTarget(out object selectedWorld) && ReferenceEquals(selectedWorld, world);
+    }
+}

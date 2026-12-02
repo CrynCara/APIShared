@@ -40,6 +40,15 @@ deleted from the save, so a destroyed building disappears with its entry. Writin
 still writes an empty record, which replaces older data. Return false to write nothing for
 this save; the Extender then keeps the entry its archive already holds.
 
+Call `writer.UseVersion(recordVersion, minimumReader)` inside Capture when the
+entries need a different compatible record version or reader minimum. Each new
+capture starts with the registration's versions. Select a record version between
+1 and the registration's current version, and a reader minimum between its declared
+floor and the selected version. Encode the entries for that schema. Capturing an
+older schema while unknown entries are retained refuses replacement. A protected
+capture refuses versions below its enrolled reader floor and writes a minimum reader
+at least as high as that floor.
+
 **Loaded** runs once at the end of every Extender archive load (`OnLoadSave` or `OnLoadMap`,
 in their Post notification) with that load's result for your record, including `NoRecord`
 when the save has none. Store the entries and apply them when your mission state is ready.
@@ -154,6 +163,22 @@ be reused from `Loaded`, another thread or a later callback. For an actual newly
 created editor world, `client.CriticalSaves.TryConfirmCreatedWorld(participant,
 context, out reason)` accepts only the current `EditorCreated` mission and engine
 boundary; it acknowledges metadata without initializing consumer state.
+
+Participants that require NativeStorage can read an owned 32-byte companion
+fingerprint. Call `TryReadFrozenNativeStorageFingerprint` on the owning
+protected writer thread while its exact NativeStorage checkpoint is frozen
+under the engine monitor. On reload, call `TryReadPreparedNativeStorageFingerprint`
+inside your own exact `Prepared` delivery. It reads the original protected
+companion regardless of callback order. Both records must have original cohort
+markers at their enrolled reader floors. A refused observation returns a null
+fingerprint with a reason.
+
+The digest is SHA-256 over the four ASCII bytes `NSF1`, then two unsigned
+32-bit little-endian lengths in ledger and stores order, then the exact ledger
+and stores entry payloads in that order. Equal payload pairs have equal digests.
+The observations describe bytes only. Continue to use the existing completed
+load, native world, stock and file replacement checks for their respective
+operations. Release the snapshot when its own purpose is complete.
 
 A protected bundle being prepared or delivered (`Written`) does not prove durable
 replacement. The writer checks the actual archive records before replacement;

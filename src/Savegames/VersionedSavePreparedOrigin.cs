@@ -52,6 +52,17 @@ namespace APIShared.Savegames
         internal bool HasRecord { get; }
         internal string UnavailableReason { get; }
         internal byte[] CopyOriginalRecordDigest() => digest == null ? null : (byte[])digest.Clone();
+        internal bool MatchesOriginalRecordDigest(byte[] expectedDigest) =>
+            MatchesSha256(digest, expectedDigest);
+
+        internal static bool MatchesSha256(byte[] first, byte[] second)
+        {
+            const int digestLength = 32;
+            if (first?.Length != digestLength || second?.Length != digestLength) return false;
+            int difference = 0;
+            for (int i = 0; i < digestLength; i++) difference |= first[i] ^ second[i];
+            return difference == 0;
+        }
         internal bool IsReadable => digest != null &&
             (Status == VersionedSaveLoadStatus.Restored || Status == VersionedSaveLoadStatus.NoRecord);
 
@@ -59,14 +70,15 @@ namespace APIShared.Savegames
         internal VersionedSaveLoad Receiver { get; private set; }
         internal int CallbackThread { get; private set; }
         internal bool Active { get; private set; }
-        internal bool Completed { get; private set; }
-        private bool invalidated;
+        // Publication reads may observe invalidation without acquiring the registry.
+        internal bool Completed => Volatile.Read(ref completed);
+        private bool completed, invalidated;
         internal void Activate(VersionedSaveLoad receiver)
         { if (!invalidated) { Receiver = receiver; CallbackThread = Thread.CurrentThread.ManagedThreadId; Active = true; } }
         internal void Finish(bool success)
-        { Active = false; Completed = success && !invalidated; Receiver = null; CallbackThread = 0; }
+        { Active = false; Receiver = null; CallbackThread = 0; Volatile.Write(ref completed, success && !invalidated); }
         internal void Invalidate()
-        { invalidated = true; Active = false; Completed = false; Receiver = null; CallbackThread = 0; }
+        { Volatile.Write(ref completed, false); invalidated = true; Active = false; Receiver = null; CallbackThread = 0; }
     }
 
     internal sealed partial class VersionedSaveDataRegistry

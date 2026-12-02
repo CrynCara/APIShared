@@ -51,10 +51,10 @@ namespace APISharedTests
             }
             internal byte[] SaveCurrent() => Save(new VersionedSaveContext(true, false, "cargo.sav"));
         }
-        private static NativeStorageState State(bool cargo, out CustomGoodId good)
+        private static NativeStorageState State(bool cargo, out CustomGoodId good, StoragePool pool = StoragePool.Granary)
         {
             var state = new NativeStorageState(); good = new CustomGoodId("fish.owner", "fish");
-            Assert.IsTrue(state.TryRegister(good, StoragePool.Granary, out _));
+            Assert.IsTrue(state.TryRegister(good, pool, out _));
             if (cargo)
             {
                 Assert.AreEqual(GoodsTransactionStatus.Applied, state.PrepareCreateCargo(good, 1, 1, 8, out var plan, out _, out _));
@@ -185,7 +185,9 @@ namespace APISharedTests
             internal readonly VersionedSaveDataRegistry Registry;
             internal readonly VersionedSaveDataHandle Handle;
             internal readonly CustomGoodId Good;
+            internal readonly StoragePool GoodPool;
             internal readonly NativeStoredGood StoredGood;
+            internal NativeStorageRetirement Retirement;
             internal long Session;
             internal Func<VersionedSaveContext, byte[]> Save;
             private Action<byte[]> load;
@@ -200,7 +202,8 @@ namespace APISharedTests
             internal string StartupFailure => (string)typeof(NativeStorageRuntime).GetField("failure", Fields).GetValue(Runtime);
 
             internal RuntimeBinding(bool editorCreated, bool cargo = true, bool protectedStorage = false,
-                Action<RuntimeBinding> configure = null, bool activate = true, Action<bool> demandSink = null)
+                Action<RuntimeBinding> configure = null, bool activate = true, Action<bool> demandSink = null, bool retirementOnly = false, Action<NativeStorageState, CustomGoodId> seedStock = null, bool checkpointAvailable = false,
+                ArmoryStartupEffects armoryStartup = null, StoragePool goodPool = StoragePool.Granary)
             {
                 // Demand updates would write native fixture memory if a process-wide cohort
                 // existed. Preserve it; do not clear/replace it to make this fixture run.
@@ -215,17 +218,24 @@ namespace APISharedTests
                     execution = (MissionExecutionSession)typeof(MissionLifecycleService).GetField("executionSession", Fields).GetValue(service);
                     executing = typeof(MissionLifecycleService).GetField("executing", Fields);
                     Published.SetValue(null, service);
-                    Runtime = demandSink == null
+                    Runtime = armoryStartup != null
+                        ? armoryStartup.Create(() => checkpointAvailable)
+                        : retirementOnly
+                        ? new NativeStorageRuntime(demandSink ?? (_ => { }), () => checkpointAvailable)
+                        : demandSink == null
                         ? (NativeStorageRuntime)Activator.CreateInstance(typeof(NativeStorageRuntime), true)
                         : ImportRuntimeWithDemandSink(demandSink);
                     typeof(NativeStorageRuntime).GetField("engine", Fields).SetValue(Runtime, Gate);
                     typeof(NativeStorageRuntime).GetField("ready", Fields).SetValue(Runtime, true);
-                    var stock = State(cargo, out Good);
-                    Assert.IsFalse(stock.HasRows, "This fixture must never enter native building-probe reconciliation.");
+                    GoodPool = goodPool;
+                    var stock = State(cargo, out Good, GoodPool);
+                    seedStock?.Invoke(stock, Good);
+                    if (!retirementOnly) Assert.IsFalse(stock.HasRows, "Ordinary fixture activation must never enter native building-probe reconciliation.");
+                    else Assert.IsFalse(activate, "Retirement fixtures select staged state; they must not run ordinary native activation.");
                     var definitions = (List<NativeStorageGoodRegistration>)typeof(NativeStorageRuntime).GetField("definitions", Fields).GetValue(Runtime);
-                    definitions.AddRange(stock.GetRegistrations());
-                    StoredGood = new NativeStoredGood(Good, StoragePool.Granary);
-                    typeof(NativeStorageRuntime).GetField("registeredHandles", Fields).SetValue(Runtime, new[] { StoredGood });
+                    if (!retirementOnly) definitions.AddRange(stock.GetRegistrations());
+                    StoredGood = new NativeStoredGood(Good, GoodPool);
+                    if (!retirementOnly) typeof(NativeStorageRuntime).GetField("registeredHandles", Fields).SetValue(Runtime, new[] { StoredGood });
                     var capture = (VersionedSaveCapture)Delegate.CreateDelegate(typeof(VersionedSaveCapture), Runtime,
                         typeof(NativeStorageRuntime).GetMethod("Capture", Fields));
                     var prepared = (Action<VersionedSaveLoad>)Delegate.CreateDelegate(typeof(Action<VersionedSaveLoad>), Runtime,
@@ -241,7 +251,7 @@ namespace APISharedTests
                     var registration = new VersionedSaveDataRegistration("causal.storage", "causal-storage", protectedStorage ? 3 : 2, 1,
                         protectedStorage ? new[] { "ledger", "stores", NativeStorageProductionSave.CriticalMarkerEntry } : new[] { "ledger", "stores" },
                         writer => { Captures++; return capture(writer); }, loaded)
-                        { Scope = VersionedSaveScope.SaveGamesAndMaps, SimulationRelevant = protectedStorage, Prepared = prepared };
+                        { Scope = VersionedSaveScope.SaveGamesAndMaps, SimulationRelevant = protectedStorage || retirementOnly, Prepared = prepared };
                     Assert.IsTrue(Registry.TryRegister(registration, out Handle, out string reason), reason);
                     typeof(NativeStorageRuntime).GetField("saveHandle", Fields).SetValue(Runtime, Handle);
                     if (protectedStorage)
@@ -252,6 +262,31 @@ namespace APISharedTests
                         Assert.IsTrue(Registry.TryJoinNativeStorageCriticalSource(enrollment, out reason), reason);
                         typeof(NativeStorageRuntime).GetField("criticalPreparedSource", Fields).SetValue(Runtime, source);
                         Assert.IsTrue(Registry.TryObserveGeneration(Runtime.ImportGenerationChanged, out reason), reason);
+                    }
+                    if (retirementOnly)
+                    {
+                        // Bind the genuine persistence callbacks/registry to controlled mission
+                        // metadata. Native startup/layout/hook installation is deliberately absent.
+                        // Field injection is the existing fixture's backend seam, not a public
+                        // startup qualification or a substitute for native building proof.
+                        VersionedSavePreparedSource source;
+                        if (protectedStorage) source = (VersionedSavePreparedSource)typeof(NativeStorageRuntime).GetField("criticalPreparedSource", Fields).GetValue(Runtime);
+                        else
+                        {
+                            Assert.IsTrue(Registry.TryTrackPreparedSource(registration.OwnerGuid, Handle, out source, out reason), reason);
+                            typeof(NativeStorageRuntime).GetField("retirementPreparedSource", Fields).SetValue(Runtime, source);
+                            Assert.IsTrue(Registry.TryObserveGeneration(Runtime.ImportGenerationChanged, out reason), reason);
+                        }
+                        Assert.IsTrue(Registry.TryTrackStorageRetirementCaptures(source, out reason), reason);
+                        typeof(NativeStorageRuntime).GetField("ready", Fields).SetValue(Runtime, false);
+                        typeof(NativeStorageRuntime).GetField("persistenceReady", Fields).SetValue(Runtime, true);
+                        typeof(NativeStorageRuntime).GetField("retirementOnlyStartup", Fields).SetValue(Runtime, true);
+                        typeof(NativeStorageRuntime).GetField("retirementTracking", Fields).SetValue(Runtime, true);
+                        typeof(NativeStorageRuntime).GetField("retirementCriticalJoined", Fields).SetValue(Runtime, protectedStorage);
+                        typeof(NativeStorageRuntime).GetField("criticalEnrollmentRequested", Fields).SetValue(Runtime, protectedStorage);
+                        Retirement = new NativeStorageRetirement(Runtime, Good);
+                        var declared = (Dictionary<CustomGoodId, NativeStorageRetirement>)typeof(NativeStorageRuntime).GetField("retirements", Fields).GetValue(Runtime);
+                        declared.Add(Good, Retirement);
                     }
                     configure?.Invoke(this);
                     Begin(editorCreated ? MissionStartKind.EditorCreated : MissionStartKind.LoadedSave);

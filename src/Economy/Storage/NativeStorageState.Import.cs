@@ -11,7 +11,8 @@ namespace APIShared.Economy
         // holds the engine monitor, and swaps the returned state only after its final checks.
         // Every publication below belongs to a discarded clone until the entire import succeeds.
         internal bool TryImport(string owner, Row[] additions, CargoLot[] cargoAdditions, byte[] canonicalIntent,
-            Func<int, NativeStorageProbe> probe, out NativeStorageState candidate, out string reason)
+            Func<int, NativeStorageProbe> probe, out NativeStorageState candidate, out string reason,
+            NativeStoragePrivateArmoryOccupancy privateOccupancy = null)
         {
             candidate = null; reason = string.Empty;
             if (activePlan != null || activeCargoPlan != null)
@@ -53,7 +54,7 @@ namespace APIShared.Economy
                     if (store.Probe.GlobalId != row.GlobalId || store.Probe.PlayerId != row.Player || store.Probe.Kind != row.Kind)
                     { reason = "An import row does not name its exact live storage instance, player and pool."; return false; }
                     store.Added += row.Quantity;
-                    if ((long)store.Probe.NativeUsed + store.Before + store.Added > store.Probe.Capacity)
+                    if (!NativeStoragePrivateArmoryOccupancy.AllowsIncrease(store.Probe, store.Before, store.Added, privateOccupancy))
                     { reason = "Native stock and all owners' virtual allocations exceed import destination capacity."; return false; }
                     var account = new GoodPlayer(row.Good, row.Player);
                     totals.TryGetValue(account, out long prior);

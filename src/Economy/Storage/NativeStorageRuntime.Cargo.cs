@@ -10,7 +10,7 @@ namespace APIShared.Economy
         // Bound/staged cargo history and unclassified passive records need the critical save
         // owner, even without native production demand. A provable legacy schema-1 failure
         // retains the existing manual-storage save policy; it does not imply unknown cargo.
-        internal bool HasExternalCargoSaveDemand => CargoSaveCheckpointRequired(ready, blocked && passiveCargoRecord, state, staged);
+        internal bool HasExternalCargoSaveDemand => CargoSaveCheckpointRequired(ready || RetirementPersistenceReady, blocked && passiveCargoRecord, state, staged);
         internal static bool CargoSaveCheckpointRequired(bool initialized, bool passive,
             NativeStorageState current, NativeStorageState pending) => initialized &&
             (passive || current != null && current.HasCargoHistory || pending != null && pending.HasCargoHistory);
@@ -72,7 +72,9 @@ namespace APIShared.Economy
             { reason = "Cargo and storage snapshots must belong to this exact native world."; return false; }
             if (!Reconcile(out reason)) return false;
             NativeStorageNativeRuntime.TryRead(destination.BuildingId, out NativeStorageProbe current);
-            if (!cargoEngine.TryDeposit(state, owner, expected.Value, world, true, destination.Probe, current, quantity, out var lot, out status, out reason)) return false;
+            var armory = ArmoryTransaction.Capture(this, world, destination.Probe.Kind);
+            if (!cargoEngine.TryDeposit(state, owner, expected.Value, world, true, destination.Probe, current,
+                quantity, out var lot, out status, out reason, armory)) return false;
             snapshot = new NativeCargoSnapshot(world, lot); PublishCapacityDemand(state.HasRows); return true;
         }
         internal bool TryDiscardCargo(string owner, NativeCargoSnapshot expected, out NativeCargoSnapshot snapshot,

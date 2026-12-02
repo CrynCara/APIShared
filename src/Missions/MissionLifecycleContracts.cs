@@ -74,7 +74,7 @@ namespace APIShared
         Failed,
         /// <summary>Vanilla initialization threw an exception.</summary>
         Exception,
-        /// <summary>Orderly application exit was requested.</summary>
+        /// <summary>Orderly application exit reached Vanilla's ExitApp or Unity's quitting notification. Earlier retirement keeps its original reason; overlapping signals do not repeat that session's End.</summary>
         ApplicationExit
     }
 

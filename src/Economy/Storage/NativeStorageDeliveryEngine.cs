@@ -96,12 +96,14 @@ namespace APIShared.Economy
         }
 
         internal bool TryDeliver(NativeStorageState state, CustomGoodId good, object expectedWorld, NativeStorageProbe destination,
-            NativeStorageDeliveryActor actor, out GoodsTransactionStatus status, out string reason)
+            NativeStorageDeliveryActor actor, out GoodsTransactionStatus status, out string reason,
+            NativeStorageRuntime.ArmoryTransaction armory = default)
         {
             status = GoodsTransactionStatus.InvalidRequest; reason = string.Empty;
             NativeStorageState.PreparedExchange prepared = null;
             short before = 0;
             bool commit = false;
+            NativeStorageRuntime.ArmoryTransaction.CommitLease publicationLease = default;
             try
             {
                 if (state == null || destination.Kind != StoragePool.Armory || !destination.IsLive ||
@@ -110,14 +112,21 @@ namespace APIShared.Economy
                 WarmCommitPath();
                 if (!actor.TryRead(destination, out before))
                 { reason = "The live worker, workshop, owner or signed cargo does not match."; return false; }
+                if (!armory.CanPrepare)
+                { status = GoodsTransactionStatus.InvalidRequest; reason = "The elected private Armory selection is unavailable."; return false; }
                 long last = state.GetLastSequence(good.OwnerGuid);
                 if (last == long.MaxValue) { status = GoodsTransactionStatus.LimitReached; reason = "The owner's storage sequence is exhausted."; return false; }
                 byte[] intent = Intent(actor, destination, before);
-                status = state.PrepareDelivery(good, last + 1, destination, intent, out prepared, out reason);
+                status = state.PrepareDelivery(good, last + 1, destination, intent, out prepared, out reason, armory.Occupancy);
                 if (status != GoodsTransactionStatus.Applied || prepared == null) return false;
                 if (!prepared.IsPrepared || !Context(out object finalWorld, out reason) || !ReferenceEquals(world, finalWorld) ||
                     !actor.TryRead(destination, out short finalCargo) || finalCargo != before)
                 { status = GoodsTransactionStatus.InvalidRequest; reason = "Delivery identity, cargo or world changed before publication."; return false; }
+                if (armory.IsElected && (!armory.ConfirmDestination(destination, out reason) ||
+                    !prepared.IsPrepared || !actor.TryRead(destination, out short checkedCargo) || checkedCargo != before))
+                { status = GoodsTransactionStatus.InvalidRequest; return false; }
+                if (!armory.TryAcquire(out publicationLease, out reason))
+                { status = GoodsTransactionStatus.InvalidRequest; return false; }
                 commit = true;
             }
             catch (Exception error)
@@ -125,6 +134,7 @@ namespace APIShared.Economy
             finally { if (!commit) prepared?.Dispose(); }
             if (!commit) return false;
             // No normal failure is translated into a refusal after the native cargo store.
+            using (publicationLease)
             using (prepared) PublishCargoAndStorage(actor.CargoCell, (short)(before - 1), prepared);
             reason = string.Empty; return true;
         }
