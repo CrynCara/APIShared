@@ -96,6 +96,226 @@ function Get-WorkshopFileHash([string]$Path) {
     finally { $hash.Dispose(); $stream.Dispose() }
 }
 
+function Assert-ApiWorkshopPathPart([string]$Name) {
+    if ([string]::IsNullOrWhiteSpace($Name) -or $Name -eq '.' -or $Name.Contains('..') -or
+        $Name -match '[\x00-\x1f\x7f<>:"/\\|?*\[\]]|[. ]$|^(CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9])(\.|$)') {
+        throw "Invalid package path component: $Name"
+    }
+}
+
+# Run on the author's disposable release staging tree, before the manifest hashes are written.
+function Expand-ApiWorkshopOptInLayout([string]$Plugins, [string]$MinimumAPISharedVersion) {
+    Assert-ApiWorkshopUnlinkedTree $Plugins
+    $roots = @(Get-ChildItem -LiteralPath $Plugins -Force -Directory)
+    $identities = [Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
+    $targets = [Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
+    $moves = [Collections.Generic.List[object]]::new()
+    $controls = [Collections.Generic.List[object]]::new()
+    $steam = [Collections.Generic.List[object]]::new()
+    $archives = [Collections.Generic.List[object]]::new()
+    foreach ($infoFile in Get-ChildItem -LiteralPath $Plugins -Force -File -Recurse -Filter info.json) {
+        $info = [IO.File]::ReadAllText($infoFile.FullName, [Text.Encoding]::UTF8) | ConvertFrom-Json
+        $guid = [string]$info.GUID
+        Assert-ApiWorkshopPathPart $guid
+        if ($guid -in @('APIShared_Serp', '000shcdese') -or -not $identities.Add($guid)) {
+            throw "Reserved or duplicate mod GUID: $guid"
+        }
+    }
+    foreach ($root in $roots) {
+        $infoPath = Join-Path $root.FullName 'info.json'
+        $json = [IO.File]::ReadAllText($infoPath, [Text.Encoding]::UTF8)
+        $info = $json | ConvertFrom-Json
+        $optIn = $info.PSObject.Properties['APISharedExtractMods']
+        $steamApps = $info.PSObject.Properties['SteamAppDependencies']
+        if ($optIn) {
+            if ($optIn.Value -isnot [array]) { throw "APISharedExtractMods must be an array: $infoPath" }
+            if ($optIn.Value.Count -and ($steamApps -or $info.PSObject.Properties['APISharedSteamAssets'])) {
+                throw "A Steam asset wrapper cannot extract child mods: $infoPath"
+            }
+            $paths = [Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
+            foreach ($relative in $optIn.Value) {
+                if ($relative -isnot [string]) { throw "APISharedExtractMods requires string paths: $infoPath" }
+                foreach ($part in $relative.Split('/')) { Assert-ApiWorkshopPathPart $part }
+                foreach ($previous in $paths) {
+                    if ($previous.StartsWith($relative + '/', [StringComparison]::OrdinalIgnoreCase) -or
+                        $relative.StartsWith($previous + '/', [StringComparison]::OrdinalIgnoreCase)) {
+                        throw "Overlapping extraction paths: $relative and $previous"
+                    }
+                }
+                if (-not $paths.Add($relative)) { throw "Duplicate extraction path: $relative" }
+                $source = Join-Path $root.FullName $relative
+                $child = [IO.File]::ReadAllText((Join-Path $source 'info.json'), [Text.Encoding]::UTF8) | ConvertFrom-Json
+                if ($child.PSObject.Properties['SteamAppDependencies'] -or $child.PSObject.Properties['APISharedSteamAssets'] -or
+                    $child.PSObject.Properties['APISharedExtractMods']) {
+                    throw "An extracted child must be an ordinary final plugin root: $relative"
+                }
+                $target = Join-Path $Plugins ([string]$child.GUID)
+                if ((Test-Path -LiteralPath $target) -or -not $targets.Add($target)) { throw "Extraction target already exists: $target" }
+                $moves.Add(@{Source=$source; Target=$target})
+            }
+            $info.PSObject.Properties.Remove('APISharedExtractMods')
+            $controls.Add(@{Path=$infoPath; Original=$json; Manifest=$info})
+        }
+        if (-not $steamApps) { continue }
+        if ($steamApps.Value -is [array] -and -not $steamApps.Value.Count) { continue }
+        if ((Test-Path -LiteralPath (Join-Path $root.FullName 'SteamAssets')) -or
+            @(Get-ChildItem -LiteralPath $root.FullName -Recurse -Force -File | Where-Object { $_.Extension -in @('.dll', '.semod') }).Count) {
+            throw "SteamAppDependencies requires a loose client-local asset root without DLLs or nested archives: $infoPath"
+        }
+        $wrapper = New-ApiWorkshopSteamWrapper $info $infoPath $MinimumAPISharedVersion ''
+        if (-not $identities.Add($wrapper.GUID)) { throw "Duplicate Steam wrapper GUID: $($wrapper.GUID)" }
+        $steam.Add(@{Path=$infoPath; Root=$root.FullName; Relative=$wrapper.APISharedSteamAssets; Manifest=$wrapper})
+    }
+    foreach ($archive in Get-ChildItem -LiteralPath $Plugins -Force -File -Filter '*.semod') {
+        $info = Read-ApiWorkshopSteamArchive $archive.FullName
+        $wrapper = New-ApiWorkshopSteamWrapper $info $archive.FullName $MinimumAPISharedVersion '.semod'
+        if (-not $identities.Add([string]$info.GUID) -or -not $identities.Add($wrapper.GUID)) {
+            throw "Duplicate Steam package GUID: $($info.GUID)"
+        }
+        $root = Join-Path $Plugins ([string]$info.GUID)
+        if ((Test-Path -LiteralPath $root) -or -not $targets.Add($root)) { throw "Steam wrapper target already exists: $root" }
+        $archives.Add(@{Source=$archive.FullName; Root=$root; Manifest=$wrapper})
+    }
+
+    $encoding = [Text.UTF8Encoding]::new($false)
+    $undo = [Collections.Generic.Stack[scriptblock]]::new()
+    try {
+        foreach ($move in $moves) {
+            [IO.Directory]::Move($move.Source, $move.Target)
+            $undo.Push({ [IO.Directory]::Move($move.Target, $move.Source) }.GetNewClosure())
+        }
+        foreach ($gate in $steam) {
+            $entries = @(Get-ChildItem -LiteralPath $gate.Root -Force)
+            $payload = Join-Path $gate.Root $gate.Relative
+            $container = [IO.Path]::GetDirectoryName($payload)
+            [void][IO.Directory]::CreateDirectory($container)
+            $undo.Push({ [IO.Directory]::Delete($container) }.GetNewClosure())
+            [void][IO.Directory]::CreateDirectory($payload)
+            $undo.Push({ [IO.Directory]::Delete($payload) }.GetNewClosure())
+            foreach ($entry in $entries) {
+                $origin = $entry.FullName
+                $destination = Join-Path $payload $entry.Name
+                if ($entry.PSIsContainer) {
+                    [IO.Directory]::Move($origin, $destination)
+                    $undo.Push({ [IO.Directory]::Move($destination, $origin) }.GetNewClosure())
+                } else {
+                    [IO.File]::Move($origin, $destination)
+                    $undo.Push({ [IO.File]::Move($destination, $origin) }.GetNewClosure())
+                }
+            }
+            $undo.Push({ [IO.File]::Delete($gate.Path) }.GetNewClosure())
+            Write-ApiWorkshopLayoutJson $gate.Path $gate.Manifest
+        }
+        foreach ($gate in $archives) {
+            [void][IO.Directory]::CreateDirectory($gate.Root)
+            $archiveRoot = $gate.Root
+            $undo.Push({ [IO.Directory]::Delete($archiveRoot) }.GetNewClosure())
+            $target = Join-Path $gate.Root $gate.Manifest.APISharedSteamAssets
+            $container = [IO.Path]::GetDirectoryName($target)
+            [void][IO.Directory]::CreateDirectory($container)
+            $undo.Push({ [IO.Directory]::Delete($container) }.GetNewClosure())
+            $source = $gate.Source
+            [IO.File]::Move($source, $target)
+            $undo.Push({ [IO.File]::Move($target, $source) }.GetNewClosure())
+            $infoPath = Join-Path $gate.Root 'info.json'
+            $undo.Push({ [IO.File]::Delete($infoPath) }.GetNewClosure())
+            Write-ApiWorkshopLayoutJson $infoPath $gate.Manifest
+        }
+        foreach ($control in $controls) {
+            $undo.Push({ [IO.File]::WriteAllText($control.Path, $control.Original, $encoding) }.GetNewClosure())
+            Write-ApiWorkshopLayoutJson $control.Path $control.Manifest
+        }
+    } catch {
+        $failure = $_
+        $rollbackErrors = @()
+        while ($undo.Count) {
+            try { & ($undo.Pop()) } catch { $rollbackErrors += $_ }
+        }
+        if ($rollbackErrors.Count) { throw "Package layout failed: $failure. Staging rollback failed: $($rollbackErrors -join '; ')" }
+        throw $failure
+    }
+}
+
+function New-ApiWorkshopSteamWrapper($Info, [string]$Path, [string]$MinimumAPISharedVersion, [string]$Extension) {
+    $guid = [string]$Info.GUID
+    Assert-ApiWorkshopPathPart $guid
+    if ($guid -in @('APIShared_Serp', '000shcdese') -or -not [Version]::TryParse([string]$Info.Version, [ref]([Version]$null))) {
+        throw "Invalid Steam asset identity: $Path"
+    }
+    if ([version]$MinimumAPISharedVersion -lt [version]'0.84.0') { throw 'Steam asset packages require APIShared 0.84.0 or later.' }
+    $apps = $Info.PSObject.Properties['SteamAppDependencies']
+    if (-not $apps -or $apps.Value -isnot [array] -or -not $apps.Value.Count -or
+        @($apps.Value | Where-Object { ($_ -isnot [int] -and $_ -isnot [long]) -or $_ -lt 1 -or $_ -gt [uint32]::MaxValue }).Count) {
+        throw "SteamAppDependencies requires a nonempty array of Steam app IDs: $Path"
+    }
+    foreach ($property in @('NetworkMode','Manifest')) {
+        $field = $Info.PSObject.Properties[$property]
+        if ($field -and (($field.Value -isnot [int] -and $field.Value -isnot [long]) -or $field.Value -ne 0)) {
+            throw "SteamAppDependencies supports only client-local asset packages: $Path"
+        }
+    }
+    if ($Info.PSObject.Properties['APISharedSteamAssets'] -or $Info.PSObject.Properties['APISharedExtractMods']) {
+        throw "A Steam asset payload cannot contain packaging directives: $Path"
+    }
+    $name = if ($Info.PSObject.Properties['Name'] -and $Info.Name) { [string]$Info.Name } else { $guid }
+    $dependencies = [Collections.Generic.List[object]]::new()
+    $apiMinimum = [version]$MinimumAPISharedVersion
+    $apiMaximum = ''
+    $declared = $Info.PSObject.Properties['Dependencies']
+    if ($declared -and $declared.Value -isnot [array]) { throw "Invalid dependency list: $Path" }
+    $dependencyRows = if ($declared) { $declared.Value }
+    foreach ($dependency in $dependencyRows) {
+        if (-not $dependency -or -not $dependency.PSObject.Properties['GUID'] -or -not $dependency.GUID) {
+            throw "Dependency GUID is missing: $Path"
+        }
+        if ($dependency.GUID -ne 'APIShared_Serp') {
+            $dependencies.Add($dependency)
+            continue
+        }
+        if ($dependency.PSObject.Properties['MinimumVersion'] -and $dependency.MinimumVersion -and
+            [version]$dependency.MinimumVersion -gt $apiMinimum) {
+            $apiMinimum = [version]$dependency.MinimumVersion
+        }
+        if ($dependency.PSObject.Properties['MaximumVersion'] -and $dependency.MaximumVersion -and
+            (-not $apiMaximum -or [version]$dependency.MaximumVersion -lt [version]$apiMaximum)) {
+            $apiMaximum = [string]$dependency.MaximumVersion
+        }
+    }
+    if ($apiMaximum -and [version]$apiMaximum -lt $apiMinimum) { throw "Incompatible APIShared dependency: $Path" }
+    $dependencies.Add([ordered]@{GUID='APIShared_Serp'; MinimumVersion=$apiMinimum.ToString(); MaximumVersion=$apiMaximum})
+    return [ordered]@{
+        GUID=$guid + '.APISharedSteamAssets'; Name=$name; Version=[string]$Info.Version; NetworkMode=0
+        Dependencies=$dependencies.ToArray()
+        APISharedSteamAssets='SteamAssets/' + $guid + $Extension
+    }
+}
+
+function Read-ApiWorkshopSteamArchive([string]$Path) {
+    Add-Type -AssemblyName System.IO.Compression.FileSystem
+    $zip = [IO.Compression.ZipFile]::OpenRead($Path)
+    try {
+        $files = [Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
+        $metadata = $null
+        foreach ($entry in $zip.Entries) {
+            $name = $entry.FullName.TrimEnd('/')
+            foreach ($part in $name.Split('/')) { Assert-ApiWorkshopPathPart $part }
+            if (-not $files.Add($name) -or ((($entry.ExternalAttributes -shr 16) -band 0xF000) -eq 0xA000) -or
+                [IO.Path]::GetExtension($name) -in @('.dll','.semod')) {
+                throw "Unsafe Steam asset archive entry: $name"
+            }
+            if ($entry.FullName -ceq 'info.json') { $metadata = $entry }
+        }
+        if (-not $metadata -or $metadata.Length -gt 1MB) { throw "Invalid root info.json in Steam asset archive: $Path" }
+        $reader = [IO.StreamReader]::new($metadata.Open(), [Text.Encoding]::UTF8)
+        try { return $reader.ReadToEnd() | ConvertFrom-Json } finally { $reader.Dispose() }
+    } finally { $zip.Dispose() }
+}
+
+function Write-ApiWorkshopLayoutJson([string]$Path, $Manifest) {
+    $text = ($Manifest | ConvertTo-Json -Depth 100) -replace '\r?\n', "`r`n"
+    [IO.File]::WriteAllText($Path, $text + "`r`n", [Text.UTF8Encoding]::new($false))
+}
+
 # Offline packaging; runtime uses APIShared.Internal.DependencyFreeJson.
 function New-ApiWorkshopInventory {
     param([Parameter(Mandatory)][string]$Directory, [object[]]$LegacyFiles = @())

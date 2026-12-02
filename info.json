@@ -3,13 +3,21 @@
   "Author": "Serpens66",
   "Name": "APIShared",
   "Description": "Shared typed native infrastructure and extensible lobby ModSettings preset API for Serps and third-party mods.",
-  "Version": "0.83.0",
+  "Version": "0.84.0",
   "Website": "https://github.com/SHCDE-APIShared/APIShared",
   "MinimumScriptExtenderVersion": "2.14.0",
   "MaximumScriptExtenderVersion": "",
   "Manifest": 1,
   "NetworkMode": 1,
   "SerpChangelog": [
+    {
+      "Version": "0.84.0",
+      "Changes": [
+        "Prepare explicitly selected nested Workshop mods as ordinary plugin roots and migrate retained player files when updating an owned package.",
+        "Load Steam-dependent client asset packages through the public Script Extender registration API.",
+        "Use normal Script Extender compatibility checks for delivered plugin roots."
+      ]
+    },
     {
       "Version": "0.83.0",
       "Changes": [

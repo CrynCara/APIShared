@@ -87,12 +87,12 @@ retains Lord selection/transport authority and supplies the current verified sou
 its legacy facade adapts results. See [mod data access](docs/MOD_DATA.md).
 
 The separate `bootstrap` project implements the
-[early dependency correction](docs/DEPENDENCY_BOOTSTRAP.md) and runs the Workshop installation pass
+[early plugin activation boundary](docs/DEPENDENCY_BOOTSTRAP.md) and runs the Workshop installation pass
 ([safe installation](docs/WORKSHOP.md)) before the chainloader. It does not reference
 the main APIShared assembly; it binds the selected runtime by a validated package
 pair and owns its hooks for process lifetime. It is outside the runtime source glob. Its `src/EarlyEntry` contains the minimal
-listener entry, `src/DependencyCorrection` keeps provider policy and its hook owner
-together, `src/Package` owns pair validation, and `src/Diagnostics` owns tracing.
+listener entry, `src/DependencyCorrection/HookRuntime.cs` owns the BepInEx
+observer, `src/Package` owns pair validation, and `src/Diagnostics` owns tracing.
 `src/Workshop` runs the [Workshop installation pass](docs/WORKSHOP.md#installation-preloader-swap)
 from Finish with the source-linked `src/Workshop/Install/WorkshopSafeInstall.cs`.
 Package/build tools remain under `tools`; isolated tests live under

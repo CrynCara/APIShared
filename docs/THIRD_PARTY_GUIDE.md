@@ -1244,8 +1244,10 @@ Framework implementation work should follow the
 
 ## Steam game dependencies
 
-A client-side asset mod can add `SteamAppDependencies` to its `info.json`.
-This example uses Stronghold: Definitive Edition as the required Steam app:
+### Loader-based registration on Script Extender 2.15
+
+Declare `SteamAppDependencies` in a client-side asset mod's `info.json`.
+The following example requires access to Stronghold: Definitive Edition.
 
 ```json
 {
@@ -1258,21 +1260,64 @@ This example uses Stronghold: Definitive Edition as the required Steam app:
 }
 ```
 
-Keep the usual asset-mod layout, for example `Override/Atlas/tile_buildings1/`
-with the atlas texture and `atlas.json`. The same manifest works inside an
-asset-only `.semod`. Install both the APIShared plugin and its matching
-preloader from version 0.75.0 or later. With the gate active, the
-Extender registers the package only when Steam reports access to every listed
-app. An absent field or empty list leaves ordinary registration in place.
-Use an array of positive integer Steam app IDs.
+Prepare the loose Workshop package with APIShared's
+[packaging tools](WORKSHOP.md). They place a gated loose asset mod inside its
+own neutral wrapper. The author only adds `SteamAppDependencies` to the
+asset manifest. A nonempty array of positive integer Steam App IDs activates
+this preparation. Missing or empty declarations keep ordinary asset packaging.
 
-**An older, missing or incompatible APIShared preloader can leave the mod
-active.** The stock Extender can load the usual mod layout and ignore this
-field. The gate controls in-game registration. Files already distributed with
-the package remain accessible. Ordinary mod-dependency checks may still see
-the installed manifest, so avoid hard dependencies on gated asset packages.
-Older lobby compatibility checks that compare the entire mod hash can also
-reject different active mod lists.
+For a manual distribution, create the same layout in `BepInEx/plugins`.
+
+```text
+BepInEx/plugins/
+  ExampleGraphics/
+    info.json
+    SteamAssets/
+      Example_SH1Graphics/
+        info.json
+        Override/
+```
+
+Use the existing asset GUID inside the payload. The wrapper's `info.json`
+uses a separate GUID and declares the relative path explicitly.
+
+```json
+{
+  "GUID": "Example_SH1Graphics.APISharedSteamAssets",
+  "Name": "Stronghold graphics loader",
+  "Version": "1.0.0",
+  "Manifest": 0,
+  "NetworkMode": 0,
+  "Dependencies": [{ "GUID": "APIShared_Serp", "MinimumVersion": "0.84.0" }],
+  "APISharedSteamAssets": "SteamAssets/Example_SH1Graphics"
+}
+```
+
+A manual package can use `SteamAssets/Example_SH1Graphics.semod` with
+`info.json` at the archive root. The wrapper contains a single payload and
+passive metadata. Keep all overrides, patches, localization files and
+`Scripts/init.lua` in the payload. Both layers must be client-side asset
+manifests and contain no DLLs. Declare any ordinary dependencies required by
+the payload on the wrapper so SE can check them before launch. The wrapper
+represents installation, and its presence gives no guarantee that Steam
+authorized the payload. A directly discovered mod cannot declare a hard
+dependency on the nested payload GUID.
+
+APIShared checks every declared app on the Unity main thread and registers the
+payload through SE only if every check succeeds. On startup it queries an
+already available Steam session or retries unavailable results at Steam's
+initialization event. A denied or unavailable payload stays inactive for the
+rest of the process. Validate that registration occurs before your resources
+are first loaded. Overrides already cached before the loader runs may require
+moving the assets to a later-loading surface. Steam access may be temporary.
+The gate covers in-game registration, and the delivered files remain on disk.
+
+When updating an existing installation, remove its old directly discoverable
+folder or `.semod` through the normal update or uninstall process. A top-level
+asset carrying the old declaration can still load through stock SE. The
+wrapped payload stays inactive without a compatible APIShared installation.
+
+### Features loaded directly by DLL mods
 
 For a DLL mod, retain its ordinary manifest and apply the result to local
 features in code, for example on the Unity thread after Steam initializes:
@@ -1294,7 +1339,7 @@ can be retried by restarting the game with Steam available. Access reported by
 Steam may be temporary and says nothing about local installation. Keep local
 Steam access decisions out of synchronized gameplay.
 
-See [preloader diagnostics](DEPENDENCY_BOOTSTRAP.md#steam-app-dependencies)
+See [startup diagnostics](DEPENDENCY_BOOTSTRAP.md#steam-app-dependencies)
 for startup troubleshooting.
 
 ## Workshop package cleanup

@@ -19,7 +19,7 @@ namespace APIShared
         /// <summary>Display name of the API plugin.</summary>
         public const string PluginName = "APIShared";
         /// <summary>Current API plugin version.</summary>
-        public const string PluginVersion = "0.83.0";
+        public const string PluginVersion = "0.84.0";
 
         // Services retain this forwarding logger after startup cleanup (failures via RuntimeHealth; Debug only with diagnostics).
         private BepInEx.Logging.ManualLogSource RuntimeLogger => Internal.DebugLogHelper.ForExternalCode(Logger);
@@ -39,6 +39,7 @@ namespace APIShared
             ScriptExtenderFixes.ScriptExtenderFixesRuntime.Initialize(Config, RuntimeLogger);
             ScriptExtenderFixes.LordMediaResolverRuntime.Initialize(RuntimeLogger);
             APIShared.Internal.UnityMainThreadDispatch.InitializeForCurrentThread();
+            Steam.SteamAssetRuntime.Initialize(RuntimeLogger);
             try { Units.AiMilitary.AiRaidAdmission.RegisterAgreement(RuntimeLogger); }
             catch (Exception error) { NativeApiLog.Error(RuntimeLogger, "AI raid agreement registration failed: " + error); }
             // A frame-service failure must not prevent independent managed/native publication.

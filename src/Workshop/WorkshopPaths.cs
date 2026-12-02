@@ -23,6 +23,12 @@ namespace APIShared.Workshop
                 throw new InvalidDataException("A root must be a non-infrastructure BepInEx/plugins/<folder>.");
             return root;
         }
+        internal static string ContainingPluginRoot(string path)
+        {
+            string[] parts = path.Split('/');
+            if (parts.Length < 4) throw new InvalidDataException("Expected a path inside a plugin root: " + path);
+            return PluginRoot(string.Join("/", parts.Take(3)));
+        }
         internal static string DeliveredPath(string path)
         {
             Relative(path); string[] parts = path.Split('/');
@@ -75,6 +81,12 @@ namespace APIShared.Workshop
                     throw new InvalidDataException("Payload hash/size mismatch: " + file.Path);
             }
             var versions = ReadModVersions(package, payload, false);
+            foreach (var migration in package.NestedRootMigrations)
+            {
+                var info = WorkshopPackageCodec.Object(APIShared.Internal.DependencyFreeJson.Parse(File.ReadAllText(Inside(payload, migration.Target + "/info.json"))));
+                if (WorkshopPackageCodec.Text(info, "GUID") != migration.Target.Substring(migration.Target.LastIndexOf('/') + 1))
+                    throw new InvalidDataException("A nested migration target must be named after the delivered mod GUID: " + migration.Target);
+            }
             package.ModGuids = versions.Keys.OrderBy(g => g, StringComparer.Ordinal).ToList().AsReadOnly();
             package.ModVersions = new System.Collections.ObjectModel.ReadOnlyDictionary<string, Version>(versions);
             string[] maps = Directory.GetFiles(source).Where(f => Path.GetExtension(f).Equals(".map", StringComparison.OrdinalIgnoreCase)).ToArray();
@@ -89,6 +101,8 @@ namespace APIShared.Workshop
         private static Dictionary<string, Version> ReadModVersions(WorkshopPackage package, string payload, bool verifyMetadata)
         {
             var versions = new Dictionary<string, Version>(StringComparer.OrdinalIgnoreCase);
+            var steamPayloads = new HashSet<string>(StringComparer.Ordinal);
+            var steamManifests = new List<string>();
             foreach (var file in package.Files.Where(f => Path.GetFileName(f.Path).Equals("info.json", StringComparison.OrdinalIgnoreCase))) {
                 string path = Inside(payload, file.Path);
                 if (verifyMetadata && (!File.Exists(path) || new FileInfo(path).Length != file.Size || WorkshopInventory.Hash(path) != file.Sha256))
@@ -100,7 +114,31 @@ namespace APIShared.Workshop
                     versions.ContainsKey(guid) || guid.Equals(package.Bootstrap?.Guid, StringComparison.OrdinalIgnoreCase))
                     throw new InvalidDataException("Reserved or duplicate mod GUID.");
                 versions.Add(guid, WorkshopPackageCodec.Version(WorkshopPackageCodec.Text(info, "Version")));
+                string root = string.Join("/", file.Path.Split('/').Take(3));
+                bool topLevel = file.Path.Equals(root + "/info.json", StringComparison.Ordinal);
+                if (topLevel && info.TryGetValue("APISharedExtractMods", out object extract) &&
+                    (!(extract is System.Collections.IList paths) || paths.Count != 0))
+                    throw new InvalidDataException("Run Prepare-WorkshopPackage.ps1 on the staging tree to extract opted-in mods: " + file.Path);
+                if (info.TryGetValue("SteamAppDependencies", out object requiredApps) &&
+                    (!(requiredApps is System.Collections.IList ids) || ids.Count != 0))
+                    steamManifests.Add(file.Path);
+                if (info.ContainsKey("APISharedSteamAssets"))
+                {
+                    if (!topLevel || WorkshopPackageCodec.Version(package.MinimumAPISharedVersion) < new Version(0, 84, 0, 0))
+                        throw new InvalidDataException("Steam asset wrappers require a top-level root and APIShared 0.84.0 or later.");
+                    string child = Relative(WorkshopPackageCodec.Text(info, "APISharedSteamAssets"));
+                    string[] parts = child.Split('/');
+                    if (parts.Length != 2 || parts[0] != "SteamAssets")
+                        throw new InvalidDataException("Invalid Steam asset wrapper payload: " + file.Path);
+                    string gatedPath = root + "/" + child;
+                    if (package.Files.Any(f => f.Path.Equals(gatedPath, StringComparison.Ordinal)) &&
+                        child.EndsWith(".semod", StringComparison.OrdinalIgnoreCase))
+                        continue;
+                    steamPayloads.Add(gatedPath + "/info.json");
+                }
             }
+            if (!steamPayloads.SetEquals(steamManifests))
+                throw new InvalidDataException("Run Prepare-WorkshopPackage.ps1 to prepare SteamAppDependencies as an asset wrapper.");
             return versions;
         }
     }

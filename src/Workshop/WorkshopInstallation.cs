@@ -67,9 +67,93 @@ namespace APIShared.Workshop
                 Version = package?.Version ?? previous.Version, Diagnostics = warnings.AsReadOnly()
             };
             plan.Files = package?.Files ?? new WorkshopFile[0];
+            var moves = NestedRoots(plan);
+            plan.NestedRootEvidence = moves.Select(move => move.SourceInfoHash + ":" + move.ParentEvidenceHash).ToArray();
+            if (moves.Any(move => move.SourceInfoHash != "missing"))
+                warnings.Add("The owned nested mod folders will move to separate plugin roots. Files selected by the new keep lists move with them.");
             plan.RemovedFiles = Removed(plan).ToList().AsReadOnly();
             return plan;
         }
+        internal static IReadOnlyList<Install.InstallNestedRoot> NestedRoots(WorkshopInstallPlan plan)
+        {
+            var moves = new List<Install.InstallNestedRoot>();
+            if (plan.Package == null || plan.Package.NestedRootMigrations.Count == 0) return moves;
+            var prior = plan.Previous?.Files ?? Array.Empty<WorkshopFile>();
+            var ownedRoots = new HashSet<string>(prior.Select(file => WorkshopStaging.PluginRoot(file.Path)), StringComparer.OrdinalIgnoreCase);
+            string payload = WorkshopPaths.Inside(plan.Source, "Payload");
+            var legacyEvidence = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+            foreach (var migration in plan.Package.NestedRootMigrations)
+            {
+                string target = WorkshopPaths.Inside(plan.GameRoot, migration.Target);
+                string source = WorkshopPaths.Inside(plan.GameRoot, migration.Source);
+                string parent = WorkshopPaths.ContainingPluginRoot(migration.Source);
+                string local = migration.Source.Substring(parent.Length + 1);
+                if (Install.InstallKeep.Read(WorkshopPaths.Inside(payload, parent)).Any(entry =>
+                    entry.Path.Equals(local, StringComparison.OrdinalIgnoreCase) ||
+                    entry.Path.StartsWith(local + "/", StringComparison.OrdinalIgnoreCase) ||
+                    entry.Folder && local.StartsWith(entry.Path + "/", StringComparison.OrdinalIgnoreCase)))
+                    throw new InvalidDataException("Move keep entries for the old nested folder to its new root: " + migration.Source);
+                string evidenceHash = "";
+                bool sourceExists = Directory.Exists(source);
+                if (File.Exists(source) || sourceExists && ownedRoots.Contains(migration.Target))
+                    throw WorkshopDiagnostics.Blocked("Both layouts exist or the old plugin directory is occupied: " + migration.Source);
+                if (ownedRoots.Contains(migration.Target)) continue;
+                if (Directory.Exists(target) || File.Exists(target))
+                    throw WorkshopDiagnostics.Blocked("An independent or unreceipted folder already exists: " + migration.Target);
+                string infoHash = "missing";
+                if (sourceExists)
+                {
+                    if (plan.Previous == null && plan.ReceiptHash != "missing")
+                        throw WorkshopDiagnostics.Blocked("The existing receipt is unreadable. The old plugin folders cannot be migrated safely.");
+                    string childInfo = migration.Source + "/info.json";
+                    string info = WorkshopPaths.Inside(plan.GameRoot, childInfo);
+                    infoHash = CurrentHash(info);
+                    var manifest = File.Exists(info) ? WorkshopPackageCodec.Object(APIShared.Internal.DependencyFreeJson.Parse(File.ReadAllText(info))) : null;
+                    string guid = migration.Target.Substring(migration.Target.LastIndexOf('/') + 1);
+                    if (manifest == null || WorkshopPackageCodec.Text(manifest, "GUID") != guid)
+                        throw WorkshopDiagnostics.Blocked("Unexpected or missing mod identity in " + childInfo + ".");
+                    if (plan.Previous == null)
+                    {
+                        if (!legacyEvidence.TryGetValue(parent, out evidenceHash))
+                        {
+                            evidenceHash = VerifyLegacyRoot(plan, payload, parent);
+                            legacyEvidence.Add(parent, evidenceHash);
+                        }
+                    }
+                    else if (!prior.Any(file => file.Path == childInfo && file.Sha256 == infoHash) ||
+                             !plan.Previous.ModGuids.Contains(guid, StringComparer.Ordinal))
+                        throw WorkshopDiagnostics.Blocked("The installed receipt does not own the nested mod folder: " + migration.Source);
+                }
+                moves.Add(new Install.InstallNestedRoot(migration.Source, migration.Target, infoHash, evidenceHash));
+            }
+            return moves;
+        }
+
+        private static string VerifyLegacyRoot(WorkshopInstallPlan plan, string payload, string root)
+        {
+            string directory = WorkshopPaths.Inside(plan.GameRoot, root);
+            string hostInfo = root + "/info.json";
+            string hash = CurrentHash(WorkshopPaths.Inside(plan.GameRoot, hostInfo));
+            var releases = plan.Package.LegacyReleases.Where(release =>
+                release.Files.Any(file => file.Path == hostInfo && file.Sha256 == hash)).ToArray();
+            if (releases.Length == 0)
+                throw WorkshopDiagnostics.Blocked("No verified older delivery owns the unreceipted parent folder: " + root);
+            var nested = plan.Package.NestedRootMigrations.Where(move => WorkshopPaths.ContainingPluginRoot(move.Source) == root)
+                .ToDictionary(move => move.Source.Substring(root.Length + 1) + "/", move => WorkshopPaths.Inside(payload, move.Target), StringComparer.OrdinalIgnoreCase);
+            var known = plan.Package.LegacyReleases.SelectMany(release => release.Files).ToLookup(file => file.Path, StringComparer.Ordinal);
+            var current = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            string evidence = Install.InstallNestedRoot.ParentEvidence(directory, WorkshopPaths.Inside(payload, root), nested, (local, actual) => {
+                string file = root + "/" + local;
+                if (actual != null && !known[file].Any(entry => entry.Sha256 == actual))
+                    throw WorkshopDiagnostics.Blocked("The unreceipted parent folder contains an unknown or changed file: " + file);
+                current.Add(file);
+            });
+            if (!releases.Any(release => release.Files.Where(file => file.Path.StartsWith(root + "/", StringComparison.OrdinalIgnoreCase))
+                    .All(file => current.Contains(file.Path))))
+                throw WorkshopDiagnostics.Blocked("The unreceipted parent folder does not match a complete audited delivery: " + root);
+            return evidence;
+        }
+
         internal static void AssertOwnership(string game, ulong id, WorkshopPackage package)
         {
             foreach (var other in Receipts(game, id))

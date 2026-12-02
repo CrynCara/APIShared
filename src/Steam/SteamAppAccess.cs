@@ -1,11 +1,7 @@
 namespace APIShared.Steam
 {
     /// <summary>Local Steam entitlement for the current user at the time of the query.</summary>
-#if API_SHARED_BOOTSTRAP
-    internal
-#else
     public
-#endif
     enum SteamAppAccess
     {
         /// <summary>No answer was available from the Steam client.</summary>

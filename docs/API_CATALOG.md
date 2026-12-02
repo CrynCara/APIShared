@@ -1036,8 +1036,8 @@ has a separate binding and supplies no public pre-capture or enrollment API.
 `ApiShared.ForMod(guid).Steam.GetAppAccess(appId)` reads the current local
 Steam user's access to a related app on the Unity main thread. It distinguishes
 available access, no access and an unavailable Steam session. See
-[Steam game dependencies](THIRD_PARTY_GUIDE.md#steam-game-dependencies) for the
-C# and asset-manifest examples.
+[Steam game dependencies](THIRD_PARTY_GUIDE.md#steam-game-dependencies) for
+the C# example and the asset manifest that delegates startup registration to APIShared.
 
 ## Workshop inventory
 

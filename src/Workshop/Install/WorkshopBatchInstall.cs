@@ -358,6 +358,35 @@ namespace APIShared.Workshop.Install
         {
             var plan = snapshot.Plan;
             string container = paths.Container(plan.WorkshopId);
+            var moves = plan.NestedRoots.ToDictionary(move => move.Target, StringComparer.OrdinalIgnoreCase);
+            var oldParents = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+            foreach (var move in plan.NestedRoots)
+            {
+                string source = paths.Target(move.Source), target = paths.Target(move.Target);
+                string parent = paths.Target(move.ParentRoot);
+                if (!oldParents.ContainsKey(move.ParentRoot)) oldParents.Add(move.ParentRoot, Fingerprint(parent));
+                InstallTree.CheckUnlinked(source);
+                if (File.Exists(target) || Directory.Exists(target))
+                    throw new IOException("An independent folder appeared at " + move.Target + ". Confirm a new installation plan.");
+                if (move.SourceInfoHash == Missing)
+                {
+                    if (File.Exists(source) || Directory.Exists(source))
+                        throw new IOException("An old plugin folder appeared at " + move.Source + ". Confirm a new installation plan.");
+                }
+                else if (InstallTree.FileHash(Path.Combine(source, "info.json")) != move.SourceInfoHash ||
+                         Directory.Exists(paths.Park(plan.PackageId, move.Target)) || File.Exists(paths.Park(plan.PackageId, move.Target)))
+                    throw new IOException("The old plugin folder changed or has competing parked data: " + move.Source);
+            }
+            foreach (var parent in plan.NestedRoots.Where(move => move.ParentEvidenceHash.Length != 0)
+                .GroupBy(move => move.ParentRoot, StringComparer.OrdinalIgnoreCase))
+            {
+                string Candidate(string root) => Path.Combine(container, Number(plan.Targets.IndexOf(root)));
+                var children = plan.NestedRoots.Where(move => move.ParentRoot == parent.Key)
+                    .ToDictionary(move => move.SourcePrefix + "/", move => Candidate(move.Target), StringComparer.OrdinalIgnoreCase);
+                string current = InstallNestedRoot.ParentEvidence(paths.Target(parent.Key), Candidate(parent.Key), children);
+                if (parent.Any(move => move.ParentEvidenceHash != current))
+                    throw new IOException("The audited older delivery changed before installation: " + parent.Key);
+            }
             for (int index = 0; index < plan.Targets.Count + plan.Dropped.Count; index++)
             {
                 bool install = plan.Action == "install" && index < plan.Targets.Count;
@@ -365,7 +394,13 @@ namespace APIShared.Workshop.Install
                 string target = paths.Target(relative);
                 string park = paths.Park(plan.PackageId, relative);
                 var root = AddChange(paths, draft, changes, target);
+                if (oldParents.TryGetValue(relative, out string original) && original != root.Before)
+                    throw new IOException("The old plugin folder changed during migration: " + relative);
                 var parking = AddChange(paths, draft, changes, park);
+                bool newRoot = moves.TryGetValue(relative, out var move);
+                bool migrate = newRoot && move.SourceInfoHash != Missing;
+                if (newRoot && (root.Before != Missing || migrate && parking.Before != Missing))
+                    throw new IOException("A competing folder appeared during migration: " + relative);
                 if (File.Exists(target) || File.Exists(park)) throw new IOException("Expected an installation folder at " + relative + ".");
                 if (install)
                 {
@@ -376,8 +411,9 @@ namespace APIShared.Workshop.Install
                     InstallInventory.VerifyRoot(root.Candidate, relative, plan.TransactionId, files);
                     if (File.Exists(Path.Combine(root.Candidate, InstallKeep.StateName)) || File.Exists(Path.Combine(root.Candidate, InstallTree.CompleteName)))
                         throw new InvalidDataException("Unexpected installer metadata in " + relative + ".");
-                    string source = Directory.Exists(target) ? target : Directory.Exists(park) ? park : null;
-                    InstallKeep.CarryOver(source, root.Candidate, null, file => files[file.Path] = file);
+                    string source = migrate ? paths.Target(move.ParentRoot) : Directory.Exists(target) ? target : Directory.Exists(park) ? park : null;
+                    InstallKeep.CarryOver(source, root.Candidate, null, file => files[file.Path] = file,
+                        sourcePrefix: migrate ? move.SourcePrefix + "/" : "");
                     root.After = Fingerprint(root.Candidate);
                     InstallInventory.VerifyRoot(root.Candidate, relative, plan.TransactionId, files);
                 }

@@ -35,7 +35,7 @@ namespace APIShared.DependencyBootstrap
         private static void Run(string[] args)
         {
             if (args.Length == 3 && args[1] == "pair") { PairContract.Read(args[2]); Console.WriteLine("PASS: built pair validated by runtime contract"); return; }
-            PairTests.Run(game); ShadowTests.Run(); ContractTests.Run(game); SteamDependencyTests.Run(game);
+            PairTests.Run(game); ContractTests.Run(game);
         }
     }
 
@@ -102,42 +102,6 @@ namespace APIShared.DependencyBootstrap
             Reject("exception boundary at injection site", il => {
                 il.Body.ExceptionHandlers[0].TryStart = il.Body.Instructions.Single(i => IsCall(i, "UnityEngine.GameObject", "AddComponent"));
             });
-            var se = Assembly.LoadFrom(Path.Combine(game, "BepInEx/plugins/000shcdese/SHCDESE.dll"));
-            var manager = se.GetType("SHCDESE.API.Components.ModManager.GameAssetModManager", true);
-            var check = manager.GetMethod("PrepareAllAndCheckCompatibility", BindingFlags.NonPublic | BindingFlags.Instance);
-            Require(HookRuntime.ValidateCompatibilityMethod(se) == check, "Installed SE compatibility method refused");
-            Console.WriteLine("PASS: loaded SE compatibility signature/body accepted without binary approval.");
-            foreach (string malformed in new[] { "missing index", "ambiguous index", "changed issues", "branch boundary", "extra return", "return boundary" })
-            using (var copy = new DynamicMethodDefinition(check))
-            using (var context = new ILContext(copy.Definition))
-            {
-                var index = context.Body.Variables.Single(v => v.VariableType.FullName.Contains("Dictionary`2<System.String,SHCDESE.API.Components.ModManager.GameAssetModManager/InstalledModVersion>"));
-                var site = context.Body.Instructions.Single(i => i.OpCode == OpCodes.Newobj && i.Operand is MethodReference m && m.DeclaringType.FullName.Contains("List`1<SHCDESE.API.Components.ModManager.ModCompatibilityIssue>"));
-                if (malformed == "missing index") index.VariableType = context.Module.TypeSystem.Object;
-                if (malformed == "ambiguous index") context.Body.Variables.Add(new VariableDefinition(index.VariableType));
-                if (malformed == "changed issues") site.OpCode = OpCodes.Nop;
-                if (malformed == "branch boundary") context.Body.Instructions.Insert(0, Instruction.Create(OpCodes.Br, site.Next.Next));
-                if (malformed == "extra return") context.Body.Instructions.Add(Instruction.Create(OpCodes.Ret));
-                if (malformed == "return boundary") context.Body.Instructions.Insert(0, Instruction.Create(OpCodes.Br, context.Body.Instructions.Single(i => i.OpCode == OpCodes.Ret)));
-                var before = new BodySnapshot(context);
-                bool rejected = false;
-                try { HookRuntime.ModifyCompatibility(context); } catch (InvalidOperationException) { rejected = true; }
-                Require(rejected, "Malformed SE contract accepted: " + malformed);
-                before.AssertUnchanged(context);
-                Console.WriteLine("PASS: SE rejected before mutation: " + malformed);
-            }
-            ShadowTests.CompareExtender(manager);
-            using (var copy = new DynamicMethodDefinition(check))
-            using (var context = new ILContext(copy.Definition))
-            {
-                var before = new BodySnapshot(context);
-                HookRuntime.ModifyCompatibility(context);
-                before.AssertPreserved(context, false);
-                var compiled = copy.Generate().CreateDelegate(typeof(Func<,,>).MakeGenericType(manager, typeof(string), check.ReturnType));
-                // Desktop CLR cannot JIT Unity ECalls; full PrepareDelegate remains mandatory in the game.
-                GC.KeepAlive(compiled);
-                Console.WriteLine("PASS: actual SE DMD transform and desktop delegate generation; no check invoked.");
-            }
         }
 
         private static void TestRemovedPlugin()
@@ -162,7 +126,7 @@ namespace APIShared.DependencyBootstrap
                 // would throw; reaching hook installation would change these fields.
                 onReady.Invoke(null, null);
                 Require(messages == 0, "Removed plugin must be silent");
-                foreach (string name in new[] { "activation", "chainHook", "compatibilityHook" })
+                foreach (string name in new[] { "activation", "chainHook" })
                     Require(typeof(HookRuntime).GetField(name, BindingFlags.Static | BindingFlags.NonPublic).GetValue(null) == null,
                         "Removed plugin prepared runtime/hook: " + name);
                 string directory = Path.GetDirectoryName(PairContract.SafePath(root, PairContract.RuntimePath));
@@ -258,10 +222,11 @@ namespace APIShared.DependencyBootstrap
                 }
                 var finish = types.Single(t => t.Name == "DependencyBootstrapPatcher").Methods.Single(m => m.Name == "Finish");
                 Require(!finish.Body.Instructions.Any(i => i.Operand is MethodReference m && m.Name == "InvokeHookRuntime"), "Finish dispatches hooks");
-                var boundary=module.Types.Single(t=>t.Name=="HookRuntime").Methods.Single(m=>m.Name=="BeforePlugin").Body.Instructions;
-                var generic=boundary.Single(i=>i.Operand is MethodReference m && m.DeclaringType.Name=="EarlyPluginActivation" && m.Name=="BeforePlugin");
-                var legacy=boundary.Single(i=>i.OpCode==OpCodes.Ldstr && (string)i.Operand=="SHCDESE");
-                Require(boundary.IndexOf(generic)<boundary.IndexOf(legacy),"Generic callback is incorrectly gated by the legacy SE branch");
+                var hook = module.Types.Single(t => t.Name == "HookRuntime");
+                var instructions = hook.Methods.Where(m => m.HasBody).SelectMany(m => m.Body.Instructions);
+                Require(!instructions.Any(i => i.Operand is string text &&
+                    (text == "PrepareAllAndCheckCompatibility" || text == "RegisterAssetModCore")),
+                    "Bootstrap must leave the Extender's compatibility and asset registration methods alone.");
             }
             Console.WriteLine("PASS: early entry has no Unity/MonoMod/Chainloader/HookRuntime type tokens; missing/foreign/duplicate/error listener tests.");
         }

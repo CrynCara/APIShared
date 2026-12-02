@@ -4,7 +4,7 @@
     <OutputType>Library</OutputType><TargetFrameworkVersion>v4.8.1</TargetFrameworkVersion>
     <AssemblyName>APIShared.DependencyBootstrap</AssemblyName><LangVersion>latest</LangVersion>
     <OutputPath>..\BepInEx\patchers\</OutputPath><IntermediateOutputPath>obj\APIShared.DependencyBootstrap\</IntermediateOutputPath>
-    <Optimize>true</Optimize><DefineConstants>API_SHARED_INTERNAL_JSON;API_SHARED_BOOTSTRAP</DefineConstants><WarningLevel>4</WarningLevel><TreatWarningsAsErrors>true</TreatWarningsAsErrors>
+    <Optimize>true</Optimize><DefineConstants>API_SHARED_INTERNAL_JSON</DefineConstants><WarningLevel>4</WarningLevel><TreatWarningsAsErrors>true</TreatWarningsAsErrors>
   </PropertyGroup>
   <ItemGroup>
     <Reference Include="System" /><Reference Include="System.Core" />
@@ -14,12 +14,7 @@
     <Reference Include="Mono.Cecil"><HintPath>$(GameDir)\BepInEx\core\Mono.Cecil.dll</HintPath><Private>false</Private></Reference>
     <Reference Include="MonoMod.RuntimeDetour"><HintPath>$(GameDir)\BepInEx\core\MonoMod.RuntimeDetour.dll</HintPath><Private>false</Private></Reference>
     <Reference Include="MonoMod.Utils"><HintPath>$(GameDir)\BepInEx\core\MonoMod.Utils.dll</HintPath><Private>false</Private></Reference>
-    <Reference Include="com.rlabrecque.steamworks.net"><HintPath>$(GameDir)\Stronghold Crusader Definitive Edition_Data\Managed\com.rlabrecque.steamworks.net.dll</HintPath><Private>false</Private></Reference>
-<!-- Steam references are resolved only when queried, after the early loader boundary. -->
-    
     <Compile Include="src\Package\PairActivation.cs" />
-    <Compile Include="src\DependencyCorrection\ShadowInventory.cs" />
-    <Compile Include="src\DependencyCorrection\ShadowRuntime.cs" />
     <Compile Include="..\src\ModSettings\Internal\DependencyFreeJson.cs"><Link>Shared\DependencyFreeJson.cs</Link></Compile>
     <Compile Include="src\Diagnostics\ProbeIdentity.cs" /><Compile Include="src\Package\PairContract.cs" />
     <Compile Include="src\Diagnostics\ProbeTrace.cs" />
@@ -32,12 +27,6 @@
     <Compile Include="..\src\Workshop\Install\WorkshopSafeInstall.cs"><Link>Shared\WorkshopSafeInstall.cs</Link></Compile>
     <Compile Include="..\src\Workshop\Install\WorkshopBatchInstall.cs"><Link>Shared\WorkshopBatchInstall.cs</Link></Compile>
     <Compile Include="..\src\Workshop\WorkshopManagerPolicy.cs"><Link>Shared\WorkshopManagerPolicy.cs</Link></Compile>
-  </ItemGroup>
-  <ItemGroup>
-    <Compile Include="src\SteamDependencies\*.cs" />
-    <Compile Include="..\src\Core\Patching\SafeIlHook.cs" />
-    <Compile Include="..\src\Steam\SteamAppAccess.cs" />
-    <Compile Include="..\src\Steam\SteamAppAccessQuery.cs" />
   </ItemGroup>
   <Import Project="$(MSBuildToolsPath)\Microsoft.CSharp.targets" />
 </Project>

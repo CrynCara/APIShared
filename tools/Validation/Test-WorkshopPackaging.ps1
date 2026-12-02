@@ -120,6 +120,49 @@ try {
         try { Assert-ApiWorkshopZipLayout -ZipPath $bad -Guid 'Example' } catch { $rejected = $true }
         if (-not $rejected) { throw "Unsafe ZIP accepted: $entryName" }
     }
+    $optInStage = Join-Path $fixture 'opt-in'
+    $plugins = Join-Path $optInStage 'Payload/BepInEx/plugins'
+    foreach ($row in @(
+        @('Pack', '{"GUID":"Pack","Version":"1.0","APISharedExtractMods":["Mods/NamedChild"]}'),
+        @('Pack/Mods/NamedChild', '{"GUID":"Extracted","Version":"1.0"}'),
+        @('Pack/Mods/LeaveHere', '{"GUID":"Unlisted","Version":"1.0"}'),
+        @('Pack/Mods/Empty', '{"GUID":"Empty","Version":"1.0"}'),
+        @('Consumer', '{"GUID":"Consumer","Version":"1.0","Dependencies":[{"GUID":"Extracted"}]}'),
+        @('LooseGate', '{"GUID":"LooseGate","Version":"1.0","SteamAppDependencies":[3024040],"Dependencies":[{"GUID":"Consumer"}]}')
+    )) {
+        $directory = Join-Path $plugins $row[0]
+        [void][IO.Directory]::CreateDirectory($directory)
+        [IO.File]::WriteAllText((Join-Path $directory 'info.json'), $row[1])
+    }
+    $archive = [IO.Compression.ZipFile]::Open((Join-Path $plugins 'gate.semod'), [IO.Compression.ZipArchiveMode]::Create)
+    try {
+        $writer = [IO.StreamWriter]::new($archive.CreateEntry('info.json').Open())
+        try { $writer.Write('{"GUID":"ArchiveGate","Version":"1.0","SteamAppDependencies":[3024040]}') } finally { $writer.Dispose() }
+    } finally { $archive.Dispose() }
+    $prepare = Join-Path $PSScriptRoot '../Prepare-WorkshopPackage.ps1'
+    $prepared = & $prepare -Directory $optInStage -PackageId 'Pack' -Version '1.0' -MinimumAPISharedVersion '0.84.0'
+    if ($prepared.Roots -notcontains 'BepInEx/plugins/Extracted' -or
+        $prepared.Roots -notcontains 'BepInEx/plugins/ArchiveGate' -or
+        $prepared.Files.Path -notcontains 'BepInEx/plugins/Pack/Mods/LeaveHere/info.json' -or
+        $prepared.Files.Path -notcontains 'BepInEx/plugins/LooseGate/SteamAssets/LooseGate/info.json' -or
+        $prepared.Files.Path -notcontains 'BepInEx/plugins/ArchiveGate/SteamAssets/ArchiveGate.semod' -or
+        (Test-Path -LiteralPath (Join-Path $plugins 'Pack/Mods/NamedChild'))) { throw 'Opt-in preparation produced an incorrect layout.' }
+    $loose = [IO.File]::ReadAllText((Join-Path $plugins 'LooseGate/info.json')) | ConvertFrom-Json
+    if ($loose.SteamAppDependencies -or $loose.Dependencies.GUID -notcontains 'Consumer' -or
+        $loose.Dependencies.GUID -notcontains 'APIShared_Serp') { throw 'Steam gate metadata leaked or lost declared dependencies.' }
+    $manifestPath = Join-Path $optInStage 'apishared-workshop.json'
+    $first = Get-WorkshopFileHash $manifestPath
+    $null = & $prepare -Directory $optInStage -PackageId 'Pack' -Version '1.0' -MinimumAPISharedVersion '0.84.0'
+    if ((Get-WorkshopFileHash $manifestPath) -cne $first) { throw 'Prepared layout is not repeatable.' }
+    foreach ($option in @('["Mods/Empty","Mods/../Other"]','["Mods/Empty","Mods/Empty/Nested"]','["Mods/Empty","Mods/Empty"]','"Mods/Empty"')) {
+        $packInfo = Join-Path $plugins 'Pack/info.json'
+        [IO.File]::WriteAllText($packInfo, ('{"GUID":"Pack","Version":"1.0","APISharedExtractMods":' + $option + '}'))
+        $rejected = $false
+        try { $null = & $prepare -Directory $optInStage -PackageId 'Pack' -Version '1.0' -MinimumAPISharedVersion '0.84.0' } catch { $rejected = $true }
+        if (-not $rejected -or -not (Test-Path -LiteralPath (Join-Path $plugins 'Pack/Mods/Empty/info.json'))) {
+            throw "Malformed extraction moved files: $option"
+        }
+    }
 } finally {
     # The fixture is generated locally and contains no links or external paths.
     if (-not [IO.Path]::GetFullPath($fixture).StartsWith([IO.Path]::GetTempPath(), [StringComparison]::OrdinalIgnoreCase)) { throw 'Unsafe fixture path.' }
