@@ -118,11 +118,12 @@ registered first among equally specific packages.
 
 Packages built in code: the key of the `sprites` dictionary is now the actual slot in the GM
 file's sprite table (the index `spriteLoader.GetGMSprite` takes), not the number in the sprite
-name. Most files number both alike. `tile_sea_shore` differs: its images follow
-`tile_sea_new_01` in the shared GM file, so name number 7 is slot 2167 + 7. Groups whose own
-name contains '-' (for example `float_pop_circ-1`, `smoke-30x30`) were also affected, because
-the name number was cut at the last '-'. Re-key such sprites by slot, or build the package from
-a folder, where frame names are translated for you. `ownerRadius` is now `int?`; omitting it selects the automatic default
+name. Only groups that the game loads at a slot offset are affected; in vanilla that is
+`tile_sea_shore` only: its images follow `tile_sea_new_01` in the shared GM file, so name
+number 7 is slot 2167 + 7 (under the old key its images also collided with `tile_sea_new_01`
+images of the same number). For every other group, including names that contain '-' or
+spaces, the name number equals the slot, so existing keys stay valid. Re-key `tile_sea_shore`
+sprites by slot, or build the package from a folder, where frame names are translated for you. `ownerRadius` is now `int?`; omitting it selects the automatic default
 described in [Owner fallback](#owner-fallback) instead of 0.
 
 ### Graphics groups and atlases
