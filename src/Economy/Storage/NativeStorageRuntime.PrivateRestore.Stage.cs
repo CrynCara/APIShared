@@ -20,7 +20,7 @@ namespace APIShared.Economy
         // and does not expose either value before provider publication.
         internal bool TryStagePrivateArmoryRestore<TState>(NativeStorageRetirement handle, CriticalSaveParticipant participant,
             VersionedSaveLoad load, byte[] expectedNativeStorageFingerprint, TState state,
-            ReadOnlySpan<NativeStoragePrivateArmoryOccupancy.Claim> claims,
+            ReadOnlySpan<NativeStorageArmoryClaim> claims,
             out NativeStoragePrivateRestore<TState> restore, out string reason) where TState : class
         {
             restore = null;

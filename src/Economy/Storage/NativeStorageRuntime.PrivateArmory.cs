@@ -19,15 +19,21 @@ namespace APIShared.Economy
             internal readonly NativeStorageRetirement Retirement;
             internal readonly CriticalSaveParticipant Participant;
             internal readonly VersionedSavePreparedSource NativeSource;
+            internal readonly NativeStorageArmoryCapacity PublicHandle;
 
             internal PrivateArmoryCapacityOwner(NativeStorageRetirement retirement,
                 CriticalSaveParticipant participant, VersionedSavePreparedSource nativeSource)
-            { Retirement = retirement; Participant = participant; NativeSource = nativeSource; }
+            {
+                Retirement = retirement;
+                Participant = participant;
+                NativeSource = nativeSource;
+                PublicHandle = new NativeStorageArmoryCapacity(this);
+            }
 
             // Prepared can run ahead of native activation. The exact elected binding
             // scopes staging and the registry verifies the original delivery.
             internal bool TryStageRestore<TState>(VersionedSaveLoad load, byte[] fingerprint, TState state,
-                ReadOnlySpan<NativeStoragePrivateArmoryOccupancy.Claim> claims,
+                ReadOnlySpan<NativeStorageArmoryClaim> claims,
                 out NativeStoragePrivateRestore<TState> restore, out string reason) where TState : class
             {
                 var runtime = Retirement.Runtime;
@@ -60,7 +66,7 @@ namespace APIShared.Economy
             // operation. Leave selected and previously returned snapshots immutable.
             // A retained prior snapshot no longer authorizes changes after replacement.
             internal bool TryReplaceCurrent<TState>(NativeStoragePrivateRestore<TState> restore, TState expectedState,
-                TState replacementState, ReadOnlySpan<NativeStoragePrivateArmoryOccupancy.Claim> changes,
+                TState replacementState, ReadOnlySpan<NativeStorageArmoryClaim> changes,
                 out string reason) where TState : class =>
                 Retirement.Runtime.TryReplacePrivateArmoryState(this, restore, expectedState, replacementState, changes, out reason);
         }
@@ -211,7 +217,11 @@ namespace APIShared.Economy
         internal bool TryPublishEmptyPrivateArmoryCapacity(out string reason) =>
             TryPublishEmptyPrivateArmoryCapacity(Volatile.Read(ref privateArmoryCapacityOwner), out reason);
 
-        private bool TryPublishEmptyPrivateArmoryCapacity(PrivateArmoryCapacityOwner owner, out string reason)
+        private bool TryPublishEmptyPrivateArmoryCapacity(PrivateArmoryCapacityOwner owner, out string reason) =>
+            TryPublishEmptyPrivateArmoryCapacity(owner, null, 0, out reason);
+
+        private bool TryPublishEmptyPrivateArmoryCapacity(PrivateArmoryCapacityOwner owner,
+            VersionedSavePreparedOrigin expectedMapOrigin, long expectedMapSession, out string reason)
         {
             if (owner == null || !ReferenceEquals(owner, Volatile.Read(ref privateArmoryCapacityOwner)) ||
                 !OwnsRetirement(owner.Retirement))
@@ -230,6 +240,10 @@ namespace APIShared.Economy
                 var registry = owner.NativeSource.Registry;
                 if (!registry.TryReadPrivateArmoryArchiveAbsence(owner.Participant.PreparedSource,
                     world, clock.Context.SessionId, out var absence, out reason)) return false;
+                if (expectedMapOrigin != null && (!ReferenceEquals(absence, expectedMapOrigin) ||
+                    expectedMapSession != clock.Context.SessionId || storageOrigin.LoadSource != absence.LoadSource ||
+                    !MatchesPrivateArmoryLoadedMap(absence.LoadSource, clock.Context.StartKind)))
+                { reason = "The exact loaded-map absence and native world are required for this token."; return false; }
                 long generation = absence.Generation, epoch = WorkerProductionWorldSafety.Generation;
                 if (!CanPublishArmoryAbsenceWithPendingImports(owner, pending, generation, clock.Context.SessionId, out reason))
                     return false;

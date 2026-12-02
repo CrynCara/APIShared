@@ -116,8 +116,8 @@ namespace APISharedTests
                         out var owner, out string reason), reason);
                     primary.ArmoryOwner = owner;
                     primary.ArmoryClaims = quantity == 0
-                        ? Array.Empty<NativeStoragePrivateArmoryOccupancy.Claim>()
-                        : new[] { new NativeStoragePrivateArmoryOccupancy.Claim(12, 120, 1, quantity) };
+                        ? Array.Empty<NativeStorageArmoryClaim>()
+                        : new[] { new NativeStorageArmoryClaim(12, 120, 1, quantity) };
                 }))
             lock (fixture.Gate)
             using (new PrivateRestoreEngineScope(fixture.Gate))

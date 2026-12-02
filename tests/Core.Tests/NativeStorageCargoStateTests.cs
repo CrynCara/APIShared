@@ -48,7 +48,7 @@ namespace Core.Tests
             var lot = Create(state, good);
             var live = Store(pool: StoragePool.Armory, native: 46);
             Assert.IsTrue(NativeStoragePrivateArmoryOccupancy.TryBuild(
-                new[] { new NativeStoragePrivateArmoryOccupancy.Claim(live.Slot, live.GlobalId, live.PlayerId, 3) },
+                new[] { new NativeStorageArmoryClaim(live.Slot, live.GlobalId, live.PlayerId, 3) },
                 out var index, out string reason), reason);
             var before = Capture(state);
 
