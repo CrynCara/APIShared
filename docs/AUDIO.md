@@ -282,8 +282,15 @@ Source families fail independently: `IsSourceAvailable(key)` and
 entry. A ready shared pipeline does not imply every generator family is ready.
 The additional overload takes `selection` as the third argument, before Pre/Post;
 the unrestricted overload selects `UnitVoiceSelection.All`.
-Registration and executable hooks persist until process exit. `SetEnabled` changes
-logical activation, including from another thread, without removing hooks.
+APIShared installs the shared speech hooks during startup, even when no mod has
+registered a rule. This makes `Available` and the source diagnostics meaningful
+before a consumer registers. With no enabled rules, the native hooks forward
+speech to the game without capturing source context. Mods that route or replace
+unit speech should register through `UnitVoiceEvents` so APIShared coordinates
+the shared sites.
+
+Registrations and executable hooks persist until process exit. `SetEnabled`
+changes logical activation, including from another thread.
 
 Pre and Post execute synchronously on Unity, outside registry locks, ordered by
 numeric order, ordinal owner GUID and registration ID, without replay. One
