@@ -108,10 +108,15 @@ namespace APIShared
         }
 
         private MissionLifecycleService(ManualLogSource log)
+            : this(log, null)
+        {
+        }
+
+        internal MissionLifecycleService(ManualLogSource log, MissionLifecycleState state)
         {
             this.log = log;
             unityThread = Thread.CurrentThread.ManagedThreadId;
-            state = new MissionLifecycleState(ex => Report(ex));
+            this.state = state ?? new MissionLifecycleState(ex => Report(ex));
         }
 
         // Script Extender and game members this service's own code binds; checked once at creation (issue #7).
@@ -194,7 +199,7 @@ namespace APIShared
             }
             catch (Exception ex)
             {
-                foreach (var subscription in candidate.subscriptions) { try { subscription.Dispose(); } catch { } }
+                candidate.RollbackSubscriptions();
                 for (int i = candidate.hooks.Count - 1; i >= 0; i--)
                 { try { candidate.hooks[i].Undo(); } catch { } try { candidate.hooks[i].Dispose(); } catch { } }
                 diagnostic = Status(NativeCapabilityState.Faulted, ex.Message);
@@ -333,8 +338,11 @@ namespace APIShared
             { Safe(() => End(MissionEndReason.ApplicationExit)); exit(self); });
         }
 
-        private void Subscribe()
+        internal void Subscribe()
         {
+            // Application.Quit bypasses FatControler.ExitApp. This process-rooted owner
+            // retains the handler; failed creation removes it before rolling back hooks.
+            UnityEngine.Application.quitting += OnApplicationQuitting;
             // These callbacks must NEVER escape into SE: its detour catch blocks can call Vanilla twice.
             subscriptions.Add(MapLoaderR3EventHooks.OnUnloadMap.Observable.Subscribe(e => Safe(() =>
             {
@@ -354,6 +362,17 @@ namespace APIShared
                     state.Checkpoint(op.Id, Capture(op), MissionInitializationPhase.AfterNativeStart);
                 else op.NativeFailed = true;
             })));
+        }
+
+        private void OnApplicationQuitting() => Safe(() => End(MissionEndReason.ApplicationExit));
+
+        // Failed installation (or an isolated managed fixture) only: published owners keep
+        // their subscriptions for process lifetime. Attempt every cleanup after a partial Subscribe.
+        internal void RollbackSubscriptions()
+        {
+            try { UnityEngine.Application.quitting -= OnApplicationQuitting; } catch { }
+            foreach (var subscription in subscriptions) { try { subscription.Dispose(); } catch { } }
+            subscriptions.Clear();
         }
 
         private static Operation Seed(MissionStartKind kind, GameModeKind intent, string file = null, string name = null) =>

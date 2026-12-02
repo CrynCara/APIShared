@@ -107,11 +107,22 @@ namespace APIShared.Economy
         private VersionedSaveDataHandle saveHandle;
         private NativeStorageProductionSave productionSave;
 
+        // An ordinary retirement freeze requires an idle registry. The writer calls this
+        // before opening an independent participant's critical frame.
+        internal bool TryFreezeOrdinaryRetirementBeforeCriticalFrame(WorkerProductionSaveRequirements requirements)
+        {
+            if (!requirements.Storage || !requirements.CriticalCohort ||
+                !retirementOnlyStartup || criticalEnrollmentRequested) return false;
+            FreezeProductionSave(protectedCapture: false);
+            return true;
+        }
+
         internal void FreezeProductionSave() => FreezeProductionSave(false);
         internal void FreezeProductionSave(bool protectedCapture)
         {
             if (retirementOnlyStartup)
             {
+                if (protectedCapture && TryFreezeRetirementCreatedEditor()) return;
                 if (!RetirementContext(out object retirementWorld, out NativeStorageState retirementState, out string retirementReason))
                     throw new InvalidOperationException(retirementReason);
                 // Freeze the exact selected pair; no activation or foreign-owner loss maintenance.
@@ -144,6 +155,61 @@ namespace APIShared.Economy
             if (!ReferenceEquals(world, MissionLifecycleService.NativeWorld) || blocked)
                 throw new InvalidDataException("The native world changed during storage save preparation.");
             productionSave = frozen;
+        }
+
+        // A blank editor world has no archive callback. Retain the existing joined-source
+        // created-world token solely to save and refuse it if metadata later revokes it.
+        private bool TryFreezeRetirementCreatedEditor()
+        {
+            var clock = MissionLifecycleService.NativeClock;
+            if (!criticalEnrollmentRequested || clock?.Context.StartKind != MissionStartKind.EditorCreated) return false;
+            object world = clock.World;
+            long session = clock.Context.SessionId;
+            if (!RetirementPersistenceReady || engine == null || !Monitor.IsEntered(engine) ||
+                productionSave != null || NativeStorageNativeRuntime.B6100Depth != 0 ||
+                clock.Context.Mode.Kind == GameModes.GameModeKind.Unknown || clock.Context.Mode.IsRealMultiplayer ||
+                world == null || session <= 0 || clock.World.Mission != session ||
+                session != (MissionLifecycleService.ActiveContext?.SessionId ?? 0) ||
+                !ReferenceEquals(world, MissionLifecycleService.NativeWorld) || !retirementCheckpointAvailable())
+                throw new InvalidOperationException("The exact idle protected editor-created world is required.");
+
+            lock (importSync)
+            {
+                if (HasPendingImports || !ReferenceEquals(world, MissionLifecycleService.NativeWorld))
+                    throw new InvalidOperationException("Storage imports or a replacement world interrupt editor checkpoint preparation.");
+                var source = RetirementSource;
+                if (CanCreateWithoutArchive(stagedSession, session, clock.Context.StartKind) &&
+                    (!blocked || !ReferenceEquals(world, blockedWorld)))
+                {
+                    var empty = CreateEmpty();
+                    var prepared = NativeStoragePreparedLoad.ForBlankWorld(empty, session);
+                    if (!source.Registry.TryAuthorizeCriticalCreatedWorld(source, world, session, out var origin, out string authorizationReason))
+                        throw new InvalidOperationException(authorizationReason);
+
+                    preparedLoad = prepared; preparedCreatedWorld = true; staged = empty;
+                    preparedCreatedOrigin = origin; preparedStorageOrigin = null;
+                    blocked = false; blockedWorld = null; failure = null; passiveCargoRecord = false;
+                    unreadyArchiveSaveDemand = false; Volatile.Write(ref boundWorld, null);
+                }
+
+                var candidate = ReferenceEquals(world, Volatile.Read(ref boundWorld)) ? state : staged;
+                if (blocked || stagedSession != session || !preparedCreatedWorld || preparedCreatedOrigin == null ||
+                    candidate == null || candidate.HasPreparedPublication)
+                    throw new InvalidOperationException("The exact retained editor-created storage state is unavailable.");
+                var checkpoint = new NativeStorageProductionSave(candidate, world, protectedCapture: true, registry: source.Registry);
+                if (!ReferenceEquals(world, MissionLifecycleService.NativeWorld) ||
+                    session != (MissionLifecycleService.ActiveContext?.SessionId ?? 0))
+                    throw new InvalidOperationException("The world changed before storage checkpoint publication.");
+                if (!source.Registry.TryAcquireCriticalWorldPublication(source, null, preparedCreatedOrigin,
+                    world, session, out var lease, out string reason))
+                    throw new InvalidOperationException(reason);
+                using (lease)
+                {
+                    state = candidate; Volatile.Write(ref boundWorld, world); staged = null; productionSave = checkpoint;
+                }
+                preparedLoad.ReleaseState();
+                return true;
+            }
         }
 
         internal bool TryReadFrozenNativeStorageFingerprint(CriticalSaveParticipant participant, out byte[] fingerprint, out string reason)
