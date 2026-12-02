@@ -107,7 +107,12 @@ namespace APIShared
             internal Economy.WorkerProductionRuntime.RestartAgreement RestartProductionApproval;
         }
 
-        internal MissionLifecycleService(ManualLogSource log, MissionLifecycleState state = null)
+        private MissionLifecycleService(ManualLogSource log)
+            : this(log, null)
+        {
+        }
+
+        internal MissionLifecycleService(ManualLogSource log, MissionLifecycleState state)
         {
             this.log = log;
             unityThread = Thread.CurrentThread.ManagedThreadId;
