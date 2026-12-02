@@ -479,7 +479,7 @@ namespace APIShared.Presentation
         private Sprite Pick(int owner, long key, bool unit, bool extenderOverride, out LordVariantEntry chosen)
         {
             chosen = null;
-            if (owner <= 0 || !identity.TryGet(owner, out LordIdentity who)) return null;
+            if (!identity.TryGet(owner, out LordIdentity who)) return null;
             foreach (LordVariantEntry entry in OrderFor(owner, who).Order)
                 if (TryVariant(entry, key, unit, extenderOverride, out Sprite sprite))
                 { chosen = entry; return sprite; }

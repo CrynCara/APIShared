@@ -287,19 +287,24 @@ registering one package from `Awake` for the custom lord "Bischof" and `SK_ABBOT
 - The replacement stayed correct in all four view rotations.
 - The same result held in a second, newly started mission of the same session.
 
-## Remaining live acceptance
+## Follow-up acceptance
 
-Unit tests exercise the production paint-site code with a fake game world. The updated
-registration, selection and slot identification still need running-game acceptance:
+The workspace UiAcceptance scenarios cover these live cases in offline skirmishes.
 
-- Team colour: unit sprites drawn with the package mask and the `Unlit/TeamColour` material,
-  including chop feet and transparency; team-colour building animations (for example
-  `anim_windmill`, `anim_flags`) drawn with the package mask.
-- Script Extender atlas and individual sprite overrides with replacement disabled and enabled.
-- Sprite-name and group matching for files other than `tile_buildings2`, and the frame numbers
-  of unit bodies (drawn as image - 1), light tiles and alternate frames.
-- Chevrons (wall sides) and units with package images.
-- Wall fill-in and building animation owners in all four view rotations, including a rotation
-  during a mission.
-- Load timing with a loaded savegame.
-- Performance: frame time with many walls, animations and units on screen.
+- `SP-lord-variant-overrides` checks Atlas and single-image Script Extender overrides,
+  preserves them by default, replaces them with opt-in in all four views, and checks
+  the replacements again after loading a save.
+- `SP-lord-variant-world` checks stockpile sectors and connectors, on-demand nearby
+  buildings, a stockpile graphics package, and same- and mixed-owner wall corners.
+  It compares both corner rules against the original sprite in each of the four views.
+- `SP-lord-variant-team-colour` observes two live windmill animations and reuses their
+  frames with two controlled palette inputs. It compares the replacement renderer
+  with the original tint and checks the imported atlas and mask.
+- `SP-lord-variant-performance` records frame time with 25 visible wells and switches
+  the variant off, on and off in one mission. Sprite-index diagnostics separately time
+  resource collection and indexing.
+- `SP-skin-compatibility` and `SP-skin-visual` exercise another consumer through
+  the shared paint hooks, including build preview and animation ownership.
+
+The runtime and core tests also cover the slot calculations, aliases and paint claims.
+The live timings describe the tested scenes and installation.

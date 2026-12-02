@@ -228,11 +228,14 @@ namespace APISharedTests
             world.WallFillin = WallFillinSite<WallSlot>.Registry;
             Sprite vanilla = world.AddVanilla(54, 47), abbotArt = NewSprite();
             world.Lords[2] = new LordIdentity("", "SK_ABBOT", 0, LordCulture.European, true);
+            // An unowned tile can still produce default values through the Extender's player APIs.
+            world.Lords[0] = new LordIdentity("", "", -1, LordCulture.Unknown, false);
             world.Buildings[(212, 190)] = 2;
             world.Corners[(210, 190)] = Corner(210, 190, 2, 2);
             world.Corners[(208, 194)] = Corner(208, 194, 2, 3);
             LordGraphicVariantService service = NewService(world);
-            Assert.IsTrue(service.TryRegister("owner.mod", Package("abbot", Ai("SK_ABBOT"), 3, (54, 47, abbotArt)), out string reason), reason);
+            var allPlayers = new LordVariantSelector(allAi: true, includeHumans: true);
+            Assert.IsTrue(service.TryRegister("owner.mod", Package("all", allPlayers, 3, (54, 47, abbotArt)), out string reason), reason);
 
             // The layer reports tilemap coordinates of the current rotation; the owner lookup starts on the game tile.
             LordTilemapCoordinates.ToTilemap(210, 190, 400, 0, out int tx, out int ty);
