@@ -92,11 +92,13 @@ namespace APIShared.Economy
         }
 
         // Select, never activate/reconcile: a refused operation cannot debit any other owner.
-        private bool RetirementContext(out object world, out NativeStorageState current, out string reason)
+        private bool RetirementContext(out object world, out NativeStorageState current, out string reason,
+            NativeStorageImportPlan[] permittedPendingAbsence = null)
         {
             world = null; current = null;
             if ((!ready && !RetirementPersistenceReady) || !retirementTracking || RetirementSource == null ||
-                engine == null || !Monitor.IsEntered(engine) || blocked || productionSave != null || HasPendingImports ||
+                engine == null || !Monitor.IsEntered(engine) || blocked || productionSave != null ||
+                (HasPendingImports && !ReferenceEquals(pendingImports, permittedPendingAbsence)) ||
                 NativeStorageNativeRuntime.B6100Depth != 0 || saveHandle == null || saveHandle.KeepsLoadedRecord)
             { reason = "Retirement requires the idle initialized engine owner and a readable source outside native add-goods/frozen saves."; return false; }
             var clock = MissionLifecycleService.NativeClock;

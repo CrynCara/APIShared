@@ -631,6 +631,11 @@ retains its native entry and Pre/Post order. No second B6100 native detour is
 installed. The Granary finder still performs its original aggregate recomputation
 and reachability search. See [the native update contract](../UpdateToNewDLL.md#native-pooled-storage).
 
+The protected restore owner can carry an immutable private Armory capacity index
+with the selected state. NativeStorage rechecks the archive generation and world
+for elected capacity reads and prepared commits. This internal provider work
+prepares startup registration and consumer-owned rack updates.
+
 Core fixtures execute the production state and codec. After warm-up, 1,000
 unchanged reconciliations with two marked-index reads each allocate zero bytes;
 prepared publication also allocates zero bytes. A separate timing loop on .NET

@@ -51,7 +51,8 @@ namespace APIShared.Economy
 
         internal bool TryExchange(NativeStorageState state, CustomGoodId good, NativeStorageSnapshot expected,
             NativeStorageProbe current, long sequence, int quantityDelta, int goldDelta,
-            out GoodsTransactionStatus status, out string reason)
+            out GoodsTransactionStatus status, out string reason,
+            NativeStorageRuntime.ArmoryTransaction armory = default)
         {
             status = GoodsTransactionStatus.InvalidRequest;
             reason = string.Empty;
@@ -59,6 +60,7 @@ namespace APIShared.Economy
             int* cell = null;
             int target = 0;
             bool commit = false;
+            NativeStorageRuntime.ArmoryTransaction.CommitLease publicationLease = default;
             try
             {
                 if (state == null || !expected.Probe.IsLive)
@@ -75,7 +77,7 @@ namespace APIShared.Economy
                 // ledger can recognize a retained retry. New applications still require live=true.
                 var probe = new NativeStorageProbe(live, requested.Slot, requested.GlobalId, requested.PlayerId,
                     requested.Kind, live ? current.NativeUsed : 0, live ? current.Capacity : requested.Capacity);
-                status = state.PrepareExchange(good, sequence, probe, quantityDelta, goldDelta, out prepared, out reason);
+                status = state.PrepareExchange(good, sequence, probe, quantityDelta, goldDelta, out prepared, out reason, armory.Occupancy);
                 if (status == GoodsTransactionStatus.AlreadyApplied)
                 {
                     if (!Context(out object replayWorld, out reason) || !ReferenceEquals(world, replayWorld))
@@ -89,6 +91,8 @@ namespace APIShared.Economy
                     return false;
                 }
 
+                if (!armory.CanPrepare)
+                { status = GoodsTransactionStatus.InvalidRequest; reason = "The elected private Armory selection is unavailable."; return false; }
                 // Free deliveries/consumption have no wallet dependency. Existing signed debt
                 // and a temporarily unavailable player-resources pointer cannot prevent them.
                 int before = 0;
@@ -108,6 +112,11 @@ namespace APIShared.Economy
                     (cell != null && *cell != before))
                 { status = GoodsTransactionStatus.InvalidRequest; reason = "The prepared storage/world/wallet context changed before publication."; return false; }
                 reason = string.Empty;
+                if (armory.IsElected && (!armory.ConfirmDestination(current, out reason) ||
+                    !prepared.IsPrepared || (cell != null && *cell != before)))
+                { status = GoodsTransactionStatus.InvalidRequest; return false; }
+                if (!armory.TryAcquire(out publicationLease, out reason))
+                { status = GoodsTransactionStatus.InvalidRequest; return false; }
                 commit = true;
             }
             catch (Exception error)
@@ -124,6 +133,7 @@ namespace APIShared.Economy
             // after a native write must never be reported as an ordinary rejected transaction.
             // Normal allocation/JIT/backend failures are exhausted above. Asynchronous thread
             // termination and process/native failure are outside this in-process atomic contract.
+            using (publicationLease)
             using (prepared) PublishGoldAndStorage(cell, target, prepared);
             return true;
         }

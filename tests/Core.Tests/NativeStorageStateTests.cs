@@ -48,6 +48,64 @@ namespace Core.Tests
         }
 
         [TestMethod]
+        public void PrivateArmoryClaimsConstrainSharedExchangeAndNativeWorkerDelivery()
+        {
+            var state = new NativeStorageState();
+            var active = Register(state, "active.owner");
+            var foreign = Register(state, "foreign.owner");
+            var live = Probe(nativeUsed: 45);
+            Apply(state, foreign, 1, live, 1);
+            var frozen = Capture(state);
+            Assert.IsTrue(NativeStorageState.TryRestore(state.GetRegistrations().Where(row => row.Good.Equals(active)).ToArray(),
+                frozen.Goods, frozen.Stores, out var restored, out string reason), reason);
+            Assert.IsTrue(NativeStoragePrivateArmoryOccupancy.TryBuild(
+                new[] { new NativeStoragePrivateArmoryOccupancy.Claim(1, 10, 1, 4) }, out var index, out reason), reason);
+            var before = Capture(restored);
+
+            Assert.AreEqual(GoodsTransactionStatus.CapacityExceeded,
+                restored.PrepareExchange(active, 1, live, 1, 0, out var exchange, out reason, index), reason);
+            Assert.IsNull(exchange);
+            Assert.AreEqual(GoodsTransactionStatus.CapacityExceeded,
+                restored.PrepareDelivery(active, 1, live, new byte[] { 3, 1 }, out var delivery, out reason, index), reason);
+            Assert.IsNull(delivery);
+            EqualSnapshot(before, restored);
+
+            var reused = Probe(globalId: 11, nativeUsed: 45);
+            Assert.IsTrue(restored.Reconcile(slot => slot == 1 ? reused : default, out var reconciled, out reason), reason);
+            Assert.AreEqual(GoodsTransactionStatus.Applied,
+                reconciled.PrepareDelivery(active, 1, reused, new byte[] { 3, 1 }, out var accepted, out reason, index), reason);
+            using (accepted) accepted.Publish();
+            Assert.AreEqual(1, reconciled.GetQuantity(active, reused));
+        }
+
+        [TestMethod]
+        public void PrivateArmoryClaimsConstrainImportWithoutChangingForeignPairs()
+        {
+            var state = new NativeStorageState();
+            var active = Register(state, "active.owner");
+            var foreign = Register(state, "foreign.owner");
+            var live = Probe(nativeUsed: 40);
+            Apply(state, foreign, 1, live, 3);
+            Assert.IsTrue(NativeStoragePrivateArmoryOccupancy.TryBuild(
+                new[] { new NativeStoragePrivateArmoryOccupancy.Claim(1, 10, 1, 6) }, out var index, out string reason), reason);
+            var lot = new NativeStorageState.Row(active, live.Slot, live.GlobalId, live.PlayerId, live.Kind, 2);
+            var before = Capture(state);
+            var noCargo = Array.Empty<NativeStorageState.CargoLot>();
+            var intent = new byte[32];
+
+            Assert.IsFalse(state.TryImport(active.OwnerGuid, new[] { lot }, noCargo, intent,
+                _ => live, out var bad, out reason, index));
+            Assert.IsNull(bad);
+            EqualSnapshot(before, state);
+
+            Assert.IsTrue(state.TryImport(active.OwnerGuid, new[] { lot.WithQuantity(1) }, noCargo, intent,
+                _ => live, out var imported, out reason, index), reason);
+            Assert.AreEqual(1, imported.GetQuantity(active, live));
+            Assert.AreEqual(3, imported.GetQuantity(foreign, live));
+            EqualSnapshot(before, state);
+        }
+
+        [TestMethod]
         public void DisposingPreparationLeavesBothLedgerAndPhysicalRowsUnchanged()
         {
             var state = new NativeStorageState();
@@ -88,6 +146,135 @@ namespace Core.Tests
             Assert.AreEqual(10, Balance(state, first).Quantity);
             Assert.AreEqual(8, Balance(state, second).Quantity);
             Assert.AreEqual(18, state.GetOccupied(1, 10, 1, StoragePool.Armory));
+        }
+
+        [TestMethod]
+        public void ExactPrivateArmoryCapacityCombinesDormantForeignStockAndAdmitsOnlyWholeLots()
+        {
+            var source = new NativeStorageState();
+            CustomGoodId absent = Register(source, "absent.owner");
+            var building = Probe(globalId: 0x80000001u, nativeUsed: 43);
+            Apply(source, absent, 1, building, 3);
+            var saved = Capture(source);
+            Assert.IsTrue(NativeStorageState.TryRestore(Array.Empty<NativeStorageGoodRegistration>(),
+                saved.Goods, saved.Stores, out var restored, out string reason), reason);
+            Assert.AreEqual(0, restored.GetRegistrations().Length);
+            int shared = restored.GetOccupied(building.Slot, building.GlobalId, building.PlayerId, building.Kind);
+            Assert.AreEqual(3, shared);
+
+            var claims = new[]
+            {
+                new NativeStoragePrivateArmoryOccupancy.Claim(building.Slot, building.GlobalId, building.PlayerId, 1),
+                new NativeStoragePrivateArmoryOccupancy.Claim(building.Slot, building.GlobalId, building.PlayerId, 1)
+            };
+            Assert.IsTrue(NativeStoragePrivateArmoryOccupancy.TryBuild(claims, out var index, out reason), reason);
+            claims[0] = default; // The caller can edit or discard its input after preparation.
+            Assert.IsTrue(NativeStoragePrivateArmoryOccupancy.TryQuote(building, shared, index, out var current));
+            Assert.AreEqual(5, current.VirtualQuantity);
+            Assert.AreEqual(2, current.Available);
+            Assert.AreEqual(9, current.AdjustAdmission(9, 2));
+            Assert.AreEqual(0, current.AdjustAdmission(9, 3));
+            Assert.AreEqual(0, current.AdjustAdmission(0, 1), "Native refusal is final.");
+            Assert.AreEqual(2, current.AdjustFree(7));
+            Assert.AreEqual(0, current.AdjustFree(4));
+            Assert.AreEqual(3, Balance(restored, absent).Quantity);
+            Assert.AreEqual(1L, restored.GetLastSequence(absent.OwnerGuid));
+            EqualSnapshot(saved, restored);
+
+            // An unexpected co-tenant overfill must remain fully counted, never clipped.
+            Assert.IsTrue(NativeStoragePrivateArmoryOccupancy.TryQuote(building, 50, index, out var combinedOverfill));
+            Assert.AreEqual(52, combinedOverfill.VirtualQuantity);
+            Assert.AreEqual(0, combinedOverfill.Available);
+            Assert.AreEqual(0, combinedOverfill.AdjustAdmission(9, 1));
+
+            var nativeOverfill = Probe(globalId: building.GlobalId, nativeUsed: int.MaxValue);
+            Assert.IsTrue(NativeStoragePrivateArmoryOccupancy.TryQuote(nativeOverfill, shared, index, out var overfilled));
+            Assert.AreEqual(0, overfilled.Available);
+            Assert.AreEqual(0, overfilled.AdjustAdmission(1, int.MaxValue), "Capacity arithmetic must not wrap.");
+        }
+
+        [TestMethod]
+        public void PrivateArmoryCapacityIgnoresReusedCapturedRetypedAndUnmarkedSlots()
+        {
+            var claim = new NativeStoragePrivateArmoryOccupancy.Claim(1, 17, 2, 4);
+            Assert.IsTrue(NativeStoragePrivateArmoryOccupancy.TryBuild(new[] { claim }, out var index, out string reason), reason);
+            Assert.IsTrue(NativeStoragePrivateArmoryOccupancy.TryQuote(Probe(globalId: 17, player: 2), 0, index, out var matching));
+            Assert.AreEqual(4, matching.VirtualQuantity);
+            var replacements = new[]
+            {
+                Probe(globalId: 18, player: 2),
+                Probe(globalId: 17, player: 3),
+                Probe(globalId: 17, player: 2, kind: StoragePool.Granary, capacity: 250),
+                Probe(slot: 2, globalId: 17, player: 2)
+            };
+            foreach (var replacement in replacements)
+            {
+                Assert.IsTrue(NativeStoragePrivateArmoryOccupancy.TryQuote(replacement, 0, index, out var quote));
+                Assert.AreEqual(0, quote.VirtualQuantity);
+                Assert.AreEqual(7, quote.AdjustAdmission(7, 300), "No match preserves the native decision.");
+                Assert.AreEqual(-1, quote.AdjustFree(-1), "No match preserves the native free result.");
+            }
+            Assert.IsFalse(NativeStoragePrivateArmoryOccupancy.TryQuote(default, 0, index, out _));
+        }
+
+        [TestMethod]
+        public void DetachedArmoryIndexRefusesConflictingOrUnboundedClaims()
+        {
+            var initial = new NativeStoragePrivateArmoryOccupancy.Claim(1, 17, 2, 28);
+            var invalid = new[]
+            {
+                new NativeStoragePrivateArmoryOccupancy.Claim(1, 18, 2, 1),
+                new NativeStoragePrivateArmoryOccupancy.Claim(1, 17, 3, 1),
+                new NativeStoragePrivateArmoryOccupancy.Claim(1, 17, 2, 23),
+                new NativeStoragePrivateArmoryOccupancy.Claim(2, 17, 2, int.MaxValue),
+                new NativeStoragePrivateArmoryOccupancy.Claim(2, 17, 2, 0),
+                new NativeStoragePrivateArmoryOccupancy.Claim(2, 17, 0, 1),
+                new NativeStoragePrivateArmoryOccupancy.Claim(2, 0, 2, 1),
+                new NativeStoragePrivateArmoryOccupancy.Claim(NativeStorageState.BuildingSlots, 17, 2, 1),
+                default
+            };
+            foreach (var failure in invalid)
+            {
+                Assert.IsFalse(NativeStoragePrivateArmoryOccupancy.TryBuild(new[] { initial, failure }, out var rejected, out _));
+                Assert.IsNull(rejected);
+            }
+            var overBound = new NativeStoragePrivateArmoryOccupancy.Claim[NativeStorageState.MaximumRows + 1];
+            Assert.IsFalse(NativeStoragePrivateArmoryOccupancy.TryBuild(overBound, out var overBoundResult, out _));
+            Assert.IsNull(overBoundResult);
+        }
+
+        [TestMethod]
+        public void UnoptedArmoryQuoteKeepsSharedOnlyResultsAndDoesNotAllocateOnRepeatedReads()
+        {
+            Assert.IsTrue(NativeStoragePrivateArmoryOccupancy.TryBuild(default, out var emptyIndex, out string reason), reason);
+            Assert.IsNull(emptyIndex);
+            var sharedProbe = Probe(nativeUsed: 43);
+            var allocation = new NativeStoragePrivateArmoryOccupancy.Claim(2, 17, 2, 4);
+            Assert.IsTrue(NativeStoragePrivateArmoryOccupancy.TryBuild(new[] { allocation }, out var unrelated, out reason), reason);
+            Assert.IsTrue(NativeStoragePrivateArmoryOccupancy.TryQuote(sharedProbe, 3, emptyIndex, out var vanillaShared));
+            Assert.AreEqual(3, vanillaShared.VirtualQuantity);
+            Assert.AreEqual(4, vanillaShared.Available);
+            Assert.AreEqual(7, vanillaShared.AdjustAdmission(7, 4));
+            Assert.AreEqual(0, vanillaShared.AdjustAdmission(7, 5));
+            Assert.AreEqual(4, vanillaShared.AdjustFree(7));
+            Assert.IsFalse(NativeStoragePrivateArmoryOccupancy.TryQuote(sharedProbe, -1, emptyIndex, out _));
+
+            int checksum = 0;
+            for (int phase = 0; phase < 2; phase++)
+            {
+                long before = GC.GetAllocatedBytesForCurrentThread();
+                for (int i = 0; i < 20000; i++)
+                {
+                    bool unoptedQuoted = NativeStoragePrivateArmoryOccupancy.TryQuote(sharedProbe, 3, emptyIndex, out var unopted);
+                    bool unmarkedQuoted = NativeStoragePrivateArmoryOccupancy.TryQuote(sharedProbe, 3, unrelated, out var unmarked);
+                    if (!unoptedQuoted || !unmarkedQuoted)
+                        Assert.Fail("Expected valid read-only Armory quotations.");
+                    checksum += unopted.Available + unmarked.AdjustFree(7) + unopted.AdjustAdmission(7, 4);
+                }
+                if (phase == 1)
+                    Assert.AreEqual(0L, GC.GetAllocatedBytesForCurrentThread() - before);
+            }
+            Assert.AreEqual(600000, checksum);
         }
 
         [TestMethod]
