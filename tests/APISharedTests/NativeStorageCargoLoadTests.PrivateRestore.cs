@@ -141,7 +141,8 @@ namespace APISharedTests
             public void Dispose() => engine.SetValue(null, previous);
         }
 
-        private static RuntimeBinding BindPrivateRestoreMembers(out PrivateRestoreMember first, out PrivateRestoreMember alternate, bool electArmory = false, bool armoryCatalog = false)
+        private static RuntimeBinding BindPrivateRestoreMembers(out PrivateRestoreMember first, out PrivateRestoreMember alternate,
+            bool electArmory = false, bool armoryCatalog = false)
         {
             PrivateRestoreMember primary = null, competing = null;
             var pool = armoryCatalog ? StoragePool.Armory : StoragePool.Granary;
@@ -269,21 +270,49 @@ namespace APISharedTests
         }
 
         [TestMethod]
-        public void NativeStoragePrivateArmoryRefusesSavedGranaryAndPreservesOrdinaryRetirement()
+        [DataRow(0, false)] [DataRow(4, false)]
+        [DataRow(0, true)] [DataRow(4, true)]
+        public void NativeStoragePrivateArmoryRefusesGranaryCatalogForEmptyAndPopulatedClaims(int quantity, bool boundMismatch)
         {
-            using (var fixture = BindPrivateRestoreMembers(out var first, out var alternate))
+            using (var fixture = BindPrivateRestoreMembers(out var first, out var alternate, armoryCatalog: boundMismatch))
             lock (fixture.Gate)
             using (new PrivateRestoreEngineScope(fixture.Gate))
             {
-                first.ArmoryClaims = Array.Empty<NativeStoragePrivateArmoryOccupancy.Claim>();
+                first.ArmoryClaims = quantity == 0
+                    ? Array.Empty<NativeStoragePrivateArmoryOccupancy.Claim>()
+                    : new[] { new NativeStoragePrivateArmoryOccupancy.Claim(12, 120, 1, quantity) };
                 var archive = CheckpointRetiredStock(fixture, first, alternate);
-                OpenPrivateRestoreArchive(fixture, first, alternate, archive, primaryExpected: false);
-                Assert.IsNull(first.Token);
+                OpenPrivateRestoreArchive(fixture, first, alternate, archive, primaryExpected: boundMismatch);
+
+                if (boundMismatch)
+                {
+                    Assert.IsTrue(fixture.Retirement.TryPrepare(out var plan, out string reason), reason);
+                    Assert.AreEqual(0, plan.Allocations.Count);
+                    Assert.IsTrue(fixture.Retirement.TryCommit(plan, out var status, out reason), reason);
+                    Assert.AreEqual(GoodsTransactionStatus.Applied, status);
+                    Assert.AreSame(MissionLifecycleService.NativeWorld, fixture.BoundWorld);
+
+                    // The original framed pair is a retired Armory. Replace only the
+                    // fixture's bound catalog to exercise the independent publication guard.
+                    var granary = new NativeStorageState();
+                    Assert.IsTrue(granary.TryRegister(fixture.Good, StoragePool.Granary, out reason), reason);
+                    typeof(NativeStorageRuntime).GetField("state", BindingFlags.Instance | BindingFlags.NonPublic)
+                        .SetValue(fixture.Runtime, granary);
+
+                    Assert.IsFalse(first.Token.TryPublish(out status, out reason));
+                    Assert.AreEqual(GoodsTransactionStatus.InvalidRequest, status);
+                    StringAssert.Contains(reason, "different storage pool");
+                    Assert.IsFalse(first.Token.TryReadCurrent(out var unavailable, out _));
+                    Assert.IsNull(unavailable);
+                    Assert.AreSame(granary, fixture.CurrentState);
+                    return;
+                }
+
                 StringAssert.Contains(first.StageFailure, "different storage pool");
-                Assert.IsTrue(alternate.Token.TryPublish(out var status, out string reason), reason);
-                Assert.AreEqual(GoodsTransactionStatus.Applied, status);
-                Assert.IsTrue(alternate.Token.TryReadCurrent(out var state, out reason), reason);
-                Assert.AreEqual((byte)12, state.Quantity);
+                Assert.IsTrue(alternate.Token.TryPublish(out var genericStatus, out string genericReason), genericReason);
+                Assert.AreEqual(GoodsTransactionStatus.Applied, genericStatus);
+                Assert.IsTrue(alternate.Token.TryReadCurrent(out var restored, out genericReason), genericReason);
+                Assert.AreEqual((byte)12, restored.Quantity);
             }
         }
 

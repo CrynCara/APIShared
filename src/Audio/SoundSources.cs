@@ -8,12 +8,32 @@ namespace APIShared.Audio
         internal readonly int Index, ReturnRva, UnitType, Flag;
         internal readonly string Key;
         internal readonly int[] Effects;
+        internal readonly SoundSituation PlaybackSituation;
+        private readonly int[] variantReturns;
         internal SoundSource(int index, int returnRva, int type, int flag, string key, params int[] effects)
         { Index = index; ReturnRva = returnRva; UnitType = type; Flag = flag; Key = key; Effects = effects; }
+        internal SoundSource(int index, int returnRva, SoundSituation playbackSituation, string key, params int[] effects)
+            : this(index, returnRva, 0, 0, key, effects) { PlaybackSituation = playbackSituation; }
+        // Several callers select one cue family, with one exact effect per caller.
+        // One shared marker index preserves the existing signed record encoding.
+        internal SoundSource(int index, SoundSituation playbackSituation, string key, int[] returns, int[] effects)
+            : this(index, returns[0], playbackSituation, key, effects) { variantReturns = returns; }
+        internal bool PlaybackOnly => PlaybackSituation != SoundSituation.Unknown;
+        internal ReadOnlySpan<int> VariantReturns => variantReturns;
+        internal bool Supported(bool melee, bool projectile) =>
+            PlaybackSituation == SoundSituation.MeleePain ? melee :
+            PlaybackSituation == SoundSituation.ProjectilePain ? projectile : true;
         internal bool Accepts(int effect) => Array.IndexOf(Effects, effect) >= 0;
+        internal bool AcceptsAt(int returnRva, int effect)
+        {
+            if (variantReturns == null) return returnRva == ReturnRva && Accepts(effect);
+            int variant = Array.IndexOf(variantReturns, returnRva);
+            return variant >= 0 && Effects[variant] == effect;
+        }
         internal SoundSituation Situation(int effect)
         {
             if (ReturnRva == 0x15D2C6 || !Accepts(effect)) return SoundSituation.Unknown;
+            if (PlaybackOnly) return PlaybackSituation;
             switch (effect)
             {
                 case 5: case 70: case 172: case 231: case 237: case 243: case 292: return SoundSituation.RangedWeaponFire;
@@ -39,6 +59,7 @@ namespace APIShared.Audio
             }
         }
         internal SituationEvidence Evidence(int effect) => Situation(effect) == SoundSituation.Unknown ? SituationEvidence.Unknown :
+            PlaybackOnly ? SituationEvidence.NativeAudited :
             ReturnRva == 0x1700D2 && effect == 180 ? SituationEvidence.InGameConfirmed : SituationEvidence.Inferred;
     }
     internal static class SoundSources
@@ -136,10 +157,27 @@ namespace APIShared.Audio
             new SoundSource(88, 0x17E2A3, 85, 0, "Unit85.Source03", 69),
             new SoundSource(89, 0x17E449, 85, 0, "Unit85.Source04", 69),
             new SoundSource(90, 0x17F017, 85, 0, "Unit85.Source05", 145),
+            // 0x196D30 has separate tail jumps for wood and other contacts. These two CALLs
+            // are reached only by the ordinary eight voice choices after its health gate.
+            new SoundSource(91, 0x196E17, SoundSituation.MeleePain, "MeleePain.Source01", 120, 155, 156),
+            new SoundSource(92, 0x196F68, SoundSituation.MeleePain, "MeleePain.Source02", 157, 246, 247, 248, 249),
+            // The wood contact at 0x19381B and special reaction at 0x1933F0 use separate returns.
+            new SoundSource(93, SoundSituation.ProjectilePain, "ProjectilePain",
+                new[] { 0x193851, 0x1937F0, 0x193888, 0x1938B8, 0x1938E8, 0x193918, 0x193948, 0x193981 },
+                new[] { 120, 155, 156, 157, 246, 247, 248, 249 }),
         };
         private static readonly Dictionary<int, SoundSource> returns = Build();
         private static Dictionary<int, SoundSource> Build()
-        { var result = new Dictionary<int, SoundSource>(); foreach (var entry in All) result.Add(entry.ReturnRva, entry); return result; }
+        {
+            var result = new Dictionary<int, SoundSource>();
+            foreach (var entry in All)
+            {
+                var variants = entry.VariantReturns;
+                if (variants.IsEmpty) result.Add(entry.ReturnRva, entry);
+                else foreach (int origin in variants) result.Add(origin, entry);
+            }
+            return result;
+        }
         internal static bool TryGet(int returnRva, out SoundSource value) => returns.TryGetValue(returnRva, out value);
         internal static bool TryDecode(short marker, int effect, int flag, out SoundSource entry)
         {

@@ -19,6 +19,20 @@ namespace ThirdPartyMod
                 if (args.Context.Situation == SoundSituation.ArabianIdleSwordDraw)
                     { args.MultiplyVolume(.25f); /* Optional: args.TryReplaceClip(clip); */ }
             }, null, draw, out registration, out reason);
+
+        // Register during Unity startup with a consumer-owned policy.
+        // After native initialization, check SupportedSituations for availability.
+        internal static bool RegisterPainFilter(string ownerGuid, System.Func<bool> keepCue,
+            out SoundRegistration handle, out string reason)
+        {
+            handle = null;
+            if (keepCue == null) { reason = "Supply a playback policy."; return false; }
+            return SoundSourceSelection.TryCreate(null, new[] { SoundSituation.MeleePain, SoundSituation.ProjectilePain }, out var pain, out reason) &&
+                SoundEvents.TryRegister(ownerGuid, "Pain", args => {
+                    if ((args.Context.Situation == SoundSituation.MeleePain || args.Context.Situation == SoundSituation.ProjectilePain) && !keepCue())
+                        args.SkipOriginalFunction = true;
+                }, null, pain, out handle, out reason);
+        }
         // Native stage: runs on the game-tick thread before the record exists; no Unity calls here.
         internal static bool RegisterKillCues(string ownerGuid, out string reason) =>
             SoundSourceSelection.TryCreate(null, new[] { SoundSituation.MeleeKill }, out var kills, out reason) &&

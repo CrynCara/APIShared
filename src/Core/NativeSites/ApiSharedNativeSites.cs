@@ -102,7 +102,7 @@ namespace APIShared
             };
             // The 91 catalog CALL instructions are decoded and must keep calling the wrappers.
             foreach (SoundSource source in SoundSources.All)
-                spans.Add(Observe(source.ReturnRva - 5, 5));
+                if (!source.PlaybackOnly) spans.Add(Observe(source.ReturnRva - 5, 5));
             return spans.ToArray();
         }
 

@@ -262,6 +262,60 @@ namespace APISharedTests
             Assert.IsTrue(registry.TryGetLive("owner", 7, 42, out _));
         }
 
+        [DataTestMethod]
+        [DataRow(false, false)]
+        [DataRow(true, false)]
+        [DataRow(false, true)]
+        [DataRow(true, true)]
+        public void MarkRefusesAWorldChangedDuringItsNativeProbe(bool replaceWorld, bool pendingUpdate)
+        {
+            object originalWorld = new object(), replacement = new object(), world = originalWorld;
+            bool changeWorld = false;
+            var unit = new UnitIdentityProbe { Alive = true, GlobalId = 42, NativeType = 2 };
+            // Same native-reader boundary as capture invalidation below. The return
+            // value is otherwise a valid exact unit, so refusal must be the world change.
+            var registry = new UnitIdentityRegistry(_ =>
+            {
+                if (changeWorld) world = replaceWorld ? replacement : null;
+                return unit;
+            }, () => world, () => true, 1);
+            Assert.IsTrue(registry.Register("owner", "ranger", 2, out var own, out _));
+            Assert.IsTrue(registry.Mark(own, 7, 42, out _));
+            byte[] before = registry.Encode();
+            if (pendingUpdate) { unit.NativeType = 1; unit.TransformType = 2; }
+            else unit.GlobalId = 43;
+            changeWorld = true;
+            Assert.IsFalse(registry.Mark(own, pendingUpdate ? 7 : 8, unit.GlobalId, out _),
+                "A matching probe must not publish success into a retired world.");
+            CollectionAssert.AreEqual(before, registry.Encode(), "Refusal must not add a mark or consume its wire budget.");
+            // Inspect the retained publication after restoring only this test's
+            // world provider; no lifecycle callback is supplied by this boundary.
+            world = originalWorld; changeWorld = false;
+            Assert.IsTrue(registry.TryGet("owner", 7, 42, out var previous));
+            Assert.IsFalse(previous.IsPendingRecruitment, "Refusal must not publish a pending-state update either.");
+            Assert.AreEqual(1, registry.Members(own).Count);
+        }
+
+        [TestMethod]
+        public void NativeProbeFailurePreservesMarksAndRemainsCallerVisible()
+        {
+            object world = new object(); bool fail = false;
+            var unit = new UnitIdentityProbe { Alive = true, GlobalId = 42, NativeType = 2 };
+            var registry = new UnitIdentityRegistry(_ =>
+            {
+                if (fail) throw new InvalidOperationException("Controlled native probe failure");
+                return unit;
+            }, () => world, () => true, 1);
+            Assert.IsTrue(registry.Register("owner", "ranger", 2, out var own, out _));
+            Assert.IsTrue(registry.Mark(own, 7, 42, out _)); byte[] before = registry.Encode();
+            fail = true;
+            Assert.ThrowsExactly<InvalidOperationException>(() => registry.Mark(own, 8, 42, out _));
+            CollectionAssert.AreEqual(before, registry.Encode());
+            Assert.IsTrue(registry.TryGet("owner", 7, 42, out _));
+            fail = false; unit.GlobalId = 43;
+            Assert.IsTrue(registry.Mark(own, 8, 43, out _));
+        }
+
         [TestMethod]
         public void CaptureRefusesAWorldInvalidatedDuringNativeReconciliation()
         {

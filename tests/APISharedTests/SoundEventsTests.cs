@@ -94,5 +94,117 @@ namespace APISharedTests
             record[11]=record[12]=-1;record[13]=1;context=SoundContextPolicy.Read(record,0,180,1,0);
             Assert.AreEqual(SoundPlaybackKind.SpatialUnattenuated,context.Kind);Assert.AreEqual(21,context.TileX.Value);Assert.IsNull(context.UnitType);
         }
+
+        [TestMethod]
+        [DoNotParallelize]
+        public void MeleePainUsesExistingPlaybackDemandAndNeverIdentifiesAUnit()
+        {
+            Assert.IsTrue(SoundSourceSelection.TryCreate(null, new[] { SoundSituation.MeleePain }, out var selection, out _));
+            CollectionAssert.AreEqual(new[] { "MeleePain.Source01", "MeleePain.Source02" }, new List<string>(selection.SourceKeys));
+            Assert.IsTrue(selection.HasPlaybackSource());
+            Assert.IsFalse(selection.HasNativeSource());
+            Assert.IsFalse(SoundSourceEvents.TryRegister("tests", "melee-pain", IgnoreNativeSound, selection, out _, out _));
+            var allowed = SoundReturnFilter.ForCatalog(0, true);
+            var unavailable = SoundReturnFilter.ForCatalog(0);
+            var registration = new SoundRegistration(selection);
+            SoundNativeDemand.Playback.Attach(registration);
+            bool wasReady = SoundContextPolicy.Active;
+            try
+            {
+                SoundContextPolicy.SetReady(true);
+                var registry = new InterceptionEvent<SoundPreEventArgs, SoundPostEventArgs>();
+                registry.TryRegister("tests", "melee-pain", a => {
+                    if (a.Context.Situation == SoundSituation.MeleePain) a.SkipOriginalFunction = true;
+                }, null, out _);
+                int ordinaryCalls = 0;
+                foreach (var source in SoundSources.All)
+                {
+                    if (source.PlaybackSituation != SoundSituation.MeleePain) continue;
+                    Assert.IsTrue(allowed.Contains((ulong)source.ReturnRva));
+                    Assert.IsFalse(unavailable.Contains((ulong)source.ReturnRva));
+                    Assert.IsFalse(SoundNativeDemand.SourceWants(source.Index));
+                    foreach (int effect in source.Effects)
+                    {
+                        var record = new short[SoundContextPolicy.RecordWords];
+                        record[0] = 16; record[3] = (short)effect; record[11] = record[12] = -1;
+                        var ordinary = SoundContextPolicy.Read(record, 0, effect, 1, 0);
+                        Assert.AreEqual(SoundSituation.Unknown, ordinary.Situation);
+                        SoundEvents.Dispatch(ordinary, false, Valid, (id, volume, pan) => ordinaryCalls++, registry);
+                        Assert.IsTrue(SoundContextPolicy.TryMark(record, source));
+                        var marked = SoundContextPolicy.Read(record, 0, effect, 1, 0);
+                        Assert.AreEqual(SoundSituation.MeleePain, marked.Situation);
+                        Assert.AreEqual(SituationEvidence.NativeAudited, marked.SituationEvidence);
+                        Assert.IsNull(marked.UnitType);
+                        SoundEvents.Dispatch(marked, false, Valid, (id, volume, pan) => Assert.Fail("Marked pain was not suppressed."), registry);
+                    }
+                }
+                Assert.AreEqual(8, ordinaryCalls);
+                registration.SetEnabled(false);
+                Assert.IsFalse(allowed.Contains(0x196E17));
+                Assert.IsFalse(allowed.Contains(0x196F68));
+            }
+            finally
+            {
+                registration.SetEnabled(false);
+                SoundContextPolicy.SetReady(wasReady);
+            }
+        }
+
+        private static void IgnoreNativeSound(ref SoundSourceArgs args) { }
+
+        [TestMethod]
+        [DoNotParallelize]
+        public void ProjectilePainRequiresTheExactCueAndLivingVictim()
+        {
+            Assert.IsTrue(SoundSourceSelection.TryCreate(null, new[] { SoundSituation.ProjectilePain }, out var selection, out _));
+            CollectionAssert.AreEqual(new[] { "ProjectilePain" }, new List<string>(selection.SourceKeys));
+            Assert.IsFalse(selection.HasNativeSource());
+            Assert.IsTrue(SoundSources.TryGet(0x193851, out var source));
+            Assert.IsFalse(SoundSources.TryGet(0x19381B, out _)); // Wood.
+            Assert.IsFalse(SoundSources.TryGet(0x1933F0, out _)); // Special reaction.
+            var active = SoundReturnFilter.ForCatalog(0, projectilePainReady: true);
+            var unavailable = SoundReturnFilter.ForCatalog(0, meleePainReady: true);
+            var registration = new SoundRegistration(selection);
+            SoundNativeDemand.Playback.Attach(registration);
+            bool wasReady = SoundContextPolicy.Active;
+            try
+            {
+                SoundContextPolicy.SetReady(true);
+                var origins = source.VariantReturns;
+                for (int i = 0; i < origins.Length; i++)
+                {
+                    int origin = origins[i], effect = source.Effects[i];
+                    Assert.IsTrue(SoundSources.TryGet(origin, out var variant));
+                    Assert.AreSame(source, variant);
+                    Assert.IsTrue(variant.AcceptsAt(origin, effect));
+                    Assert.IsFalse(variant.AcceptsAt(origin, source.Effects[(i + 1) % origins.Length]));
+                    Assert.IsTrue(active.Contains((ulong)origin));
+                    Assert.IsFalse(unavailable.Contains((ulong)origin));
+                    var record = new short[SoundContextPolicy.RecordWords];
+                    record[0] = 16; record[3] = (short)effect; record[11] = record[12] = -1;
+                    Assert.IsTrue(SoundContextPolicy.TryMark(record, variant));
+                    var context = SoundContextPolicy.Read(record, 0, effect, 1, 0);
+                    Assert.AreEqual(SoundSituation.ProjectilePain, context.Situation);
+                    Assert.AreEqual(source.Key, context.SourceKey);
+                    Assert.IsNull(context.UnitType);
+                }
+                Assert.IsTrue(SoundContextPolicy.ProjectileVictimAddressMatches(0x180000000, 1, 0x180000AEC));
+                Assert.IsFalse(SoundContextPolicy.ProjectileVictimAddressMatches(0x180000000, 1, 0x180000490));
+                Assert.IsFalse(SoundContextPolicy.ProjectileVictimAddressMatches(ulong.MaxValue, 1, 0));
+                Assert.IsTrue(SoundContextPolicy.ProjectileVictimCanCry(1, 7, 0, 17, 23, 17, 23));
+                Assert.IsFalse(SoundContextPolicy.ProjectileVictimCanCry(0, 7, 1, 17, 23, 17, 23));
+                Assert.IsFalse(SoundContextPolicy.ProjectileVictimCanCry(-1, 7, 0, 17, 23, 17, 23));
+                Assert.IsFalse(SoundContextPolicy.ProjectileVictimCanCry(1, 7, 1, 17, 23, 17, 23));
+                Assert.IsFalse(SoundContextPolicy.ProjectileVictimCanCry(1, 0, 0, 17, 23, 17, 23));
+                Assert.IsFalse(SoundContextPolicy.ProjectileVictimCanCry(1, 7, 0, 17, 24, 17, 23));
+                registration.SetEnabled(false);
+                foreach (int origin in origins) Assert.IsFalse(active.Contains((ulong)origin));
+            }
+            finally
+            {
+                registration.SetEnabled(false);
+                SoundContextPolicy.SetReady(wasReady);
+            }
+        }
     }
 }
