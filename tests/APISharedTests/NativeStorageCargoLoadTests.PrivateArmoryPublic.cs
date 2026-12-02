@@ -160,7 +160,7 @@ namespace APISharedTests
                     Assert.IsNull(foreign);
                 };
                 binding.Begin(editorMap ? MissionStartKind.EditorLoaded : MissionStartKind.NewGame);
-                binding.Read(MapWithForeignStock(), binding.Session,
+                binding.Read(MapWithForeignStock(1), binding.Session,
                     editorMap ? VersionedSaveLoadSource.EditorMap : VersionedSaveLoadSource.MapToPlay);
                 companion.PreparedObserver = null;
                 Assert.IsNotNull(map);
