@@ -7,8 +7,8 @@ namespace APISharedTests
 {
     public sealed partial class NativeStorageCargoLoadTests
     {
-        private static NativeStoragePrivateArmoryOccupancy.Claim ClaimFor(NativeStorageProbe armory, int quantity) =>
-            new NativeStoragePrivateArmoryOccupancy.Claim(armory.Slot, armory.GlobalId, armory.PlayerId, quantity);
+        private static NativeStorageArmoryClaim ClaimFor(NativeStorageProbe armory, int quantity) =>
+            new NativeStorageArmoryClaim(armory.Slot, armory.GlobalId, armory.PlayerId, quantity);
 
         [TestMethod]
         public void NativeStorageArmoryEditorCreatedLiveUpdateSurvivesFirstProtectedReopen()
@@ -72,7 +72,7 @@ namespace APISharedTests
                 Assert.AreSame(initial, unchanged);
                 Assert.IsTrue(created.TryReplaceCurrent(initial, accepted, new[] { ClaimFor(armory, 1) }, out reason), reason);
                 Assert.IsFalse(created.TryReplaceCurrent(initial, denied,
-                    ReadOnlySpan<NativeStoragePrivateArmoryOccupancy.Claim>.Empty, out _));
+                    ReadOnlySpan<NativeStorageArmoryClaim>.Empty, out _));
                 Assert.IsTrue(created.TryReadCurrent(out var current, out reason), reason);
                 Assert.AreSame(accepted, current);
                 Assert.IsTrue(fixture.Binding.Runtime.TryGetNativeOccupied(nearlyFull, out int occupied));

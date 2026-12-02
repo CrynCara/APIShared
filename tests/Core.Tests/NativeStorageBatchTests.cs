@@ -54,7 +54,7 @@ namespace Core.Tests
             var live = Store(used: 44);
             Seed(state, good, 1, live, 4);
             Assert.IsTrue(NativeStoragePrivateArmoryOccupancy.TryBuild(
-                new[] { new NativeStoragePrivateArmoryOccupancy.Claim(live.Slot, live.GlobalId, live.PlayerId, 3) },
+                new[] { new NativeStorageArmoryClaim(live.Slot, live.GlobalId, live.PlayerId, 3) },
                 out var index, out string reason), reason);
             var before = Capture(state);
             var increase = Batch(Change(good, live, 1));

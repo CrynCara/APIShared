@@ -81,7 +81,7 @@ namespace APISharedTests
                     Assert.IsTrue(runtime.Runtime.TryRegisterPrivateArmoryCapacity(runtime.Retirement, first.Participant,
                         out owner, out string reason), reason);
                     first.ArmoryOwner = owner;
-                    first.ArmoryClaims = Array.Empty<NativeStoragePrivateArmoryOccupancy.Claim>();
+                    first.ArmoryClaims = Array.Empty<NativeStorageArmoryClaim>();
                 }))
             lock (binding.Gate)
             using (new PrivateRestoreEngineScope(binding.Gate))

@@ -7,7 +7,7 @@ namespace APIShared.Economy
 {
     internal sealed unsafe partial class NativeStorageRuntime
     {
-        internal sealed class PrivateArmoryLoadedMap<TState> where TState : class
+        internal sealed class PrivateArmoryLoadedMap<TState> : IArmoryWorldBackend<TState> where TState : class
         {
             internal readonly PrivateArmoryCapacityOwner Owner;
             internal readonly TState State;
@@ -23,14 +23,14 @@ namespace APIShared.Economy
             internal bool TryPublishCapacityOnly(out string reason) =>
                 Owner.Retirement.Runtime.TryPublishEmptyPrivateArmoryCapacity(Owner, Origin, Session, out reason);
 
-            internal bool TryPublish(out GoodsTransactionStatus status, out string reason) =>
+            public bool TryPublish(out GoodsTransactionStatus status, out string reason) =>
                 Owner.Retirement.Runtime.TryPublishPrivateArmoryLoadedMap(this, out status, out reason);
 
-            internal bool TryReadCurrent(out TState state, out string reason) =>
+            public bool TryReadCurrent(out TState state, out string reason) =>
                 Owner.Retirement.Runtime.TryReadPrivateArmoryLoadedMap(this, out state, out reason);
 
-            internal bool TryReplaceCurrent(TState expectedState, TState replacementState,
-                ReadOnlySpan<NativeStoragePrivateArmoryOccupancy.Claim> changes, out string reason) =>
+            public bool TryReplaceCurrent(TState expectedState, TState replacementState,
+                ReadOnlySpan<NativeStorageArmoryClaim> changes, out string reason) =>
                 Owner.Retirement.Runtime.TryReplacePrivateArmoryLoadedMap(this, expectedState, replacementState,
                     changes, out reason);
         }
@@ -136,7 +136,7 @@ namespace APIShared.Economy
         }
 
         private bool TryReplacePrivateArmoryLoadedMap<TState>(PrivateArmoryLoadedMap<TState> token,
-            TState expectedState, TState replacementState, ReadOnlySpan<NativeStoragePrivateArmoryOccupancy.Claim> changes,
+            TState expectedState, TState replacementState, ReadOnlySpan<NativeStorageArmoryClaim> changes,
             out string reason) where TState : class
         {
             if (!TryReadPrivateArmoryLoadedMapSelection(token, out var selected, out var current, out reason) ||

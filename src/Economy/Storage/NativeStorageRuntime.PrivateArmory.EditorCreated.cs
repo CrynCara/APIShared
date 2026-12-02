@@ -9,7 +9,7 @@ namespace APIShared.Economy
     {
         // One exact editor-created acknowledgment, distinct from a load-derived
         // restore token. A consumer-retained token does not root its old native world.
-        internal sealed class PrivateArmoryEditorCreated<TState> where TState : class
+        internal sealed class PrivateArmoryEditorCreated<TState> : IArmoryWorldBackend<TState> where TState : class
         {
             internal readonly PrivateArmoryCapacityOwner Owner;
             internal readonly TState State;
@@ -19,17 +19,17 @@ namespace APIShared.Economy
                 VersionedSaveCriticalCreatedWorldOrigin origin)
             { Owner = owner; State = state; Origin = new WeakReference<VersionedSaveCriticalCreatedWorldOrigin>(origin); }
 
-            internal bool TryPublish(out GoodsTransactionStatus status, out string reason) =>
+            public bool TryPublish(out GoodsTransactionStatus status, out string reason) =>
                 Owner.Retirement.Runtime.TryPublishPrivateArmoryEditorCreated(this, out status, out reason);
 
-            internal bool TryReadCurrent(out TState state, out string reason) =>
+            public bool TryReadCurrent(out TState state, out string reason) =>
                 Owner.Retirement.Runtime.TryReadPrivateArmoryEditorCreated(this, out state, out reason);
 
             // Use a detached replacement and its exact changed rack totals while
             // holding the engine monitor. This token retains its created provenance
             // through publication and may subsequently supply the first checkpoint.
-            internal bool TryReplaceCurrent(TState expectedState, TState replacementState,
-                ReadOnlySpan<NativeStoragePrivateArmoryOccupancy.Claim> changes, out string reason) =>
+            public bool TryReplaceCurrent(TState expectedState, TState replacementState,
+                ReadOnlySpan<NativeStorageArmoryClaim> changes, out string reason) =>
                 Owner.Retirement.Runtime.TryReplacePrivateArmoryEditorCreated(this, expectedState, replacementState,
                     changes, out reason);
         }
@@ -106,7 +106,7 @@ namespace APIShared.Economy
         }
 
         private bool TryReplacePrivateArmoryEditorCreated<TState>(PrivateArmoryEditorCreated<TState> token,
-            TState expectedState, TState replacementState, ReadOnlySpan<NativeStoragePrivateArmoryOccupancy.Claim> changes,
+            TState expectedState, TState replacementState, ReadOnlySpan<NativeStorageArmoryClaim> changes,
             out string reason) where TState : class
         {
             if (!TryReadPrivateArmoryEditorCreatedSelection(token, out var selected, out var current, out reason) ||

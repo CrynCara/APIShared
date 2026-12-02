@@ -19,15 +19,21 @@ namespace APIShared.Economy
             internal readonly NativeStorageRetirement Retirement;
             internal readonly CriticalSaveParticipant Participant;
             internal readonly VersionedSavePreparedSource NativeSource;
+            internal readonly NativeStorageArmoryCapacity PublicHandle;
 
             internal PrivateArmoryCapacityOwner(NativeStorageRetirement retirement,
                 CriticalSaveParticipant participant, VersionedSavePreparedSource nativeSource)
-            { Retirement = retirement; Participant = participant; NativeSource = nativeSource; }
+            {
+                Retirement = retirement;
+                Participant = participant;
+                NativeSource = nativeSource;
+                PublicHandle = new NativeStorageArmoryCapacity(this);
+            }
 
             // Prepared can run ahead of native activation. The exact elected binding
             // scopes staging and the registry verifies the original delivery.
             internal bool TryStageRestore<TState>(VersionedSaveLoad load, byte[] fingerprint, TState state,
-                ReadOnlySpan<NativeStoragePrivateArmoryOccupancy.Claim> claims,
+                ReadOnlySpan<NativeStorageArmoryClaim> claims,
                 out NativeStoragePrivateRestore<TState> restore, out string reason) where TState : class
             {
                 var runtime = Retirement.Runtime;
@@ -59,7 +65,7 @@ namespace APIShared.Economy
             // in one publication. The owner resolves the new selection for every
             // operation and keeps old and proposed objects detached on refusal.
             internal bool TryReplaceCurrent<TState>(NativeStoragePrivateRestore<TState> restore, TState expectedState,
-                TState replacementState, ReadOnlySpan<NativeStoragePrivateArmoryOccupancy.Claim> changes,
+                TState replacementState, ReadOnlySpan<NativeStorageArmoryClaim> changes,
                 out string reason) where TState : class =>
                 Retirement.Runtime.TryReplacePrivateArmoryState(this, restore, expectedState, replacementState, changes, out reason);
         }

@@ -831,6 +831,23 @@ APIShared.Economy.NativeCargoSnapshot | public int Remaining { get; }
 APIShared.Economy.NativeCargoSnapshot | public long CreationSequence { get; }
 APIShared.Economy.NativeCargoSnapshot | public string GoodId { get; }
 APIShared.Economy.NativeCargoSnapshot | public string OwnerGuid { get; }
+APIShared.Economy.NativeStorageArmoryCapacity | public sealed class APIShared.Economy.NativeStorageArmoryCapacity
+APIShared.Economy.NativeStorageArmoryCapacity | public bool TryPrepareArchive<TState>(APIShared.Savegames.VersionedSaveLoad load, byte[] expectedNativeStorageFingerprint, TState state, System.ReadOnlySpan<APIShared.Economy.NativeStorageArmoryClaim> claims, out APIShared.Economy.NativeStorageArmoryWorld<TState> world, out string reason) where TState : class
+APIShared.Economy.NativeStorageArmoryCapacity | public bool TryPrepareEditorCreated<TState>(APIShared.MissionContext context, TState emptyState, out APIShared.Economy.NativeStorageArmoryWorld<TState> world, out string reason) where TState : class
+APIShared.Economy.NativeStorageArmoryCapacity | public bool TryPrepareLoadedMap<TState>(APIShared.Savegames.VersionedSaveLoad load, TState emptyState, out APIShared.Economy.NativeStorageArmoryWorld<TState> world, out string reason) where TState : class
+APIShared.Economy.NativeStorageArmoryCapacity | public string GoodId { get; }
+APIShared.Economy.NativeStorageArmoryCapacity | public string OwnerGuid { get; }
+APIShared.Economy.NativeStorageArmoryClaim | public struct APIShared.Economy.NativeStorageArmoryClaim
+APIShared.Economy.NativeStorageArmoryClaim | public .ctor(int buildingId, uint globalId, int playerId, int quantity)
+APIShared.Economy.NativeStorageArmoryClaim | public int BuildingId { get; }
+APIShared.Economy.NativeStorageArmoryClaim | public int PlayerId { get; }
+APIShared.Economy.NativeStorageArmoryClaim | public int Quantity { get; }
+APIShared.Economy.NativeStorageArmoryClaim | public uint GlobalId { get; }
+APIShared.Economy.NativeStorageArmoryWorld<TState> | public sealed class APIShared.Economy.NativeStorageArmoryWorld<TState> where TState : class
+APIShared.Economy.NativeStorageArmoryWorld<TState> | public bool TryPublish(out APIShared.Goods.GoodsTransactionStatus status, out string reason)
+APIShared.Economy.NativeStorageArmoryWorld<TState> | public bool TryPublishCapacityOnly(out string reason)
+APIShared.Economy.NativeStorageArmoryWorld<TState> | public bool TryReadCurrent(out TState state, out string reason)
+APIShared.Economy.NativeStorageArmoryWorld<TState> | public bool TryReplaceCurrent(TState expectedState, TState replacementState, System.ReadOnlySpan<APIShared.Economy.NativeStorageArmoryClaim> changes, out string reason)
 APIShared.Economy.NativeStorageChange | public struct APIShared.Economy.NativeStorageChange
 APIShared.Economy.NativeStorageChange | public .ctor(APIShared.Economy.NativeStoredGood good, APIShared.Economy.NativeStorageSnapshot storage, int quantityDelta)
 APIShared.Economy.NativeStorageChange | public APIShared.Economy.NativeStorageSnapshot Storage { get; }
@@ -848,6 +865,7 @@ APIShared.Economy.NativeStorageClient | public bool TryGetLastCargoSequence(out 
 APIShared.Economy.NativeStorageClient | public bool TryObserve(int buildingId, out APIShared.Economy.NativeStorageSnapshot storage, out string reason)
 APIShared.Economy.NativeStorageClient | public bool TryPrepareImport(APIShared.Savegames.CriticalSaveParticipant participant, APIShared.Savegames.VersionedSaveLoad load, System.Collections.Generic.IReadOnlyList<APIShared.Economy.NativeStorageImportAllocation> allocations, System.Collections.Generic.IReadOnlyList<APIShared.Economy.NativeStorageImportCargo> cargo, out APIShared.Economy.NativeStorageImportPlan plan, out string reason)
 APIShared.Economy.NativeStorageClient | public bool TryRegisterGood(string goodId, APIShared.Economy.NativeStoragePool pool, out APIShared.Economy.NativeStoredGood good, out string reason)
+APIShared.Economy.NativeStorageClient | public bool TryRegisterPrivateArmoryCapacity(APIShared.Economy.NativeStorageRetirement retirement, APIShared.Savegames.CriticalSaveParticipant participant, out APIShared.Economy.NativeStorageArmoryCapacity capacity, out string reason)
 APIShared.Economy.NativeStorageClient | public bool TryRegisterRetirement(string goodId, out APIShared.Economy.NativeStorageRetirement retirement, out string reason)
 APIShared.Economy.NativeStorageClient | public static int MaximumImportAccounts { get; }
 APIShared.Economy.NativeStorageClient | public static int MaximumImportAllocations { get; }

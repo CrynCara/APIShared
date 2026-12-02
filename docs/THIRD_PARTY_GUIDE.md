@@ -27,6 +27,11 @@ generation. For a verified reopened checkpoint, stage and publish the decoded
 state through the [retired private restore token](NATIVE_STORAGE.md#restore-private-ownership-from-a-retired-checkpoint).
 See the [retirement workflow and retained-history limits](NATIVE_STORAGE.md#retire-one-saved-good).
 
+If retiring an Armory good also moves its stock to an owner-private ledger,
+elect the protected owner before the first world. Follow the
+[private Armory workflow](NATIVE_STORAGE.md#share-capacity-for-private-armory-stock)
+for ordering, world tokens, rack totals and protected checkpoints.
+
 For a per-building display or withdrawal plan, observe the exact store and call
 the registered good's `TryGetQuantity`; combined virtual occupancy is not that
 good's quantity. Follow the [protected read workflow](NATIVE_STORAGE.md#read-one-good-in-one-store),

@@ -2,19 +2,30 @@ using System;
 
 namespace APIShared.Economy
 {
+    /// <summary>Value copy of a private virtual stock claim for one exact Armory.</summary>
+    /// <remarks>Archive preparation takes positive claims for all detached rack stock.
+    /// For live replacement, supply the final total for each changed slot. A zero removes
+    /// only the exact prior identity. Callers must keep the supplied values stable for the call.</remarks>
+    public readonly struct NativeStorageArmoryClaim
+    {
+        /// <summary>Creates a claim; the preparation or replacement call validates its values.</summary>
+        public NativeStorageArmoryClaim(int buildingId, uint globalId, int playerId, int quantity)
+        { BuildingId = buildingId; GlobalId = globalId; PlayerId = playerId; Quantity = quantity; }
+
+        /// <summary>One-based building slot.</summary>
+        public int BuildingId { get; }
+        /// <summary>Unsigned instance identity for this building slot.</summary>
+        public uint GlobalId { get; }
+        /// <summary>One-based player identity from 1 to 8.</summary>
+        public int PlayerId { get; }
+        /// <summary>Private virtual stock quantity for this Armory.</summary>
+        public int Quantity { get; }
+    }
+
     // A detached, read-only index of capacity claims. The caller's source lease and
     // world validation determine when it may be used; the index grants no authority.
     internal sealed class NativeStoragePrivateArmoryOccupancy
     {
-        internal readonly struct Claim
-        {
-            internal readonly int Slot, Player, Quantity;
-            internal readonly uint GlobalId;
-
-            internal Claim(int slot, uint globalId, int player, int quantity)
-            { Slot = slot; GlobalId = globalId; Player = player; Quantity = quantity; }
-        }
-
         // Each immutable page covers 64 slots. A live replacement copies only the
         // page directory and changed pages; unrelated claims are shared by value.
         private const int PageShift = 6, PageSize = 1 << PageShift, PageMask = PageSize - 1;
@@ -30,23 +41,23 @@ namespace APIShared.Economy
             return page == null ? default : page[slot & PageMask];
         }
 
-        internal int GetQuantity(Claim claim)
+        internal int GetQuantity(NativeStorageArmoryClaim claim)
         {
-            var earlier = GetSlot(claim.Slot);
-            return earlier.GlobalId == claim.GlobalId && earlier.Player == claim.Player ? earlier.Quantity : 0;
+            var earlier = GetSlot(claim.BuildingId);
+            return earlier.GlobalId == claim.GlobalId && earlier.Player == claim.PlayerId ? earlier.Quantity : 0;
         }
 
-        private static bool HasValidIdentity(Claim claim) =>
-            claim.Slot > 0 && claim.Slot < NativeStorageState.BuildingSlots && claim.GlobalId != 0 &&
-            claim.Player >= 1 && claim.Player <= 8;
+        private static bool HasValidIdentity(NativeStorageArmoryClaim claim) =>
+            claim.BuildingId > 0 && claim.BuildingId < NativeStorageState.BuildingSlots && claim.GlobalId != 0 &&
+            claim.PlayerId >= 1 && claim.PlayerId <= 8;
 
-        private static NativeStorageState.BuildingIndex CreateEntry(Claim claim, int quantity) =>
-            new NativeStorageState.BuildingIndex(claim.GlobalId, claim.Player, StoragePool.Armory, quantity);
+        private static NativeStorageState.BuildingIndex CreateEntry(NativeStorageArmoryClaim claim, int quantity) =>
+            new NativeStorageState.BuildingIndex(claim.GlobalId, claim.PlayerId, StoragePool.Armory, quantity);
 
         // Take a value snapshot, not a reference to the input. Several claims for
         // one exact Armory sum, but a reused slot cannot bind two identities. An
         // empty input needs no index; readiness belongs to the publication owner.
-        internal static bool TryBuild(ReadOnlySpan<Claim> claims,
+        internal static bool TryBuild(ReadOnlySpan<NativeStorageArmoryClaim> claims,
             out NativeStoragePrivateArmoryOccupancy index, out string reason)
         {
             index = null; reason = string.Empty;
@@ -61,10 +72,10 @@ namespace APIShared.Economy
                 if (!HasValidIdentity(claim) || claim.Quantity <= 0)
                 { reason = "The detached Armory capacity claim has an invalid identity or quantity."; return false; }
 
-                int pageIndex = claim.Slot >> PageShift, offset = claim.Slot & PageMask;
+                int pageIndex = claim.BuildingId >> PageShift, offset = claim.BuildingId & PageMask;
                 var page = next[pageIndex] ?? (next[pageIndex] = new NativeStorageState.BuildingIndex[PageSize]);
                 var existing = page[offset];
-                if (existing.Quantity != 0 && (existing.GlobalId != claim.GlobalId || existing.Player != claim.Player))
+                if (existing.Quantity != 0 && (existing.GlobalId != claim.GlobalId || existing.Player != claim.PlayerId))
                 { reason = "The detached Armory capacity claims disagree about a building slot's identity."; return false; }
                 if (claim.Quantity > limit - existing.Quantity)
                 { reason = "The detached Armory capacity claims exceed the fixed pool limit."; return false; }
@@ -78,7 +89,7 @@ namespace APIShared.Economy
         // Every live change carries the final quantity for exactly one slot. A zero
         // clears only its existing identity, including a deleted/reused building.
         // Archive claims retain their separate aggregation semantics.
-        internal static bool TryApplyLiveChanges(NativeStoragePrivateArmoryOccupancy previous, ReadOnlySpan<Claim> changes,
+        internal static bool TryApplyLiveChanges(NativeStoragePrivateArmoryOccupancy previous, ReadOnlySpan<NativeStorageArmoryClaim> changes,
             out NativeStoragePrivateArmoryOccupancy index, out string reason)
         {
             index = null; reason = string.Empty;
@@ -95,7 +106,7 @@ namespace APIShared.Economy
             {
                 if (!HasValidIdentity(claim) || claim.Quantity < 0 || claim.Quantity > limit)
                 { reason = "The live Armory change has an invalid identity or quantity."; return false; }
-                int pageIndex = claim.Slot >> PageShift, offset = claim.Slot & PageMask;
+                int pageIndex = claim.BuildingId >> PageShift, offset = claim.BuildingId & PageMask;
                 ulong bit = 1UL << offset;
                 if ((touched[pageIndex] & bit) != 0)
                 { reason = "The live Armory change contains a duplicate slot."; return false; }

@@ -34,7 +34,7 @@ namespace APISharedTests
             internal NativeStorageRuntime.PrivateArmoryEditorCreated<PrivateRestoreStock> CreatedToken;
             internal NativeStorageRuntime.PrivateArmoryLoadedMap<PrivateRestoreStock> LoadedMapToken;
             internal Action<VersionedSaveLoad> PreparedObserver;
-            internal NativeStoragePrivateArmoryOccupancy.Claim[] ArmoryClaims;
+            internal NativeStorageArmoryClaim[] ArmoryClaims;
             internal byte[] ArmoryFingerprintOverride;
             internal bool CaptureSelectedState;
             internal NativeStoragePrivateRestore<PrivateRestoreStock> Token;
@@ -275,7 +275,7 @@ namespace APISharedTests
             lock (fixture.Gate)
             using (new PrivateRestoreEngineScope(fixture.Gate))
             {
-                first.ArmoryClaims = Array.Empty<NativeStoragePrivateArmoryOccupancy.Claim>();
+                first.ArmoryClaims = Array.Empty<NativeStorageArmoryClaim>();
                 var archive = CheckpointRetiredStock(fixture, first, alternate);
                 OpenPrivateRestoreArchive(fixture, first, alternate, archive, primaryExpected: false);
                 Assert.IsNull(first.Token);
@@ -298,8 +298,8 @@ namespace APISharedTests
             using (new PrivateRestoreEngineScope(fixture.Gate))
             {
                 first.ArmoryClaims = quantity == 0
-                    ? Array.Empty<NativeStoragePrivateArmoryOccupancy.Claim>()
-                    : new[] { new NativeStoragePrivateArmoryOccupancy.Claim(12, 120, 1, quantity) };
+                    ? Array.Empty<NativeStorageArmoryClaim>()
+                    : new[] { new NativeStorageArmoryClaim(12, 120, 1, quantity) };
                 var archive = CheckpointRetiredStock(fixture, first, alternate);
                 OpenPrivateRestoreArchive(fixture, first, alternate, archive);
                 MarkArmoryCapacityReady(fixture);
@@ -399,7 +399,7 @@ namespace APISharedTests
             {
                 var destination = new NativeStorageProbe(true, actor.Destination.Slot, actor.Destination.GlobalId, 1,
                     StoragePool.Armory, 45, 50);
-                primary.ArmoryClaims = new[] { new NativeStoragePrivateArmoryOccupancy.Claim(
+                primary.ArmoryClaims = new[] { new NativeStorageArmoryClaim(
                     destination.Slot, destination.GlobalId, destination.PlayerId, 4) };
                 OpenPrivateRestoreArchive(fixture, primary, alternate, CheckpointRetiredStock(fixture, primary, alternate));
                 MarkArmoryCapacityReady(fixture);
@@ -654,8 +654,8 @@ namespace APISharedTests
             using (new PrivateRestoreEngineScope(fixture.Gate))
             {
                 first.ArmoryClaims = quantity == 0
-                    ? Array.Empty<NativeStoragePrivateArmoryOccupancy.Claim>()
-                    : new[] { new NativeStoragePrivateArmoryOccupancy.Claim(10, 100, 1, quantity) };
+                    ? Array.Empty<NativeStorageArmoryClaim>()
+                    : new[] { new NativeStorageArmoryClaim(10, 100, 1, quantity) };
                 var archive = CheckpointRetiredStock(fixture, first, alternate);
                 OpenPrivateRestoreArchive(fixture, first, alternate, archive);
                 var token = first.Token;
@@ -663,7 +663,7 @@ namespace APISharedTests
                 Assert.IsNull(unavailable);
 
                 if (quantity != 0)
-                    first.ArmoryClaims[0] = new NativeStoragePrivateArmoryOccupancy.Claim(10, 100, 1, 49);
+                    first.ArmoryClaims[0] = new NativeStorageArmoryClaim(10, 100, 1, 49);
 
                 Assert.IsTrue(token.TryPublish(out var status, out string reason), reason);
                 Assert.AreEqual(GoodsTransactionStatus.Applied, status);
@@ -698,7 +698,7 @@ namespace APISharedTests
             lock (fixture.Gate)
             using (new PrivateRestoreEngineScope(fixture.Gate))
             {
-                first.ArmoryClaims = new[] { new NativeStoragePrivateArmoryOccupancy.Claim(10, 100, 1, invalidCapacity ? 51 : 4) };
+                first.ArmoryClaims = new[] { new NativeStorageArmoryClaim(10, 100, 1, invalidCapacity ? 51 : 4) };
                 if (!invalidCapacity) first.ArmoryFingerprintOverride = new byte[32];
                 var archive = CheckpointRetiredStock(fixture, first, alternate);
                 OpenPrivateRestoreArchive(fixture, first, alternate, archive, primaryExpected: false);
@@ -722,7 +722,7 @@ namespace APISharedTests
             lock (fixture.Gate)
             using (new PrivateRestoreEngineScope(fixture.Gate))
             {
-                first.ArmoryClaims = new[] { new NativeStoragePrivateArmoryOccupancy.Claim(10, 100, 1, 4) };
+                first.ArmoryClaims = new[] { new NativeStorageArmoryClaim(10, 100, 1, 4) };
                 OpenPrivateRestoreArchive(fixture, first, alternate, CheckpointRetiredStock(fixture, first, alternate));
                 var token = first.Token;
                 Assert.IsFalse(first.PublishedInPrepared || first.PublishedInLoaded);
@@ -767,7 +767,7 @@ namespace APISharedTests
             lock (fixture.Gate)
             using (new PrivateRestoreEngineScope(fixture.Gate))
             {
-                first.ArmoryClaims = new[] { new NativeStoragePrivateArmoryOccupancy.Claim(10, 100, 1, 4) };
+                first.ArmoryClaims = new[] { new NativeStorageArmoryClaim(10, 100, 1, 4) };
                 OpenPrivateRestoreArchive(fixture, first, alternate, CheckpointRetiredStock(fixture, first, alternate));
                 var token = first.Token;
                 Assert.IsFalse(fixture.Runtime.TryReadPrivateArmoryRestore(token, out _, out _));

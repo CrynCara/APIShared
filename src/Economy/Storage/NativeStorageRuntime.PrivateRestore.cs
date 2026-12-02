@@ -188,7 +188,7 @@ namespace APIShared.Economy
 
         private bool TryReplacePrivateArmoryState<TState>(PrivateArmoryCapacityOwner owner,
             NativeStoragePrivateRestore<TState> token, TState expectedState, TState replacementState,
-            ReadOnlySpan<NativeStoragePrivateArmoryOccupancy.Claim> changes, out string reason) where TState : class
+            ReadOnlySpan<NativeStorageArmoryClaim> changes, out string reason) where TState : class
         {
             if (token == null || !ReferenceEquals(owner, Volatile.Read(ref privateArmoryCapacityOwner)) ||
                 !ReferenceEquals(owner.Retirement, token.Handle) || !OwnsRetirement(token.Handle))
@@ -213,7 +213,7 @@ namespace APIShared.Economy
 
         private bool TryReplaceSelectedPrivateArmoryState(PrivateArmoryCapacityOwner owner,
             PrivateRestoreSet selected, PrivateRestoreSelection current, object expectedState, object replacementState,
-            ReadOnlySpan<NativeStoragePrivateArmoryOccupancy.Claim> changes, out string reason)
+            ReadOnlySpan<NativeStorageArmoryClaim> changes, out string reason)
         {
             // Each entrance validates its exact token before reaching this path.
             // The common witness pins that selection, its actual origin pair and
@@ -232,9 +232,9 @@ namespace APIShared.Economy
             try
             {
                 // Consume caller-owned data before any trusted probe can reenter.
-                Span<NativeStoragePrivateArmoryOccupancy.Claim> ownedChanges = changes.Length <= 16
-                    ? stackalloc NativeStoragePrivateArmoryOccupancy.Claim[changes.Length]
-                    : new NativeStoragePrivateArmoryOccupancy.Claim[changes.Length];
+                Span<NativeStorageArmoryClaim> ownedChanges = changes.Length <= 16
+                    ? stackalloc NativeStorageArmoryClaim[changes.Length]
+                    : new NativeStorageArmoryClaim[changes.Length];
                 changes.CopyTo(ownedChanges);
                 var previous = current.ArmoryClaims.Index;
                 if (!NativeStoragePrivateArmoryOccupancy.TryApplyLiveChanges(previous, ownedChanges, out var next, out reason) ||
@@ -264,7 +264,7 @@ namespace APIShared.Economy
             productionSave == null && NativeStorageNativeRuntime.B6100Depth == 0;
 
         private bool TryConfirmPrivateArmoryIncreases(NativeStorageState shared, ArmoryTransaction witness,
-            NativeStoragePrivateArmoryOccupancy previous, ReadOnlySpan<NativeStoragePrivateArmoryOccupancy.Claim> changes,
+            NativeStoragePrivateArmoryOccupancy previous, ReadOnlySpan<NativeStorageArmoryClaim> changes,
             out string reason)
         {
             Span<NativeStorageProbe> destinations = changes.Length <= 16
@@ -274,9 +274,9 @@ namespace APIShared.Economy
             {
                 int increase = change.Quantity - (previous?.GetQuantity(change) ?? 0);
                 if (increase <= 0) continue;
-                var probe = readProbe(change.Slot);
-                if (!probe.IsLive || probe.Kind != StoragePool.Armory || probe.Slot != change.Slot ||
-                    probe.GlobalId != change.GlobalId || probe.PlayerId != change.Player)
+                var probe = readProbe(change.BuildingId);
+                if (!probe.IsLive || probe.Kind != StoragePool.Armory || probe.Slot != change.BuildingId ||
+                    probe.GlobalId != change.GlobalId || probe.PlayerId != change.PlayerId)
                 { reason = "The increased claim requires the exact current Armory."; return false; }
                 int occupied = shared.GetOccupied(probe.Slot, probe.GlobalId, probe.PlayerId, probe.Kind);
                 if (!NativeStoragePrivateArmoryOccupancy.TryQuote(probe, occupied, previous, out var quote) ||
