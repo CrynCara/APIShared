@@ -1,13 +1,11 @@
 using System;
 using System.Collections;
 using System.Collections.Generic;
-using System.Globalization;
 using System.IO;
 using System.Linq;
 using System.Reflection;
 using System.Runtime.CompilerServices;
 using System.Security.Cryptography;
-using BepInEx.Logging;
 using Mono.Cecil;
 using Mono.Cecil.Cil;
 using MonoMod.Cil;
@@ -16,14 +14,11 @@ using MonoMod.Utils;
 
 namespace APIShared.DependencyBootstrap
 {
-    // Pair-gated correction of a local index copy; no asset registration or result filtering.
+    // BepInEx activation boundary for preloader consumers.
     internal static class HookRuntime
     {
         private static PairActivation activation;
         private static ILHook chainHook;
-        private static ILHook compatibilityHook;
-        private static bool snapshotSeen;
-        private static bool extenderSeen;
         public const string CoreHash = "8255B28902886085C578B9E427D3073C97002DB85176D2090CDEDA90EF14CE70";
 
         // Reached only through the listener after Chainloader ready, never from Finish.
@@ -32,7 +27,6 @@ namespace APIShared.DependencyBootstrap
         {
             if (chainHook != null) return;
             activation = PairActivation.Prepare();
-            ShadowRuntime.Configure(activation);
             var assembly = typeof(BepInEx.Bootstrap.Chainloader).Assembly;
             if (!HashMatches(assembly.Location, CoreHash)) { EarlyPluginActivation.Unavailable("Unsupported Chainloader binary."); ProbeTrace.Warning("unknown BepInEx binary"); return; }
             var type = typeof(BepInEx.Bootstrap.Chainloader);
@@ -131,17 +125,6 @@ namespace APIShared.DependencyBootstrap
         {
             // Close even with zero demand: registration after this boundary must never silently miss a target.
             EarlyPluginActivation.BeginSelection();
-            try
-            {
-                var field = closure.GetType().GetField("pluginsByGUID", BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance);
-                var winners = (IDictionary)field.GetValue(closure);
-                ShadowRuntime.Winners = new List<ShadowPlugin>();
-                foreach (DictionaryEntry entry in winners) ShadowRuntime.Winners.Add(ShadowRuntime.FromInfo((BepInEx.PluginInfo)entry.Value));
-                activation.Bind(ShadowRuntime.Winners);
-                snapshotSeen = true;
-            }
-            catch (Exception ex) { ProbeTrace.Error("Snapshot " + ex); }
-            // Declarations can be present even with no preloader registrations. Metadata only, no consumer load.
             CaptureEarlySelection(closure);
         }
 
@@ -168,7 +151,6 @@ namespace APIShared.DependencyBootstrap
                 var winners = (IDictionary)field.GetValue(closure);
                 var identities = new List<EarlyPluginIdentity>();
                 var providers = new List<EarlyProviderPlugin>();
-                var pairWinners = new List<ShadowPlugin>();
                 foreach (DictionaryEntry entry in winners)
                 {
                     var info = (BepInEx.PluginInfo)entry.Value;
@@ -180,10 +162,8 @@ namespace APIShared.DependencyBootstrap
                         if((dependency.Flags & BepInEx.BepInDependency.DependencyFlags.HardDependency)!=0)
                             dependencies.Add(new EarlyProviderDependency(dependency.DependencyGUID,dependency.MinimumVersion));
                     providers.Add(new EarlyProviderPlugin(identity,dependencies.ToArray()));
-                    pairWinners.Add(new ShadowPlugin { Guid=info.Metadata.GUID, Version=info.Metadata.Version.ToString(), Path=info.Location });
                 }
-                // Only package ownership is shared. No SE/shadow decision or dependency parsing gates the observer.
-                if (activation == null || !activation.Bind(pairWinners))
+                if (activation == null || !activation.Bind(identities))
                     EarlyPluginActivation.Unavailable("Selected bootstrap/runtime pair was rejected.");
                 else EarlyPluginActivation.BindSelected(identities,new EarlyProviderCatalog(providers,ProbeTrace.Error));
             }
@@ -192,75 +172,9 @@ namespace APIShared.DependencyBootstrap
 
         private static void BeforePlugin(Type type, object failed)
         {
-            // Generic observers precede the SE-only branch and never throw into the original AddComponent.
-            if (EarlyPluginActivation.HasRegistrations)
-            {
-                try { EarlyPluginActivation.BeforePlugin(type, failed as ISet<string>, activation != null && activation.CanCorrect()); }
-                catch { EarlyPluginActivation.Unavailable("Early activation boundary failed."); }
-            }
-            try
-            {
-                if (type == null || type.Assembly.GetName().Name != "SHCDESE" || extenderSeen || compatibilityHook != null) return;
-                ShadowRuntime.Failed = new HashSet<string>((HashSet<string>)failed, StringComparer.Ordinal);
-                extenderSeen = true;
-                if (!snapshotSeen || activation == null || !activation.CanCorrect()) { ProbeTrace.Warning("snapshot or selected owner mismatch"); return; }
-                SteamDependencyRegistration.TryInstall(type.Assembly);
-                var method = ValidateCompatibilityMethod(type.Assembly);
-                var manager = method.DeclaringType;
-                using (var copy = new DynamicMethodDefinition(method))
-                using (var context = new ILContext(copy.Definition))
-                {
-                    ModifyCompatibility(context);
-                    var delegateType = typeof(Func<,,>).MakeGenericType(manager, typeof(string), method.ReturnType);
-                    var compiled = copy.Generate().CreateDelegate(delegateType);
-                    RuntimeHelpers.PrepareDelegate(compiled);
-                    GC.KeepAlive(compiled);
-                }
-                compatibilityHook = new ILHook(method, ModifyCompatibility);
-            }
-            catch (Exception ex) { ProbeTrace.Error("BeforePlugin " + ex); }
-        }
-
-        // The actual SE contract authorizes the hook; whole-assembly hashes are diagnostics only.
-        internal static MethodInfo ValidateCompatibilityMethod(Assembly assembly)
-        {
-            var manager = assembly.GetType("SHCDESE.API.Components.ModManager.GameAssetModManager", true);
-            var method = manager.GetMethod("PrepareAllAndCheckCompatibility", BindingFlags.Instance | BindingFlags.NonPublic,
-                null, new[] { typeof(string) }, null);
-            if (method == null || method.IsStatic || method.ContainsGenericParameters || method.GetMethodBody() == null ||
-                !method.ReturnType.IsGenericType || method.ReturnType.GetGenericTypeDefinition() != typeof(IReadOnlyList<>) ||
-                method.ReturnType.GetGenericArguments()[0] != assembly.GetType("SHCDESE.API.Components.ModManager.ModCompatibilityIssue", true))
-                throw new InvalidOperationException("SE compatibility method signature or managed body mismatch");
-            return method;
-        }
-
-        internal static void ModifyCompatibility(ILContext il)
-        {
-            // At the unique issues-list construction the complete local index exists, before any checks.
-            var sites = il.Body.Instructions.Where(i => i.OpCode == OpCodes.Newobj && i.Operand is MethodReference m &&
-                m.DeclaringType.FullName == "System.Collections.Generic.List`1<SHCDESE.API.Components.ModManager.ModCompatibilityIssue>").ToArray();
-            var indices = il.Body.Variables.Where(v => v.VariableType.FullName ==
-                "System.Collections.Generic.Dictionary`2<System.String,SHCDESE.API.Components.ModManager.GameAssetModManager/InstalledModVersion>").ToArray();
-            if (sites.Length != 1 || indices.Length != 1) throw new InvalidOperationException("SE shadow index contract mismatch");
-            // A branch to the list construction is expected; insert after its store instead, at a boundary with no incoming edges.
-            var store = sites[0].Next;
-            if (store == null || !store.OpCode.Name.StartsWith("stloc", StringComparison.Ordinal)) throw new InvalidOperationException("SE issue-list store changed");
-            RejectBoundary(il, store.Next);
-            var returns = il.Body.Instructions.Where(i => i.OpCode == OpCodes.Ret).ToArray();
-            if (returns.Length != 1) throw new InvalidOperationException("SE result contract mismatch");
-            RejectBoundary(il, returns[0]);
-            var cursor = new ILCursor(il);
-            cursor.Goto(returns[0], MoveType.Before);
-            cursor.Emit(OpCodes.Dup);
-            cursor.Emit(OpCodes.Call, typeof(ShadowRuntime).GetMethod("ObserveResult", BindingFlags.Static | BindingFlags.NonPublic));
-            cursor.Goto(store, MoveType.After);
-            cursor.Emit(OpCodes.Ldarg_0);
-            cursor.Emit(OpCodes.Ldloc, indices[0]);
-            cursor.Emit(OpCodes.Call, typeof(ShadowRuntime).GetMethod("Observe", BindingFlags.Static | BindingFlags.NonPublic));
-            cursor.Emit(OpCodes.Castclass, indices[0].VariableType);
-            cursor.Emit(OpCodes.Stloc, indices[0]);
-            cursor.Emit(OpCodes.Ldloc, indices[0]);
-            cursor.Emit(OpCodes.Call, typeof(ShadowRuntime).GetMethod("ConfirmIndex", BindingFlags.Static | BindingFlags.NonPublic));
+            if (!EarlyPluginActivation.HasRegistrations) return;
+            try { EarlyPluginActivation.BeforePlugin(type, failed as ISet<string>, activation != null && activation.IsAccepted()); }
+            catch { EarlyPluginActivation.Unavailable("Early activation boundary failed."); }
         }
 
         private static bool HashMatches(string path, string expected)

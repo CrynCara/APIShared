@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Reflection;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
@@ -6,6 +7,7 @@ using APIShared.Buildings;
 using RedBird.Core.Memory;
 using SHCDESE.API;
 using SHCDESE.Interop;
+using CostCell = APIShared.Buildings.ConstructionCostModifierTable.Cell;
 
 internal static class Program
 {
@@ -64,10 +66,131 @@ internal static class Program
             Check(!tables.TryWrite(1, 5, 10, out _) && !tables.TryWrite(1, 0, -1, out _), "bad material and setting sentinel rejected");
             Check(Marshal.ReadInt32(current) == 9000 && Marshal.ReadInt32(current, (rows * 5 + 1) * 4) == 9000 + rows * 5 + 1, "native guard sentinels unchanged");
             Check(!ConstructionCosts.TrySetCurrent(brazier, eGoods.STORED_GOLD, 20, out _), "public API rejects unsupported target before initialization");
+            CheckModifierOwnership(tables, IntPtr.Add(current, 4), visual);
         }
         finally { Marshal.FreeHGlobal(defaults); Marshal.FreeHGlobal(current); }
         CheckPlayerMaterialStock();
         Console.WriteLine("Construction costs: " + checks + " checks passed (real SE enum/mapping and isolated game resource buffers).");
+    }
+
+    private static void CheckModifierOwnership(ConstructionCostTables tables, IntPtr current, int[] visual)
+    {
+        var gate = ConstructionCostTarget.FromMapper(eMappers.MAPPER_GATE_WOOD);
+        var alias = ConstructionCostTarget.FromStructure(eStructs.STRUCT_GATE_WOOD1A);
+        var wood = new CostCell(gate, eGoods.STORED_WOOD_PLANKS);
+        var aliasWood = new CostCell(alias, eGoods.STORED_WOOD_PLANKS);
+        var stone = new CostCell(gate, eGoods.STORED_STONE_BLOCKS);
+        var iron = new CostCell(gate, eGoods.STORED_IRON_INGOTS);
+        Check(wood.Equals(aliasWood), "the mapper and oriented structure share the same modifier cell");
+
+        int Material(CostCell cell) => ConstructionCostValues.MaterialIndex(cell.Good);
+        int Index(CostCell cell) => cell.Target.Row * 5 + Material(cell);
+
+        (int Native, int Visual) Read(CostCell cell)
+        {
+            if (!tables.TryReadCurrentCell(cell.Target.Row, Material(cell), out var values, out string reason))
+                throw new InvalidOperationException(reason);
+            return values;
+        }
+
+        void Write(CostCell cell, int value)
+        {
+            if (!tables.TryWrite(cell.Target.Row, Material(cell), value, out string reason))
+                throw new InvalidOperationException(reason);
+        }
+
+        void CheckPair(CostCell cell, int native, int display, string why) =>
+            Check(Marshal.ReadInt32(current, Index(cell) * 4) == native && visual[Index(cell)] == display, why);
+
+        void CheckValue(CostCell cell, int expected, string why) => CheckPair(cell, expected, expected, why);
+
+        Write(wood, 7);
+        Write(stone, 11);
+        Write(iron, 13);
+        bool failRestore = false;
+        int writes = 0;
+        var errors = new List<Exception>();
+        var table = new ConstructionCostModifierTable(Read, (cell, native, display) =>
+        {
+            writes++;
+            if (failRestore && cell.Equals(wood)) throw new InvalidOperationException("Fixture backend refused a write.");
+            if (!tables.TryWriteCurrentCell(cell.Target.Row, Material(cell), native, display, out string reason))
+                throw new InvalidOperationException(reason);
+        });
+        var earlier = new Dictionary<CostCell, int> { [wood] = 20, [iron] = 13 };
+        var later = new Dictionary<CostCell, int> { [aliasWood] = 0, [stone] = 25 };
+        var empty = new Dictionary<CostCell, int>();
+
+        table.Reconcile(earlier, errors.Add);
+        Check(writes == 1, "equal live values do not acquire a write claim");
+        table.Reconcile(later, errors.Add);
+        CheckValue(wood, 0, "a later winning zero is written to both tables");
+        CheckValue(stone, 25, "an independent material can be overridden concurrently");
+        table.Reconcile(earlier, errors.Add);
+        CheckValue(wood, 20, "removing the later winner reapplies the earlier contribution");
+        CheckValue(stone, 11, "omitting a material restores only that material");
+        table.Reconcile(empty, errors.Add);
+        CheckValue(wood, 7, "removing the last contribution restores the original live cost");
+        CheckValue(iron, 13, "a cost equal to the requested value is left alone");
+
+        table.Reconcile(later, errors.Add);
+        Write(wood, 37);
+        table.Reconcile(later, errors.Add);
+        CheckValue(wood, 0, "a registered value wins when a direct write is followed by reconciliation");
+        table.Reconcile(empty, errors.Add);
+        CheckValue(wood, 37, "the distinct direct value becomes the restoration baseline");
+        table.Reconcile(earlier, errors.Add);
+        Write(wood, 41);
+        table.Reconcile(empty, errors.Add);
+        CheckValue(wood, 41, "releasing the last claim leaves an intervening direct write intact");
+
+        Marshal.WriteInt32(current, Index(wood) * 4, 20);
+        table.Reconcile(earlier, errors.Add);
+        CheckValue(wood, 20, "matching native cost still reconciles a different visual cost");
+        table.Reconcile(empty, errors.Add);
+        CheckPair(wood, 20, 41, "the native cost set before the contribution was never claimed");
+
+        Write(wood, 41);
+        visual[Index(wood)] = 20;
+        table.Reconcile(earlier, errors.Add);
+        CheckValue(wood, 20, "matching visual cost still reconciles a different native cost");
+        table.Reconcile(empty, errors.Add);
+        CheckPair(wood, 41, 20, "the visual cost set before the contribution was never claimed");
+
+        Write(wood, 41);
+        table.Reconcile(earlier, errors.Add);
+        Marshal.WriteInt32(current, Index(wood) * 4, 35);
+        table.Reconcile(empty, errors.Add);
+        CheckPair(wood, 35, 41, "releasing an owned visual cell preserves an intervening native-only write");
+
+        Write(wood, 41);
+        table.Reconcile(earlier, errors.Add);
+        visual[Index(wood)] = 35;
+        table.Reconcile(earlier, errors.Add);
+        CheckValue(wood, 20, "an enabled contribution takes precedence over a visual-only write on reconciliation");
+        table.Reconcile(empty, errors.Add);
+        CheckPair(wood, 41, 35, "independent native and visual baselines can be restored together");
+        Write(wood, 41);
+
+        table.Reconcile(later, errors.Add);
+        failRestore = true;
+        table.Reconcile(empty, errors.Add);
+        Check(errors.Count == 1, "a failed restore is reported");
+        CheckValue(wood, 0, "failed restore leaves the current output available for retry");
+        CheckValue(stone, 11, "a failed restore does not stop independent restorations");
+        failRestore = false;
+        table.Reconcile(empty, errors.Add);
+        CheckValue(wood, 41, "a same-mission retry restores the previously retained value");
+
+        table.Reconcile(later, errors.Add);
+        failRestore = true;
+        table.End(errors.Add);
+        Check(errors.Count == 2, "mission-end restore failure is reported");
+        failRestore = false;
+        table.Reconcile(empty, errors.Add);
+        CheckValue(wood, 0, "old claims cannot rewrite a cell in the next mission");
+        CheckValue(stone, 11, "mission end restores other owned cells");
+        CheckValue(iron, 13, "unrelated costs remain intact through a restore failure");
     }
 
     private static unsafe void CheckPlayerMaterialStock()

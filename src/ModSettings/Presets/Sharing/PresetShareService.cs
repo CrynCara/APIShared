@@ -77,7 +77,7 @@ namespace APIShared.ModSettings
         private static readonly Dictionary<Guid, PendingRequest> Requests = new Dictionary<Guid, PendingRequest>();
         private static readonly Dictionary<(ulong Sender, string Mod), (Guid Membership, ulong Sequence, Guid Id)> LastOffers =
             new Dictionary<(ulong, string), (Guid, ulong, Guid)>();
-        private static MessageChannel<PresetSharePacket> channel;
+        private static StableMessageChannel<PresetSharePacket> channel;
         private static Callback<SteamNetworkingMessagesSessionRequest_t> sessionRequests;
         private static ManualLogSource log;
         private static Platform_Multiplayer.MPLobby lobby;
@@ -105,7 +105,7 @@ namespace APIShared.ModSettings
             // Reserve the Extender packet ID even when this machine cannot enable sharing.
             if (channel == null)
             {
-                channel = api.Network.RegisterMessage<PresetSharePacket>(RegistrationId, Receive,
+                channel = api.Network.RegisterStableMessage<PresetSharePacket>(RegistrationId, PresetSharePacket.ProtocolVersion, Receive,
                     new MessageChannelOptions<PresetSharePacket>
                     {
                         MaximumBodyBytes = PresetSharePacket.MaximumBodyBytes,
@@ -480,7 +480,7 @@ namespace APIShared.ModSettings
                 // Each same-room rejoin receives a fresh membership token. A late
                 // packet from the old incarnation cannot match the new recipient.
                 SteamMatchmaking.SetLobbyMemberData(current.id, AdvertisementKey, string.Format(
-                    CultureInfo.InvariantCulture, "{0}:{1}:{2:N}", PresetSharePacket.ProtocolVersion, channel.PacketId, instance));
+                    CultureInfo.InvariantCulture, "{0}:{1}:{2:N}", PresetSharePacket.ProtocolVersion, RegistrationId, instance));
                 ResetLobby(current, currentId, currentPeers, instance);
                 return;
             }
@@ -523,7 +523,7 @@ namespace APIShared.ModSettings
         {
             RefreshLobby();
             if (TryResolveCompatiblePeer(IsLobbyAvailable, remote.GetSteamID().m_SteamID, peers,
-                channel.PacketId, GetPeerAdvertisement, out _))
+                GetPeerAdvertisement, out _))
                 SteamNetworkingMessages.AcceptSessionWithUser(ref remote);
         }
 
@@ -545,30 +545,29 @@ namespace APIShared.ModSettings
         }
 
         private static bool TryGetCompatiblePeer(ulong peer, out Guid peerMembership) =>
-            TryResolveCompatiblePeer(IsLobbyAvailable, peer, peers, channel.PacketId, GetPeerAdvertisement, out peerMembership);
+            TryResolveCompatiblePeer(IsLobbyAvailable, peer, peers, GetPeerAdvertisement, out peerMembership);
 
         private static string GetPeerAdvertisement(ulong peer) =>
             SteamMatchmaking.GetLobbyMemberData(new CSteamID(lobbyId), new CSteamID(peer), AdvertisementKey);
 
         internal static bool TryResolveCompatiblePeer(bool lobbyAvailable, ulong peer, ISet<ulong> currentPeers,
-            short packetId, Func<ulong, string> getAdvertisement, out Guid peerMembership)
+            Func<ulong, string> getAdvertisement, out Guid peerMembership)
         {
             peerMembership = Guid.Empty;
             return lobbyAvailable && currentPeers.Contains(peer) &&
-                TryParseAdvertisement(getAdvertisement(peer), packetId, out peerMembership);
+                TryParseAdvertisement(getAdvertisement(peer), out peerMembership);
         }
 
-        internal static bool TryParseAdvertisement(string value, short expectedPacketId, out Guid membershipToken)
+        internal static bool TryParseAdvertisement(string value, out Guid membershipToken)
         {
             membershipToken = Guid.Empty;
-            if (value == null || value.Length > 45)
+            if (value == null || value.Length > 64)
                 return false;
             string[] fields = value.Split(':');
             return fields.Length == 3 &&
                 int.TryParse(fields[0], NumberStyles.None, CultureInfo.InvariantCulture, out int version) &&
                 version == PresetSharePacket.ProtocolVersion &&
-                short.TryParse(fields[1], NumberStyles.None, CultureInfo.InvariantCulture, out short id) &&
-                id == expectedPacketId &&
+                string.Equals(fields[1], RegistrationId, StringComparison.Ordinal) &&
                 Guid.TryParseExact(fields[2], "N", out membershipToken) && membershipToken != Guid.Empty;
         }
 

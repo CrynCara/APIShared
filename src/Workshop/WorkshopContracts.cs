@@ -102,8 +102,9 @@ namespace APIShared.Workshop
         public IReadOnlyList<WorkshopDependency> Dependencies { get; internal set; }
         /// <summary>Distinct GUIDs from delivered info.json files, populated by full payload validation.</summary>
         public IReadOnlyList<string> ModGuids { get; internal set; }
-        /// <summary>Verified historical inventories used only to remove hash-matching obsolete files.</summary>
+        /// <summary>Audited historical deliveries that can establish the origin of an unreceipted nested layout.</summary>
         public IReadOnlyList<WorkshopLegacyRelease> LegacyReleases { get; internal set; }
+        internal IReadOnlyList<WorkshopNestedRootMigration> NestedRootMigrations { get; set; } = Array.Empty<WorkshopNestedRootMigration>();
         /// <summary>Optional exclusively Extender-owned bootstrap declaration.</summary>
         public WorkshopBootstrap Bootstrap { get; internal set; }
     }
@@ -140,6 +141,7 @@ namespace APIShared.Workshop
         internal string Owner, GameRoot, Source, ManifestHash, ReceiptHash;
         internal WorkshopReceipt Previous;
         internal WorkshopPackage Package;
+        internal IReadOnlyList<string> NestedRootEvidence;
         internal WorkshopInstallPlan() { }
         /// <summary>Unique local operation identity used for snapshots, transactions and diagnostics.</summary>
         public string OperationId { get; internal set; }
@@ -157,6 +159,12 @@ namespace APIShared.Workshop
         public IReadOnlyList<WorkshopFile> Files { get; internal set; }
         /// <summary>Known obsolete files eligible for hash-guarded removal; unknown and modified files are preserved.</summary>
         public IReadOnlyList<string> RemovedFiles { get; internal set; }
+    }
+
+    internal sealed class WorkshopNestedRootMigration
+    {
+        internal string Source { get; set; }
+        internal string Target { get; set; }
     }
 
     /// <summary>Observable process-lifetime operation. Changed notifications are dispatched on the Unity thread; callbacks are isolated and are not replayed.</summary>
@@ -244,7 +252,7 @@ namespace APIShared.Workshop
         public IReadOnlyList<WorkshopDependency> Dependencies { get; }
         /// <summary>Optional independently packaged warning bootstrap.</summary>
         public WorkshopBootstrap Bootstrap { get; }
-        /// <summary>Verified previous deliveries for conservative migration cleanup.</summary>
+        /// <summary>Audited previous deliveries used to establish the origin of an unreceipted nested layout.</summary>
         public IReadOnlyList<WorkshopLegacyRelease> LegacyReleases { get; }
     }
 

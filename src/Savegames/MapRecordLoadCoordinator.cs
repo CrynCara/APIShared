@@ -27,7 +27,7 @@ namespace APIShared
         private static Hook hook, refreshHook;
         private static HostStart original;
         private static RefreshLobby refreshOriginal;
-        private static MessageChannel<MapRecordReadinessPacket> channel;
+        private static StableMessageChannel<MapRecordReadinessPacket> channel;
         private static Presentation.IUiFrameWorkRegistration frameWork;
         private static ManualLogSource log;
         private static bool attempted, initialized, acknowledged, released, loading;
@@ -67,6 +67,7 @@ namespace APIShared
         internal static NativeAdmissionTicket CurrentAdmission =>
             System.Threading.Volatile.Read(ref admission);
         internal static bool HasPendingPreparation => pending != null;
+        internal static string PendingPreparationToken => pending?.Token;
 
         // Read-only authority for the shared lobby-packet staging service. A published
         // start can precede its P2P release; it still needs this authenticated proposal.
@@ -109,8 +110,8 @@ namespace APIShared
             attempted = true; log = logger;
             if (!Internal.UnityMainThreadDispatch.IsMainThread)
                 throw new InvalidOperationException("Map readiness initialization requires Unity's main thread.");
-            channel = ApiShared.ForMod(APISharedPlugin.PluginGuid).Network.RegisterMessage<MapRecordReadinessPacket>(
-                "MapRecordReadiness", Receive, new MessageChannelOptions<MapRecordReadinessPacket> { MaximumBodyBytes = LobbyReadinessSupport.MaximumBodyBytes });
+            channel = ApiShared.ForMod(APISharedPlugin.PluginGuid).Network.RegisterStableMessage<MapRecordReadinessPacket>(
+                "MapRecordReadiness", 1, Receive, new MessageChannelOptions<MapRecordReadinessPacket> { MaximumBodyBytes = LobbyReadinessSupport.MaximumBodyBytes });
             if (!Presentation.UiWorkRuntime.TryRegister(APISharedPlugin.PluginGuid, "internal/21-map-record-readiness",
                 Tick, 0, out frameWork, out string reason)) throw new InvalidOperationException(reason);
             Hook candidate = null;
@@ -504,6 +505,14 @@ namespace APIShared
                     phase = "before GO";
                     CheckContext();
                     if (!FingerprintMatches(true)) throw new InvalidOperationException(FingerprintMismatch());
+                    var routeAgreement = PacketRouteAgreement.CheckStart(lobby);
+                    if (routeAgreement.State == APIShared.Lobby.LobbyLaunchGuardState.Rejected)
+                        throw new InvalidOperationException(routeAgreement.Reason);
+                    if (routeAgreement.State == APIShared.Lobby.LobbyLaunchGuardState.Waiting)
+                    {
+                        SetConfigurationWaiting(routeAgreement.Reason);
+                        return;
+                    }
                     CheckFile();
                     if (!Economy.WorkerProductionAgreement.TryPrepareSaveAdmission(localPath, out bool productionWaiting, out string productionReason))
                     {
@@ -695,6 +704,14 @@ namespace APIShared
             Abort(reason);
         }
 
+        internal static bool RejectNativeAdmission(string operation, string reason, bool receivedFromPeer = false)
+        {
+            if (!Internal.UnityMainThreadDispatch.IsMainThread || operation == null || pending?.Token != operation ||
+                (receivedFromPeer ? !acknowledged && !released : !loading)) return false;
+            Abort(reason, notify: !receivedFromPeer, phase: "native admission");
+            return true;
+        }
+
         private static void ReportUnscoped(string reason, string token) => LobbyLaunchStatus.ReportPreparationBlocked(log, reason,
             "MAP_RECORD_LOAD_BLOCKED role=unknown phase=native admission attempt=" + (token ?? LobbyReadinessSupport.NewAttemptId()),
             0, false, false);
@@ -765,6 +782,7 @@ namespace APIShared
 
         private static void Clear()
         {
+            if (pending != null) LobbyLaunchStatus.ClearPreparationWaiting();
             System.Threading.Volatile.Write(ref admission, null);
             string preparedPath = localPath;
             pending = null; agreement = null; owner = null; localRecords = null; localPath = localHash = null;

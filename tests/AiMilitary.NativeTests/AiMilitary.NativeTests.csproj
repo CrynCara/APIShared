@@ -4,6 +4,8 @@
     <OutputType>Exe</OutputType><TargetFramework>net10.0</TargetFramework><AllowUnsafeBlocks>true</AllowUnsafeBlocks><PlatformTarget>x64</PlatformTarget>
   </PropertyGroup>
   <ItemGroup>
+    <!-- The raid emitter uses only enum constants from the Extender. -->
+    <Reference Include="SHCDESE"><HintPath>$(ExtenderDir)/SHCDESE.dll</HintPath><Private>false</Private><ExternallyResolved>true</ExternallyResolved></Reference>
     <Reference Include="Iced"><HintPath>$(ExtenderDir)/Iced.dll</HintPath></Reference>
     <Reference Include="RedBird.Abstractions"><HintPath>$(ExtenderDir)/RedBird.Abstractions.dll</HintPath></Reference>
     <Reference Include="RedBird.Core"><HintPath>$(ExtenderDir)/RedBird.Core.dll</HintPath></Reference>
@@ -18,5 +20,6 @@
     <Compile Include="../../src/Core/NativeSites/NativeIndirectEntry.cs" Link="Production/NativeIndirectEntry.cs" />
     <Compile Include="../../src/Units/AiMilitary/Native/AiObserverDemandGate.cs" Link="Production/AiObserverDemandGate.cs" />
     <Compile Include="../../src/Units/AiMilitary/Native/AiCastleDefenseTables.cs" Link="Production/AiCastleDefenseTables.cs" />
+    <Compile Include="../../src/Units/AiMilitary/Native/AiRaidAdmissionAssembly.cs" Link="Production/AiRaidAdmissionAssembly.cs" />
   </ItemGroup>
 </Project>

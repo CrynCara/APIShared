@@ -231,12 +231,20 @@ namespace APIShared.Units.AiMilitary.Orders
             NativePointer<GameTribeManager> manager, int tribe, TribeAICommand command, int arg1, int arg2, int arg3)
         {
             if (!AiRecruitMutationReceipts.IsCurrentWorld) return 0;
+            var observation = MeleeAttackPointCapture.Begin(command, tribe, arg1, unchecked((uint)arg2),
+                out var previous);
             long result;
             EnterGroupDispatch();
             try { result = original(manager, tribe, command, arg1, arg2, arg3); }
-            finally { ExitGroupDispatch(); }
+            finally
+            {
+                ExitGroupDispatch();
+                MeleeAttackPointCapture.End(observation, previous);
+            }
+            var attackPoint = observation?.Complete(result);
             try { if (IsReady) targeted?.Invoke(tribe, (int)command, arg1, arg2, arg3, result); }
             catch (Exception error) { Report(error); }
+            observation?.Publish(attackPoint);
             return result;
         }
         private static long InvokeUnitMove(BulkUnitDetours.c_game_unit_issueorder_movehere_delegate original,

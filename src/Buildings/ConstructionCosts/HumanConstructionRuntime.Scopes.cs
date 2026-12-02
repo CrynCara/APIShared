@@ -51,9 +51,9 @@ namespace APIShared.Buildings
 
         internal static void ApplyMethodScope(ILContext il, Func<int> enter, Action<int> leave)
             => ApplyMethodScope(il,c=>c.EmitDelegate(enter),leave);
-        private static void ApplyMethodScope(ILContext il, Action<ILCursor> emitEnter, Action<int> leave)
+        private static void ApplyMethodScope(ILContext il, Action<ILCursor> emitEnter, Action<int> leave, bool hasValidatedInnerFinally = false)
         {
-            if (il.Body.ExceptionHandlers.Count != 0 || il.Body.Instructions.Count == 0 ||
+            if (il.Body.ExceptionHandlers.Count != (hasValidatedInnerFinally ? 1 : 0) || il.Body.Instructions.Count == 0 ||
                 il.Body.Instructions.Any(i => i.OpCode == OpCodes.Tail || i.OpCode == OpCodes.Jmp) ||
                 il.Method.ReturnType.MetadataType != MetadataType.Int64)
                 throw new InvalidOperationException("SE construction wrapper scope contract changed.");

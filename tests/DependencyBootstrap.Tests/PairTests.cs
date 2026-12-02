@@ -101,23 +101,22 @@ namespace APIShared.DependencyBootstrap
             pair = PairContract.Read(live);
             bool ownerFails = false;
             var activation = new PairActivation(pair, () => { if (ownerFails) throw new IOException("ownership unavailable"); });
-            var winner = new ShadowPlugin { Guid = "APIShared_Serp", Version = "1.2.3", Path = PairContract.SafePath(live, PairContract.RuntimePath) };
-            Check(!activation.CanCorrect(), "unbound activation rejected");
-            Check(activation.Bind(new[] { winner }) && activation.CanCorrect(), "selected activation accepted");
+            var winner = new EarlyPluginIdentity("APIShared_Serp", "1.2.3", PairContract.SafePath(live, PairContract.RuntimePath), "APIShared.APISharedPlugin");
+            Check(!activation.IsAccepted(), "unbound activation rejected");
+            Check(activation.Bind(new[] { winner }) && activation.IsAccepted(), "selected activation accepted");
             ownerFails = true;
-            Check(!activation.CanCorrect(), "late owner exception rejected");
+            Check(!activation.IsAccepted(), "late owner exception rejected");
             ownerFails = false;
-            Check(!activation.CanCorrect(), "rejection remains inactive without rebinding");
+            Check(!activation.IsAccepted(), "rejection remains inactive without rebinding");
             Check(!activation.Bind(new[] { winner, winner }), "ambiguous owner rejected");
             Check(activation.Bind(new[] { winner }), "valid owner can be explicitly bound");
             File.AppendAllText(PairContract.SafePath(live, PairContract.ManifestPath), " ");
-            Check(!activation.CanCorrect(), "manifest changed after binding rejected");
+            Check(!activation.IsAccepted(), "manifest changed after binding rejected");
             Install(a, live);
             activation = new PairActivation(PairContract.Read(live), () => { });
             Check(activation.Bind(new[] { winner }), "fresh pair binds");
             Copy(b, live, PairContract.RuntimePath);
-            var original = new System.Collections.Hashtable();
-            Check(ReferenceEquals(original, ShadowRuntime.SelectIndex(original, () => { throw new Exception("must not prepare"); }, activation.CanCorrect())), "late changed runtime keeps original index");
+            Check(!activation.IsAccepted(), "late changed runtime rejects early activation");
             // New packages bind Content bytes too; the preceding cases retain coverage of
             // historical packages without Content rather than rewriting their contract.
             Install(a, live);

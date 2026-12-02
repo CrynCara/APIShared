@@ -34,13 +34,13 @@ namespace APIShared.Lobby
         private readonly HashSet<string> announcedBlocking = new HashSet<string>(StringComparer.Ordinal);
         // Loading phase: hintSent = wait hint announced; phaseCommunicated = hint sent or a loading text the players
         // already saw as a rejected command, so the phase's end is worth a "ready".
-        private bool readyPending, hintSent, phaseCommunicated;
+        private bool readyPending, hintSent, phaseCommunicated, blockedSent;
         private DateTime? loadingPhaseSince, emptySince;
 
         internal void Reset()
         {
             scope = string.Empty; loadingSince.Clear(); announcedBlocking.Clear();
-            readyPending = hintSent = phaseCommunicated = false; loadingPhaseSince = emptySince = null;
+            readyPending = hintSent = phaseCommunicated = blockedSent = false; loadingPhaseSince = emptySince = null;
         }
 
         // A rejected command was announced: later refreshes do not repeat its text. It does not arm "ready" by
@@ -52,7 +52,7 @@ namespace APIShared.Lobby
         }
 
         internal IReadOnlyList<LobbyLaunchAnnouncement> Observe(string currentScope, IEnumerable<LobbyLaunchStatusItem> items,
-            DateTime now, bool announceReady, out DateTime? nextDue)
+            DateTime now, bool announceReady, out DateTime? nextDue, bool compact = false, DateTime? knownLoadingSince = null)
         {
             EnterScope(currentScope);
             var loading = new List<string>();
@@ -73,25 +73,34 @@ namespace APIShared.Lobby
             foreach (string text in loading)
                 if (!loadingSince.ContainsKey(text)) loadingSince[text] = now;
             // Escalated loading entries are announced as blocking and tracked like blocking entries.
-            var due = loading.Where(text => now - loadingSince[text] >= LoadingEscalation).ToList();
+            // For shared launch summaries the coordinators own their actual deadlines.
+            var due = compact ? new List<string>() : loading.Where(text => now - loadingSince[text] >= LoadingEscalation).ToList();
             var currentBlocking = blocking.Concat(due).ToList();
             var result = new List<LobbyLaunchAnnouncement>();
             var pendingLoading = loading.Except(due, StringComparer.Ordinal).ToArray();
             if (loading.Count == 0) { loadingPhaseSince = null; hintSent = phaseCommunicated = false; }
-            else if (!loadingPhaseSince.HasValue) loadingPhaseSince = now;
+            else if (!loadingPhaseSince.HasValue) loadingPhaseSince = knownLoadingSince ?? now;
+            else if (knownLoadingSince.HasValue && knownLoadingSince < loadingPhaseSince) loadingPhaseSince = knownLoadingSince;
             if (loading.Any(text => announcedBlocking.Contains(text))) phaseCommunicated = true;
             // One wait hint per loading phase, only once it has lasted LoadingGrace: short synchronizations stay
             // silent, and texts that change while players load are not repeated. A reason the players have just seen
             // as a rejected command is not repeated as a wait hint either.
-            if (pendingLoading.Length != 0 && !hintSent && now - loadingPhaseSince.Value >= LoadingGrace)
+            if (pendingLoading.Length != 0 && !hintSent && (!compact || currentBlocking.Count == 0) &&
+                now - loadingPhaseSince.Value >= LoadingGrace)
             {
                 hintSent = phaseCommunicated = true;
                 string[] hint = pendingLoading.Where(text => !announcedBlocking.Contains(text)).ToArray();
                 if (hint.Length != 0) result.Add(new LobbyLaunchAnnouncement(LobbyLaunchAnnouncementKind.Loading, hint));
             }
             announcedBlocking.IntersectWith(currentBlocking);
-            if (currentBlocking.Any(text => !announcedBlocking.Contains(text)))
-                result.Add(new LobbyLaunchAnnouncement(LobbyLaunchAnnouncementKind.Blocked, currentBlocking.ToArray()));
+            if (currentBlocking.Count == 0) blockedSent = false;
+            if ((!compact || !blockedSent) && currentBlocking.Any(text => !announcedBlocking.Contains(text)))
+            {
+                string[] reasons = compact ? currentBlocking.Concat(pendingLoading).ToArray() : currentBlocking.ToArray();
+                result.Add(new LobbyLaunchAnnouncement(LobbyLaunchAnnouncementKind.Blocked, reasons));
+                blockedSent = true;
+                if (compact && pendingLoading.Length != 0) hintSent = phaseCommunicated = true;
+            }
             announcedBlocking.UnionWith(currentBlocking);
 
             // Only a communicated state earns a "ready": blocking entries (always announced) and loading phases whose
@@ -112,12 +121,12 @@ namespace APIShared.Lobby
             }
 
             nextDue = emptySince.HasValue ? emptySince.Value + ReadyDelay : (DateTime?)null;
-            if (pendingLoading.Length != 0 && !hintSent)
+            if (pendingLoading.Length != 0 && !hintSent && (!compact || currentBlocking.Count == 0))
             {
                 DateTime hintDue = loadingPhaseSince.Value + LoadingGrace;
                 if (!nextDue.HasValue || hintDue < nextDue.Value) nextDue = hintDue;
             }
-            foreach (string text in pendingLoading)
+            foreach (string text in compact ? Array.Empty<string>() : pendingLoading)
             {
                 DateTime candidate = loadingSince[text] + LoadingEscalation;
                 if (!nextDue.HasValue || candidate < nextDue.Value) nextDue = candidate;

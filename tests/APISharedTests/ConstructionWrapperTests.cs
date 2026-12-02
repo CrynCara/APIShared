@@ -12,7 +12,9 @@ using Mono.Cecil;
 using Mono.Cecil.Cil;
 using MonoMod.Cil;
 using MonoMod.Utils;
+using R3;
 using SHCDESE.API;
+using SHCDESE.EventAPI;
 
 namespace APISharedTests
 {
@@ -142,6 +144,84 @@ namespace APISharedTests
                 Assert.IsNotNull(generated, method.DeclaringType.FullName + "." + method.Name);
                 Type signature=Expression.GetDelegateType(generated.GetParameters().Select(p=>p.ParameterType).Concat(new[]{generated.ReturnType}).ToArray());
                 RuntimeHelpers.PrepareDelegate(generated.CreateDelegate(signature));
+            }
+        }
+
+        [TestMethod]
+        public void ActualProjectileWrapperPreservesOriginalAcrossSubscriberStates()
+        {
+            string[] site = Sites.Single(candidate => candidate[0] == "SpawnDecoration");
+            Type delegateType = DelegateType(site);
+            MethodInfo target = delegateType.DeclaringType.GetMethod(site[3], BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic);
+            Assert.IsNotNull(target, site[3]);
+            object adapter = NewSite(site[0], delegateType);
+            var transform = adapter.GetType().GetMethod("Transform", BindingFlags.Instance | BindingFlags.NonPublic);
+            var parameters = delegateType.GetMethod("Invoke").GetParameters().Select(p => Expression.Parameter(p.ParameterType)).ToArray();
+            int calls = 0;
+            short effectivePlayer = 0;
+            bool throwOnCall = false;
+            var sentinel = new InvalidOperationException("fixture projectile Original");
+            Func<short, long> observeOriginal = player =>
+            {
+                calls++;
+                effectivePlayer = player;
+                return throwOnCall ? throw sentinel : 127L;
+            };
+            Delegate original = Expression.Lambda(delegateType, Expression.Invoke(Expression.Constant(observeOriginal), parameters[2]), parameters).Compile();
+            var arguments = parameters.Select(p => Activator.CreateInstance(p.Type)).ToArray();
+            arguments[2] = (short)2;
+
+            using (var definition = new DynamicMethodDefinition(target))
+            using (var context = new ILContext(definition.Definition) { ReferenceBag = RuntimeILReferenceBag.Instance })
+            {
+                transform.Invoke(adapter, new object[] { context });
+                // Isolate the native boundary in the actual transformed wrapper. Each lookup still
+                // runs through production Wrap. Pre/Post, branches and finally blocks stay intact.
+                var getters = context.Body.Instructions.Where(i => i.Operand is MethodReference m && m.Name == "get_Original").ToArray();
+                foreach (Instruction getter in getters)
+                {
+                    getter.OpCode = OpCodes.Pop;
+                    getter.Operand = null;
+                    var cursor = new ILCursor(context);
+                    cursor.Goto(getter, MoveType.After);
+                    cursor.EmitDelegate<Func<Delegate>>(() => original);
+                    cursor.Emit(OpCodes.Castclass, delegateType);
+                }
+                Delegate run = definition.Generate().CreateDelegate(delegateType);
+                Assert.AreEqual(127L, run.DynamicInvoke(arguments));
+                Assert.AreEqual(1, calls);
+                Assert.AreEqual((short)2, effectivePlayer);
+                int pre = 0, post = 0;
+                bool skip = false;
+                using (ProjectileR3EventHooks.OnProjectileSpawn.Observable.Subscribe(args =>
+                {
+                    if (args.Phase == EventHookPhase.Pre)
+                    {
+                        pre++;
+                        args.PlayerSourceId = 3;
+                        if (skip) { args.SkipOriginalFunction = true; args.ReturnValue = 41; }
+                    }
+                    else
+                    {
+                        post++;
+                        args.ReturnValue += 10;
+                    }
+                }))
+                {
+                    Assert.AreEqual(137L, run.DynamicInvoke(arguments));
+                    Assert.AreEqual((short)3, effectivePlayer);
+                    skip = true;
+                    Assert.AreEqual(41L, run.DynamicInvoke(arguments));
+                    skip = false;
+                    throwOnCall = true;
+                    try { run.DynamicInvoke(arguments); Assert.Fail("Original exception was swallowed."); }
+                    catch (TargetInvocationException error) { Assert.AreSame(sentinel, error.InnerException); }
+                    throwOnCall = false;
+                    Assert.AreEqual(137L, run.DynamicInvoke(arguments));
+                }
+                Assert.AreEqual(4, pre);
+                Assert.AreEqual(2, post);
+                Assert.AreEqual(4, calls);
             }
         }
 

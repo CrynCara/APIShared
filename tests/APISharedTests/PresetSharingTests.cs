@@ -61,35 +61,33 @@ namespace APISharedTests
         }
 
         [TestMethod]
-        public void CompatibilityRequiresMatchingVersionPacketIdAndMembership()
+        public void CompatibilityRequiresMatchingVersionStableRouteAndMembership()
         {
-            const short PacketId = 1200;
+            const string Route = "preset-sharing";
             Guid membership = Guid.NewGuid();
             int wire = PresetSharePacket.ProtocolVersion;
-            Assert.IsTrue(PresetShareService.TryParseAdvertisement($"{wire}:{PacketId}:{membership:N}", PacketId, out Guid parsed));
+            Assert.IsTrue(PresetShareService.TryParseAdvertisement($"{wire}:{Route}:{membership:N}", out Guid parsed));
             Assert.AreEqual(membership, parsed);
-            Assert.IsFalse(PresetShareService.TryParseAdvertisement($"{wire + 1}:{PacketId}:{membership:N}", PacketId, out _));
-            Assert.IsFalse(PresetShareService.TryParseAdvertisement($"{wire}:{PacketId + 1}:{membership:N}", PacketId, out _));
-            Assert.IsFalse(PresetShareService.TryParseAdvertisement($"{wire}:{PacketId}:{Guid.Empty:N}", PacketId, out _));
-            Assert.IsFalse(PresetShareService.TryParseAdvertisement(null, PacketId, out _));
+            Assert.IsFalse(PresetShareService.TryParseAdvertisement($"{wire + 1}:{Route}:{membership:N}", out _));
+            Assert.IsFalse(PresetShareService.TryParseAdvertisement($"{wire}:other-route:{membership:N}", out _));
+            Assert.IsFalse(PresetShareService.TryParseAdvertisement($"{wire}:{Route}:{Guid.Empty:N}", out _));
+            Assert.IsFalse(PresetShareService.TryParseAdvertisement(null, out _));
         }
 
         [TestMethod]
         public void ASharingSessionOnlyAdmitsCompatibleCurrentLobbyPeers()
         {
-            const short packetId = 1200;
             const ulong peer = 1234;
             var peers = new HashSet<ulong> { peer };
             Guid membership = Guid.NewGuid();
             string Advertisement(ulong id) => id == peer
-                ? $"{PresetSharePacket.ProtocolVersion}:{packetId}:{membership:N}"
+                ? $"{PresetSharePacket.ProtocolVersion}:preset-sharing:{membership:N}"
                 : throw new InvalidOperationException("Read metadata for an unrelated peer.");
 
-            Assert.IsFalse(PresetShareService.TryResolveCompatiblePeer(false, peer, peers, packetId,
+            Assert.IsFalse(PresetShareService.TryResolveCompatiblePeer(false, peer, peers,
                 _ => throw new InvalidOperationException("Read metadata outside the lobby."), out _));
-            Assert.IsFalse(PresetShareService.TryResolveCompatiblePeer(true, peer + 1, peers, packetId, Advertisement, out _));
-            Assert.IsFalse(PresetShareService.TryResolveCompatiblePeer(true, peer, peers, packetId + 1, Advertisement, out _));
-            Assert.IsTrue(PresetShareService.TryResolveCompatiblePeer(true, peer, peers, packetId, Advertisement, out Guid received));
+            Assert.IsFalse(PresetShareService.TryResolveCompatiblePeer(true, peer + 1, peers, Advertisement, out _));
+            Assert.IsTrue(PresetShareService.TryResolveCompatiblePeer(true, peer, peers, Advertisement, out Guid received));
             Assert.AreEqual(membership, received);
         }
 
