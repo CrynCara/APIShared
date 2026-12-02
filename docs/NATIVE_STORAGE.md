@@ -645,7 +645,13 @@ identities must match through capacity probes and the final registry lease.
 A claim increase checks the current Armory identity and combined capacity.
 Decreases can drain stock after the pool becomes overfull. The current
 snapshot stays immutable and only touched claim pages are copied.
-Public enrollment and initial empty-world producer state are future work.
+
+An explicitly editor-created world uses the current NativeStorage and
+consumer created origins to publish detached empty Armory state. Its first
+protected checkpoint records the selected retired good as a zero-stock
+dormant catalog identity. On a later load the paired archive follows the
+same identity and fingerprint rules as other protected restores.
+Public enrollment and edits to the initial created state are future work.
 
 Core fixtures execute the production state and codec. After warm-up, 1,000
 unchanged reconciliations with two marked-index reads each allocate zero bytes;

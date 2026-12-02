@@ -40,6 +40,12 @@ namespace APIShared.Economy
             internal bool TryPublishArchivedAbsence(out string reason) =>
                 Retirement.Runtime.TryPublishEmptyPrivateArmoryCapacity(this, out reason);
 
+            // Acknowledge the explicit editor-created context on Unity with the
+            // engine held. Supply an owner-validated detached empty initial state.
+            internal bool TryPrepareEditorCreated<TState>(MissionContext context, TState emptyState,
+                out PrivateArmoryEditorCreated<TState> token, out string reason) where TState : class =>
+                Retirement.Runtime.TryPreparePrivateArmoryEditorCreated(this, context, emptyState, out token, out reason);
+
             // Call with the actual engine monitor in the current paired archive
             // world. Prepare replacementState separately from the selected object.
             // Its changed rack totals must match changes, including zero removals.
@@ -253,7 +259,7 @@ namespace APIShared.Economy
 
             var selection = Volatile.Read(ref privateRestoreSet);
             if (selection == null || !selection.Selections.TryGetValue(owner.Retirement, out var current) ||
-                current.ArmoryClaims == null || !ReferenceEquals(current.ConsumerOrigin.Source, owner.Participant.PreparedSource) ||
+                current.ArmoryClaims == null || !ReferenceEquals(current.ConsumerSource, owner.Participant.PreparedSource) ||
                 !IsCurrentPrivateRestoreSelection(selection, current, owner.NativeSource, stagedSession, world) ||
                 !NativeStoragePrivateArmoryOccupancy.TryQuote(probe, occupied, current.ArmoryClaims.Index, out var quote))
             { occupied = 0; return false; }

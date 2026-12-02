@@ -67,7 +67,7 @@ namespace APIShared.Economy
                 long activeSession = runtime.stagedSession;
                 PrivateRestoreSelection entry = null;
                 if (selected != null && selected.Selections.TryGetValue(owner.Retirement, out var candidate) &&
-                    candidate.ArmoryClaims != null && ReferenceEquals(candidate.ConsumerOrigin.Source, owner.Participant.PreparedSource) &&
+                    candidate.ArmoryClaims != null && ReferenceEquals(candidate.ConsumerSource, owner.Participant.PreparedSource) &&
                     runtime.IsCurrentPrivateRestoreSelection(selected, candidate, owner.NativeSource, activeSession, world))
                     entry = candidate;
                 return new ArmoryTransaction(runtime, owner, selected, entry, world, activeSession);
@@ -105,8 +105,8 @@ namespace APIShared.Economy
             {
                 reason = string.Empty;
                 if (!IsElected) return true;
-                if (!HasCurrentSelection())
-                { reason = "The elected private Armory selection changed while preparing import."; return false; }
+                if (!HasCurrentSelection() || selection.NativeCreatedOrigin != null)
+                { reason = "Legacy import requires the exact elected archived private Armory selection."; return false; }
                 var registry = owner.NativeSource.Registry;
                 return registry.ValidatePrivateArmoryConsumerInLease(owner.NativeSource,
                     selection.NativeOrigin, world, session, out reason) &&
@@ -132,10 +132,10 @@ namespace APIShared.Economy
                     if (!IsCurrent())
                     { reason = "The elected private Armory capacity changed before storage publication."; return false; }
                     var registry = owner.NativeSource.Registry;
-                    if (!registry.TryAcquireCriticalWorldPublication(owner.NativeSource, selection.NativeOrigin, null,
-                        world, session, out registryLease, out reason)) return false;
+                    if (!registry.TryAcquireCriticalWorldPublication(owner.NativeSource, selection.NativeOrigin,
+                        selection.NativeCreatedOrigin, world, session, out registryLease, out reason)) return false;
                     if (!registry.ValidatePrivateArmoryConsumerInLease(owner.Participant.PreparedSource,
-                        selection.ConsumerOrigin, world, session, out reason)) return false;
+                        selection.ConsumerOrigin, selection.ConsumerCreatedOrigin, world, session, out reason)) return false;
                     if (!IsCurrent())
                     { reason = "The elected private Armory capacity changed at storage publication."; return false; }
                     commit = new CommitLease(gate, registryLease);

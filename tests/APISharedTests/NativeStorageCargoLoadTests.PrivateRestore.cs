@@ -31,6 +31,7 @@ namespace APISharedTests
             internal readonly string Identifier;
             internal CriticalSaveParticipant Participant => participant;
             internal NativeStorageRuntime.PrivateArmoryCapacityOwner ArmoryOwner;
+            internal NativeStorageRuntime.PrivateArmoryEditorCreated<PrivateRestoreStock> CreatedToken;
             internal NativeStoragePrivateArmoryOccupancy.Claim[] ArmoryClaims;
             internal byte[] ArmoryFingerprintOverride;
             internal bool CaptureSelectedState;
@@ -90,6 +91,12 @@ namespace APISharedTests
                 capturedQuantity = initialQuantity;
                 if (!CaptureSelectedState) return true;
 
+                if (Token == null && CreatedToken != null)
+                {
+                    if (!CreatedToken.TryReadCurrent(out var createdState, out CaptureFailure)) return false;
+                    capturedQuantity = createdState.Quantity;
+                    return true;
+                }
                 if (Token == null)
                 {
                     CaptureFailure = "No staged private stock token for the protected capture.";

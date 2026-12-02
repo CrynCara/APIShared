@@ -888,6 +888,38 @@ public partial class VersionedSaveDataTests
     }
 
     [TestMethod]
+    public void CreatedOriginLivenessFollowsExactSlotReplacementAndUnload()
+    {
+        var extender = new FakeExtender();
+        var first = new CriticalSourceFixture("Critical.Writer.CreatedTokenFirst", extender);
+        var second = new CriticalSourceFixture("Critical.Writer.CreatedTokenSecond", extender);
+        var registry = extender.Registry;
+        Assert.IsTrue(registry.TryJoinCriticalWriterCohort(first.Enrollment, out string reason), reason);
+        Assert.IsTrue(registry.TryJoinCriticalWriterCohort(second.Enrollment, out reason), reason);
+        object priorWorld = new object(), nextWorld = new object();
+        Assert.IsTrue(registry.TryAuthorizeCriticalCreatedWorld(first.PreparedSource, priorWorld, 31, out var oldFirst, out reason), reason);
+        Assert.IsTrue(registry.TryAuthorizeCriticalCreatedWorld(second.PreparedSource, priorWorld, 31, out var oldSecond, out reason), reason);
+        Assert.IsTrue(oldFirst.IsCurrent && oldSecond.IsCurrent);
+        long generation = registry.CurrentGeneration;
+
+        Assert.IsTrue(registry.TryAuthorizeCriticalCreatedWorld(first.PreparedSource, nextWorld, 32, out var nextFirst, out reason), reason);
+        Assert.AreEqual(generation, registry.CurrentGeneration);
+        Assert.IsFalse(oldFirst.IsCurrent);
+        Assert.IsTrue(oldSecond.IsCurrent && nextFirst.IsCurrent);
+        Assert.IsFalse(registry.TryAcquireCriticalWorldPublication(first.PreparedSource, null, nextFirst,
+            nextWorld, 32, out _, out _), "A retained peer in the older world cannot join the new pair.");
+        Assert.IsTrue(registry.TryAuthorizeCriticalCreatedWorld(second.PreparedSource, nextWorld, 32, out var nextSecond, out reason), reason);
+        Assert.IsFalse(oldSecond.IsCurrent);
+        Assert.IsTrue(registry.TryAcquireCriticalWorldPublication(first.PreparedSource, null, nextFirst,
+            nextWorld, 32, out var lease, out reason), reason);
+        lease.Dispose();
+
+        registry.Unload();
+        Assert.AreNotEqual(generation, registry.CurrentGeneration);
+        Assert.IsFalse(nextFirst.IsCurrent || nextSecond.IsCurrent);
+    }
+
+    [TestMethod]
     public void CriticalCreatedWorldCannotBorrowAnotherParticipantsArchiveOrigin()
     {
         var extender = new FakeExtender();

@@ -244,6 +244,9 @@ namespace APIShared.Economy
                 current.Mission == (MissionLifecycleService.ActiveContext?.SessionId ?? 0))
             {
                 var empty = CreateEmpty();
+                var elected = Volatile.Read(ref privateArmoryCapacityOwner);
+                if (elected != null && !empty.TryRegisterDormantArmory(elected.Retirement.Good, out reason))
+                    return Block(reason);
                 preparedLoad = NativeStoragePreparedLoad.ForBlankWorld(empty, current.Mission);
                 preparedCreatedWorld = true;
                 staged = empty; blocked = false; blockedWorld = null; failure = null; passiveCargoRecord = false;
