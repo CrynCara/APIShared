@@ -48,6 +48,8 @@ namespace APIShared
             Units.UnitSettledEvents.Initialize(RuntimeLogger);
             // Logging only: each paint site hooks at its first consumer registration.
             Presentation.PaintEvents.Initialize(RuntimeLogger);
+            // Logging only: lord graphic variants register their paints with the first package.
+            Presentation.LordGraphicVariantService.Initialize(RuntimeLogger);
             Workshop.WorkshopRuntime.Initialize(this, RuntimeLogger);
             ApiSharedRuntime.ProcessInstance.InitializeManaged(RuntimeLogger);
             Audio.UnitVoiceRuntime.InitializeManaged(RuntimeLogger);

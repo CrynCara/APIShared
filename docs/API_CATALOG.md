@@ -375,6 +375,7 @@ Rounded fear coefficients and fixed contributions per signed level use [`Economy
 | `APIShared.Presentation.IngameMenuActions` | Named two-slot ESC rows, inline custom controls (`TryRegisterContent`), explicit takeovers, original-button overrides (`TryOverrideVanillaAction`) and conditional hiding on both pages (`TryRegisterVanillaSuppression`), cached occupancy, optional tooltips and a scrollable additional-actions page | Unity-thread registration/query/providers/commands; event-driven invalidation, permanent registrations; [contract](THIRD_PARTY_GUIDE.md#esc-menu-rows-and-additional-actions) |
 | `APIShared.Presentation.MissionOverEvents` | End-screen buttons, managed end state and game-over OST; ordered Pre/Accepted/Post with guarded at-most-once deferral | Caller thread; permanent hooks installed on demand; [contract](THIRD_PARTY_GUIDE.md#end-screen-presentation) |
 | `APIShared.Presentation.PaintEvents` | After-paint callbacks for body sprites, tile images, chevrons, tile colours and map draw-list layers; ordered claims to replace a result | Startup registration; painting thread (Unity); order/owner/ID; optional sprite-file filter; first registration hooks that site; no replay; process lifetime |
+| `APIShared.Presentation.LordGraphicVariants` | Per-lord replacement building, wall, ground, animation and unit graphics from sprite packages, drawn through the shared paint sites | Unity main-thread registration; package folders or code-built packages; selection by custom lord, AI lord, graphics type, culture, all AI; per-package owner resolver, radius and priority; confirmed Extender overrides only with package opt-in; claim first; logical switch-off per owner (`TrySetActive`); local presentation; process lifetime; [guide](LORD_GRAPHIC_VARIANTS.md) |
 | `APIShared.Recruitment.RecruitmentRequestPolicy` | Pure recruitment ceilings and pending-reservation arithmetic | No hook or native affordability guarantee; consumers own reconciliation |
 | `APIShared.Recruitment.RecruitmentMaterialUi` | Shared European weapon-stock HUD bypass predicates | Validated 26-site IL contract; OR combination; process lifetime |
 | `APIShared.Recruitment.RecruitmentAvailability` | One shared pass that disables Vanilla recruit buttons by side-effect-free predicates, with one context per GUI check | Startup-thread registration; GUI-check Post on its Unity caller thread, only in Vanilla recruitment panel modes; already disabled buttons stay untouched; OR combination; process lifetime |
@@ -511,6 +512,7 @@ Member-level documentation is also shipped as `APIShared.xml` beside the DLL.
 | Troop action buttons | [TroopActionHud](../src/Presentation/TroopActions/TroopActionHud.cs), [button contracts](../src/Presentation/TroopActions/TroopActionButtonContracts.cs) | [Legacy layout](../src/Presentation/TroopActions/TroopActionHudLayout.cs), [paging policy](../src/Presentation/TroopActions/TroopActionPagingPolicy.cs) | [HUD](../examples/ThirdPartyMod/HudExample.cs) |
 | In-game tooltip extensions | [Public service](../src/Presentation/Tooltips/TooltipPresentation.cs), [content and positions](../src/Presentation/Tooltips/TooltipContracts.cs) | Shared renderer for buildings, recruitment, siege construction and repair | [Guide](TOOLTIPS.md), [standalone example](../examples/ThirdPartyMod/TooltipExample.cs) |
 | Shared paint sites | [PaintEvents](../src/Presentation/Paint/PaintEvents.cs), [paint values](../src/Presentation/Paint/PaintContracts.cs) | [Sites](../src/Presentation/Paint/PaintSites.cs), [registry](../src/Presentation/Paint/PaintRegistry.cs), [installation guard](../src/Presentation/Paint/PaintSiteGuard.cs), [guide](PAINT.md) | [Paint](../examples/ThirdPartyMod/PaintExample.cs) |
+| Lord graphic variants | [LordGraphicVariants](../src/Presentation/LordVariants/LordGraphicVariants.cs), [selector and culture](../src/Presentation/LordVariants/LordGraphicVariantContracts.cs) | [Service](../src/Presentation/LordVariants/LordGraphicVariantService.cs), [paint callbacks](../src/Presentation/LordVariants/LordGraphicVariantService.Paints.cs), [package folders](../src/Presentation/LordVariants/LordVariantPackageFolder.cs), [guide](LORD_GRAPHIC_VARIANTS.md) | [Lord graphic variants](../examples/ThirdPartyMod/LordGraphicVariantExample.cs) |
 | Building tooltip text | [Public broker](../src/Presentation/BuildingTooltip/BuildingTooltipPresentation.cs) | Shared presentation in that file | [Tooltip](../examples/ThirdPartyMod/BuildingTooltipExample.cs) |
 | Situational audio | [Sound contracts](../src/Audio/SoundContracts.cs), [event broker](../src/Audio/SoundEvents.cs), [source contracts](../src/Audio/SoundSourceContracts.cs), [source events](../src/Audio/SoundSourceEvents.cs) | [Audio contracts and implementation](AUDIO.md) | [Sound](../examples/ThirdPartyMod/SoundExample.cs) |
 | Workshop packages | [Owner-bound client](../src/Workshop/WorkshopClient.cs) | [Publishing and deployment](WORKSHOP.md), [installation core](../src/Workshop/Install/WorkshopSafeInstall.cs), [external mod managers](WORKSHOP.md#external-mod-managers-apisharedmodmanagerjson) | [Workshop](../examples/ThirdPartyMod/WorkshopExample.cs) |
@@ -957,7 +959,7 @@ The additive typed registration and its paging behavior are described under
 Not in packages up to 0.9.1; check the package you require. [PaintEvents](../src/Presentation/Paint/PaintEvents.cs)
 owns one hook per managed draw method: `SpriteMapping.SetBodySprite`,
 `setGenericBuildingTileGraphic` and `getChevronImage`, `gameTile.setTileColour` and the
-`GameMap.addUpdatePixie`/`Fly`/`Org`/`BuildingAnim` draw-list updates. A site is hooked
+`GameMap.addUpdatePixie`/`Fly`/`Org`/`BuildingAnim`/`WallFillin` draw-list updates. A site is hooked
 at its first successful registration. Callbacks run after the game's method and the hooks
 installed beneath the broker, by ascending order, ordinal owner GUID and ID, and receive a
 paint value by reference. A registration that replaces the drawn result claims it first;
@@ -967,6 +969,21 @@ update. Installation refuses a changed signature or an entry redirected outside 
 registration then returns false and consumers keep their own hook. Painting is local
 presentation. See [Shared paint sites](PAINT.md) for per-site composition, limitations and
 measurements, and the [example](../examples/ThirdPartyMod/PaintExample.cs).
+
+## Lord graphic variants
+
+Not in packages up to 0.79.2; check the package you require. [LordGraphicVariants](../src/Presentation/LordVariants/LordGraphicVariants.cs)
+draws replacement building, wall, ground, animation and unit sprites per lord through the shared
+[paint sites](PAINT.md). Register package folders (`package.json` plus one atlas folder per
+graphics group) or code-built `LordVariantPackage` objects on the Unity main thread. Each package
+selects players by custom lord, AI lord, graphics type, culture or all AI. The first
+eligible frame wins by selector stage, then package priority, owner GUID and package name.
+For tiles without a building, each package uses a nearest-owner lookup (radius 3 by default for
+packages with non-unit art, configurable 0 to 10) or provides a custom resolver. Team-colour
+files, including many building animations, need a team-colour mask. Confirmed Script Extender overrides can be replaced only by opted-in packages.
+The service respects existing paint claims and leaves simulation state untouched.
+See [Lord graphic variants](LORD_GRAPHIC_VARIANTS.md) for the package format and
+[example](../examples/ThirdPartyMod/LordGraphicVariantExample.cs).
 
 ## Native market price queries
 
