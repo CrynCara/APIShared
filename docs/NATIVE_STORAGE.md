@@ -671,6 +671,18 @@ Before the first save, an owner can update detached state and rack claims
 using the same capacity checks as a paired archive. Publication requires
 the exact selected state and both current created origins. Repeating the
 initial publication preserves the accepted replacement.
+
+A completed map loaded into a new single-player mission or the editor can
+initialize an empty, detached Armory state when the enrolled consumer has no
+record in the exact readable map. Both prepared origins must belong to that
+load. An existing catalog identity, a pending import or a save-game
+`NoRecord` does not qualify. The same publication lease adds the dormant
+zero-stock Armory identity and preserves foreign stock and cargo. Historical
+catalog identities can fill all 128 entries even with a reserved startup
+slot. Initialization then leaves shared storage and any verified empty Armory
+capacity selection intact. The first protected save after successful
+initialization can reopen through the paired archive path.
+
 Public enrollment remains future work.
 
 Core fixtures execute the production state and codec. After warm-up, 1,000
