@@ -514,8 +514,8 @@ if (retirement.TryPrepare(out NativeStorageRetirementPlan plan, out reason))
 ```
 
 The registry can revoke the retirement origin after the call returns, while
-the caller still holds the engine monitor. Publish private ownership only
-through a current-generation boundary in the verified save and restore path.
+the caller still holds the engine monitor. Keep private stock passive until
+the completed archive publishes it through the restore workflow below.
 
 The framework publishes its private ledger debit and physical-row removal together
 after final source/world/publication and save-idle checks. It writes no native
@@ -540,6 +540,43 @@ or its saves atomic. The consumer must qualify its preallocated replacement,
 cancellation/retry handling, every stock caller and complete joint save/restore
 path before enabling its private authority. A retained terminal history is not
 proof that shared save obligations or competing-hook restrictions disappeared.
+
+### Restore private ownership from a retired checkpoint
+
+After the shared drain succeeds, keep the detached private replacement in the
+qualified protected checkpoint. Store the NativeStorage fingerprint from the
+same frozen save with the replacement. Verify the protected save, then reopen
+that archive. Stage a complete decoded private state from the owner's exact
+Prepared delivery:
+
+```csharp
+if (!retirement.TryPreparePrivateRestore(participant, load, savedFingerprint,
+        decodedPrivate, out pendingRestore, out string reason))
+    Log(reason);
+```
+
+Staging verifies the exact joined pair and the target catalog entry in the
+original NativeStorage record. The target must have zero physical stock and
+zero outstanding cargo. A drain performed since opening an archive leaves
+that original ineligible. Missing, unreadable or unrelated records refuse
+without providing private stock. Either participant can run Prepared first.
+
+Once the complete load reaches managed Ready, hold the actual engine monitor
+in the matching single-player or editor world and call `pendingRestore.TryPublish(...)`.
+Only the first token for this declaration and generation can publish. A
+current retry of the selected token returns `AlreadyApplied` after the same
+idle checks. In both cases the framework retains the same state reference.
+A frozen save, a competing token or a revoked origin refuses.
+
+Resolve the selected state through `pendingRestore.TryReadCurrent(...)` under
+the monitor for each operation, including protected capture. A replacement
+load revokes the selection. A previously returned reference is detached from
+the new generation. Keep the token as the consumer's access path and use
+existing permission and native world guards for authoritative side effects.
+
+The consumer owns decoding, state validation, save format and compatibility,
+protection of the paired archive and continued capture of private mutations.
+Plan a rollback to a verified complete prior archive before cutover.
 
 ## Public limits
 

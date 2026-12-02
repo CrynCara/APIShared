@@ -873,6 +873,9 @@ APIShared.Economy.NativeStorageImportPlan | public string SaveDataIdentifier { g
 APIShared.Economy.NativeStoragePool | public enum APIShared.Economy.NativeStoragePool : int
 APIShared.Economy.NativeStoragePool | Armory = 1
 APIShared.Economy.NativeStoragePool | Granary = 2
+APIShared.Economy.NativeStoragePrivateRestore<TState> | public sealed class APIShared.Economy.NativeStoragePrivateRestore<TState> where TState : class
+APIShared.Economy.NativeStoragePrivateRestore<TState> | public bool TryPublish(out APIShared.Goods.GoodsTransactionStatus status, out string reason)
+APIShared.Economy.NativeStoragePrivateRestore<TState> | public bool TryReadCurrent(out TState state, out string reason)
 APIShared.Economy.NativeStorageRetiredAllocation | public struct APIShared.Economy.NativeStorageRetiredAllocation
 APIShared.Economy.NativeStorageRetiredAllocation | public APIShared.Economy.NativeStoragePool Pool { get; }
 APIShared.Economy.NativeStorageRetiredAllocation | public int BuildingId { get; }
@@ -882,6 +885,7 @@ APIShared.Economy.NativeStorageRetiredAllocation | public uint GlobalId { get; }
 APIShared.Economy.NativeStorageRetirement | public sealed class APIShared.Economy.NativeStorageRetirement
 APIShared.Economy.NativeStorageRetirement | public bool TryCommit(APIShared.Economy.NativeStorageRetirementPlan plan, out APIShared.Goods.GoodsTransactionStatus status, out string reason)
 APIShared.Economy.NativeStorageRetirement | public bool TryPrepare(out APIShared.Economy.NativeStorageRetirementPlan plan, out string reason)
+APIShared.Economy.NativeStorageRetirement | public bool TryPreparePrivateRestore<TState>(APIShared.Savegames.CriticalSaveParticipant participant, APIShared.Savegames.VersionedSaveLoad load, byte[] expectedNativeStorageFingerprint, TState state, out APIShared.Economy.NativeStoragePrivateRestore<TState> restore, out string reason) where TState : class
 APIShared.Economy.NativeStorageRetirement | public string GoodId { get; }
 APIShared.Economy.NativeStorageRetirement | public string OwnerGuid { get; }
 APIShared.Economy.NativeStorageRetirementPlan | public sealed class APIShared.Economy.NativeStorageRetirementPlan

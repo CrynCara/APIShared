@@ -2,6 +2,8 @@ using System;
 using System.Buffers.Binary;
 using System.Security.Cryptography;
 using System.Threading;
+using APIShared.Economy;
+using APIShared.Goods;
 
 namespace APIShared.Savegames
 {
@@ -41,9 +43,29 @@ namespace APIShared.Savegames
         }
 
         internal bool TryReadPreparedNativeStorageFingerprint(CriticalSaveParticipant participant,
-            VersionedSaveLoad load, out byte[] fingerprint, out string reason)
+            VersionedSaveLoad load, out byte[] fingerprint, out string reason) =>
+            TryReadPreparedNativeStorageCompanion(participant, load, null, default, null, out fingerprint,
+                out _, out _, out reason);
+
+        internal bool TryStageNativeStoragePrivateRestore(CriticalSaveParticipant participant, VersionedSaveLoad load,
+            VersionedSavePreparedSource storageSource, CustomGoodId retiredGood, byte[] expectedFingerprint,
+            out VersionedSavePreparedOrigin participantOrigin, out byte[] nativeRecordDigest, out string reason)
         {
-            fingerprint = null;
+            if (storageSource == null)
+            {
+                participantOrigin = null; nativeRecordDigest = null;
+                reason = "The exact protected NativeStorage source is required."; return false;
+            }
+            return TryReadPreparedNativeStorageCompanion(participant, load, storageSource, retiredGood, expectedFingerprint,
+                out _, out participantOrigin, out nativeRecordDigest, out reason);
+        }
+
+        private bool TryReadPreparedNativeStorageCompanion(CriticalSaveParticipant participant, VersionedSaveLoad load,
+            VersionedSavePreparedSource storageSource, CustomGoodId retiredGood, byte[] expectedFingerprint,
+            out byte[] fingerprint, out VersionedSavePreparedOrigin participantOrigin, out byte[] nativeRecordDigest,
+            out string reason)
+        {
+            fingerprint = null; participantOrigin = null; nativeRecordDigest = null;
             if (!participant.TryGetPreparedOrigin(participant.OwnerGuid, load, out var origin, out reason)) return false;
 
             byte[] ownRecord, nativeRecord, marker;
@@ -52,7 +74,8 @@ namespace APIShared.Savegames
             lock (sync)
             {
                 if (!windowOpen || generation != origin.Generation ||
-                    !TryGetNativeStorageCompanion(participant, out companion))
+                    !TryGetNativeStorageCompanion(participant, out companion) ||
+                    (storageSource != null && !ReferenceEquals(storageSource, companion.PreparedSource)))
                 { reason = "The exact joined participant and original load window are required."; return false; }
 
                 var own = FindPreparedSource(participant.PreparedSource);
@@ -70,13 +93,37 @@ namespace APIShared.Savegames
             { reason = "Both original enrolled records and the protected storage pair are required."; return false; }
 
             byte[] observed = NativeStorageCheckpointFingerprint.Compute(ledger, stores);
+            byte[] envelopeDigest = null;
+            if (storageSource != null && !TryCertifyRetiredCompanion(retiredGood, nativeRecord, ledger, stores,
+                expectedFingerprint, observed, out envelopeDigest, out reason)) return false;
             lock (sync)
             {
                 if (!participant.TryGetPreparedOrigin(participant.OwnerGuid, load, out _, out reason)) return false;
                 if (!ReferenceEquals(nativeRecord, SelectedOriginal(native)))
                 { reason = "The original NativeStorage selection changed during the fingerprint read."; return false; }
-                fingerprint = observed; return true;
+                fingerprint = observed; participantOrigin = origin; nativeRecordDigest = envelopeDigest;
+                return true;
             }
+        }
+
+        // Only private staging needs this work. Decode the original pair independent of
+        // current registrations and live balances: a same-world debit cannot turn its
+        // original into a retired checkpoint. Keep only its protected envelope digest.
+        private static bool TryCertifyRetiredCompanion(CustomGoodId retiredGood, byte[] nativeRecord, byte[] ledger,
+            byte[] stores, byte[] expectedFingerprint, byte[] observed, out byte[] envelopeDigest, out string reason)
+        {
+            envelopeDigest = null;
+            if (!VersionedSavePreparedOrigin.MatchesSha256(expectedFingerprint, observed))
+            { reason = "The original NativeStorage pair does not match the private record's fingerprint."; return false; }
+            if (!NativeStorageState.TryRestore(Array.Empty<NativeStorageGoodRegistration>(), ledger, stores,
+                    out var original, out reason) || !original.TryValidateRetiredTarget(retiredGood, out reason)) return false;
+            try
+            {
+                using (var sha = SHA256.Create()) envelopeDigest = sha.ComputeHash(nativeRecord);
+                reason = string.Empty; return true;
+            }
+            catch (CryptographicException error)
+            { reason = "The original NativeStorage envelope digest is unavailable: " + error.Message; return false; }
         }
 
         // The prepared outcome owns the selection even when it found no original.
