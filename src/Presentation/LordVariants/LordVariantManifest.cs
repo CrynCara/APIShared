@@ -62,7 +62,6 @@ namespace APIShared.Presentation
     {
         private const float DefaultPixelsPerUnit = 64f;
         internal const int MaxOwnerRadius = 10;
-        /// <summary>Owner radius of a package without an explicit one that contains non-unit art.</summary>
 
         // gebaeude.json field names, which package.json does not read, and their replacements.
         private static readonly string[][] LegacyFields =
@@ -75,7 +74,7 @@ namespace APIShared.Presentation
         /// <summary>
         /// Reads a package manifest. Returns false with a message for malformed JSON, wrongly typed
         /// fields, unknown culture names or an owner radius outside 0 to 10. <paramref name="ownerRadius"/> is null
-        /// when the field is absent (automatic default, see <see cref="LordVariantPackage.OwnerRadius"/>).
+        /// when this legacy field is absent. Painting does not use this metadata.
         /// <paramref name="warn"/> receives at most one message each for legacy gebaeude.json field names (which
         /// stay unread) and for a selector that matches no player; neither refuses the package.
         /// </summary>

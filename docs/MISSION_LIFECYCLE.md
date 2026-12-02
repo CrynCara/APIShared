@@ -140,8 +140,9 @@ The existing mission lifecycle remains the sole native-world publisher and hook
 owner. Successful native loads create a private world identity; existing
 load/unload and mission retirement paths invalidate it. The reader adds no work
 to those publishers and changes no existing notification timing. Acquisition
-resolves the actual engine monitor once, and prepared readers use only immutable
-metadata and reference checks. Successful reads allocate no managed objects.
+resolves the actual engine monitor once. `TryReadCurrent` uses immutable metadata
+and reference checks without managed allocations. Nearby building queries read
+native tile data and allocate a result collection.
 
 The focused tests execute the production reader and lifecycle state for nested
 and failed loads, reloads, queued replacement/replay, incoherent metadata and

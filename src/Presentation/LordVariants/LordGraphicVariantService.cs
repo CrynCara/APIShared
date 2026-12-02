@@ -15,9 +15,9 @@ namespace APIShared.Presentation
         internal readonly Dictionary<long, Sprite> Sprites = new Dictionary<long, Sprite>();
         internal readonly HashSet<int> Files = new HashSet<int>();
         // Unit files this package has sprites for but no mask; checked before any warning is formatted (main thread).
-        internal readonly HashSet<int> UnmaskedUnitFiles = new HashSet<int>();
         // Unit materials per file, built on first use on the main thread; a null value records a failure.
         internal readonly Dictionary<int, Material[]> Materials = new Dictionary<int, Material[]>();
+        internal readonly HashSet<int> UnmaskedUnitFiles = new HashSet<int>();
         // False while the owner is switched off (LordGraphicVariants.TrySetActive); written under the registration lock.
         internal volatile bool Active = true;
         internal LordVariantEntry(string owner, LordVariantPackage package) { Owner = owner; Package = package; }
@@ -65,7 +65,6 @@ namespace APIShared.Presentation
         private volatile LordVariantEntry[] packages = NoPackages;
         private volatile int packagesVersion;
         private int generation;
-        // Largest owner radius of the active packages: how far the ring search looks at most.
 
         // Main-thread paint state.
         private int seenGeneration, seenVersion;
@@ -118,8 +117,6 @@ namespace APIShared.Presentation
         internal static void Initialize(ManualLogSource logger) => log = logger;
 
         internal LordVariantUnitBindings Units => units;
-
-        /// <summary>How far the ring search looks at most: the largest owner radius of the active packages.</summary>
 
         internal static long Key(int file, int image) => ((long)file << 32) | (uint)image;
         internal static int FileOf(long key) => (int)(key >> 32);
@@ -381,22 +378,22 @@ namespace APIShared.Presentation
             return wantedFrames.Contains(key);
         }
 
-        private bool HasActiveTileVariant(long key, bool extenderOverride, bool corner)
+        private bool HasActiveTileVariant(long key, bool extenderOverride, bool corner, bool requireMask = false)
         {
             foreach (LordVariantEntry entry in packages)
                 if (entry.Active && (!corner || entry.Package.TileMatches == null) &&
-                    TryVariant(entry, key, false, extenderOverride, out _)) return true;
+                    TryVariant(entry, key, requireMask, extenderOverride, out _)) return true;
             return false;
         }
 
         private Sprite PickAt(int gameX, int gameY, long key, bool extenderOverride, bool allowAreaOwner,
-            out LordVariantEntry chosen)
+            out LordVariantEntry chosen, bool requireMask = false)
         {
             chosen = null;
-            if (!HasActiveTileVariant(key, extenderOverride, corner: false) ||
+            if (!HasActiveTileVariant(key, extenderOverride, corner: false, requireMask: requireMask) ||
                 !world.TryReadTile(gameX, gameY, out WorldTileInfo tile)) return null;
 
-            Sprite direct = Pick(tile.OwnerPlayerId, key, false, extenderOverride, out chosen);
+            Sprite direct = Pick(tile.OwnerPlayerId, key, requireMask, extenderOverride, out chosen);
             if (!ReferenceEquals(direct, null)) return direct;
 
             Sprite result = null;
@@ -408,7 +405,7 @@ namespace APIShared.Presentation
             {
                 if (!entry.Active || (entry.Package.TileMatches == null &&
                     (!mayResolveArea || entry.Package.ResolveOwner == null))) continue;
-                if (!TryVariant(entry, key, false, extenderOverride, out Sprite sprite)) continue;
+                if (!TryVariant(entry, key, requireMask, extenderOverride, out Sprite sprite)) continue;
 
                 int rank;
                 try
@@ -476,23 +473,25 @@ namespace APIShared.Presentation
             return result;
         }
 
-        private Sprite Pick(int owner, long key, bool unit, bool extenderOverride, out LordVariantEntry chosen)
+        private Sprite Pick(int owner, long key, bool requireMask, bool extenderOverride, out LordVariantEntry chosen,
+            bool warnIfUnmasked = false)
         {
             chosen = null;
             if (!identity.TryGet(owner, out LordIdentity who)) return null;
             foreach (LordVariantEntry entry in OrderFor(owner, who).Order)
-                if (TryVariant(entry, key, unit, extenderOverride, out Sprite sprite))
+                if (TryVariant(entry, key, requireMask, extenderOverride, out Sprite sprite, warnIfUnmasked))
                 { chosen = entry; return sprite; }
             return null;
         }
 
-        private bool TryVariant(LordVariantEntry entry, long key, bool unit, bool extenderOverride, out Sprite sprite)
+        private bool TryVariant(LordVariantEntry entry, long key, bool requireMask, bool extenderOverride, out Sprite sprite,
+            bool warnIfUnmasked = false)
         {
             sprite = null;
             if (extenderOverride && !entry.Package.ReplaceExtenderOverrides) return false;
             if (!entry.Sprites.TryGetValue(key, out sprite)) return false;
-            if (!unit || entry.Package.TeamMasks.ContainsKey(FileOf(key))) return true;
-            if (entry.UnmaskedUnitFiles.Add(FileOf(key)))
+            if (!requireMask || entry.Package.TeamMasks.ContainsKey(FileOf(key))) return true;
+            if (warnIfUnmasked && entry.UnmaskedUnitFiles.Add(FileOf(key)))
                 WarnOnce("unit-mask:" + entry.Label + ":" + FileOf(key),
                     "[" + entry.Label + "] unit sprites of file " + FileOf(key) + " skipped: no team-colour mask.");
             return false;

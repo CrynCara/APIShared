@@ -528,6 +528,16 @@ namespace APISharedTests
             TeamAnimView(null, 42, tx, ty, 0, 0, 0, windmill, 3, 1, 0, 0, false, 0, 0);
             Assert.AreSame(ratArt, world.SpriteOf(world.RendererOf(42)));
             Assert.AreSame(world.Materials[0], world.MaterialOf(world.RendererOf(42)), "The mask's team material is applied.");
+
+            Sprite fallbackArt = NewSprite();
+            var fallback = new LordVariantPackage("fallback", Ai("SK_ABBOT"),
+                new Dictionary<(int file, int image), Sprite> { [(windmill, 3)] = fallbackArt },
+                new Dictionary<int, Texture2D> { [windmill] = Fake<Texture2D>() }, priority: 10);
+            Assert.IsTrue(service.TryRegister("owner.mod", fallback, out reason), reason);
+            LordTilemapCoordinates.ToTilemap(150, 150, 400, 0, out tx, out ty);
+            TeamAnimView(null, 43, tx, ty, 0, 0, 0, windmill, 3, 1, 0, 0, false, 0, 0);
+            Assert.AreSame(fallbackArt, world.SpriteOf(world.RendererOf(43)), "A skipped image must not hide a lower-priority image with a mask.");
+            Assert.AreSame(world.Materials[0], world.MaterialOf(world.RendererOf(43)));
         }
 
         [TestMethod]

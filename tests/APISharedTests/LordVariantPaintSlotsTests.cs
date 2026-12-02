@@ -1,4 +1,6 @@
+using System.Runtime.Serialization;
 using APIShared.Presentation;
+using UnityEngine;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 using GM = SHCDESE.Interop.GM;
 
@@ -39,6 +41,25 @@ namespace APISharedTests
         public void NamedSpritesAndCrossFileFallbacksHaveNoSlotInTheInputFile(PaintSite site, GM file, int image)
         {
             Assert.IsFalse(LordVariantPaintSlots.TryGet(site, (int)file, image, out _));
+        }
+
+        [TestMethod]
+        [DataRow(false)]
+        [DataRow(true)]
+        public void IndexedAliasPreservesOnlyTheCanonicalPaintForEitherConfirmedOrigin(bool extenderOverride)
+        {
+            int file = (int)GM.GM_WINDMILL_ANIMS;
+            var sprite = (Sprite)FormatterServices.GetUninitializedObject(typeof(Sprite));
+            var index = new LordVariantSpriteIndex<Sprite>(file + 1, LordVariantReferenceComparer<Sprite>.Instance);
+            LordVariantGameWorld.AddKnownSprite(index, file, 900, sprite, "anim_windmill-17", extenderOverride, true);
+            LordVariantGameWorld.AddKnownSprite(index, file, 17, sprite, "anim_windmill-17", extenderOverride, true);
+
+            Assert.IsFalse(index.TryIdentify(sprite, file, out _, out _));
+            Assert.IsFalse(index.TryIdentifyAtSlot(sprite, file, 900, out _));
+            Assert.IsTrue(index.TryIdentifyAtSlot(sprite, file, 17, out bool observedOrigin));
+            Assert.AreEqual(extenderOverride, observedOrigin);
+            Assert.IsTrue(index.TryResolve(file, "anim_windmill 17", out int indexedSlot));
+            Assert.AreEqual(17, indexedSlot);
         }
 
         [TestMethod]

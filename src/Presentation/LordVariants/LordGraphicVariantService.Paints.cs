@@ -70,7 +70,8 @@ namespace APIShared.Presentation
                 }
                 if (!activePackages || paint.IsClaimed || !units.TryGet(renderer, out int unitId)) return;
                 if (!TryGetFrame(world.GetSprite(renderer), PaintSite.BodySprite, paint.File, paint.Image, out long key, out bool extenderOverride)) return;
-                Sprite variant = Pick(world.UnitOwner(unitId), key, true, extenderOverride, out LordVariantEntry chosen);
+                Sprite variant = Pick(world.UnitOwner(unitId), key, true, extenderOverride, out LordVariantEntry chosen,
+                    warnIfUnmasked: true);
                 if (ReferenceEquals(variant, null)) return;
                 Material[] materials = MaterialsFor(chosen, paint.File);
                 if (materials == null) return;
@@ -171,8 +172,14 @@ namespace APIShared.Presentation
                 {
                     LordTilemapCoordinates.ToGameTile(paint.X, paint.Y, size, quarterTurns, out int gameX, out int gameY);
                     LordVariantEntry chosen = null;
-                    if (paint.Layer == PaintLayer.BuildingAnim)
-                        variant = PickAt(gameX, gameY, entry.Key, entry.ExtenderOverride, false, out chosen);
+                    Material plainMaterial = null;
+                    bool isBuildingAnimation = paint.Layer == PaintLayer.BuildingAnim;
+                    if (isBuildingAnimation)
+                    {
+                        // An unmasked frame cannot win if this animation has no plain material.
+                        bool requireMask = !world.TryGetLayerMaterial(paint.File, out plainMaterial);
+                        variant = PickAt(gameX, gameY, entry.Key, entry.ExtenderOverride, false, out chosen, requireMask);
+                    }
                     else if (paint.Layer == PaintLayer.WallFillin)
                         variant = PickWallCorner(gameX, gameY, paint.Image, quarterTurns, entry.Key,
                             entry.ExtenderOverride, out chosen);
@@ -186,6 +193,8 @@ namespace APIShared.Presentation
                             if (materials == null) variant = null;
                             else material = materials[0];
                         }
+                        else if (isBuildingAnimation)
+                            material = plainMaterial;
                         else if (!world.TryGetLayerMaterial(paint.File, out material))
                             variant = null;
                         if (!ReferenceEquals(variant, null) && entry.ExtenderOverride)

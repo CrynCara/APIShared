@@ -228,18 +228,24 @@ namespace APIShared.Presentation
                     bool vanilla = resources.Contains(sprite);
                     bool extender = !vanilla && isExtenderOverride != null && isExtenderOverride(sprite.GetInstanceID());
                     if (!vanilla && !extender) continue;
-                    string frame = LordVariantFrameNames.Normalize(sprite.name);
-                    var evidence = LordVariantSpriteIndex<Sprite>.SlotEvidence.Unqualified;
-                    if (audited && vanilla && LordVariantGmFiles.TryGetCanonicalSlot(file, frame, out int originalSlot))
-                    {
-                        // The loader installs the resource at its numbered slot. A second table
-                        // position for that same resource is not a second atlas mapping.
-                        evidence = slot == originalSlot ? LordVariantSpriteIndex<Sprite>.SlotEvidence.Canonical :
-                            LordVariantSpriteIndex<Sprite>.SlotEvidence.Alias;
-                    }
-                    index.Add(file, slot, sprite, extender, frame, evidence);
+                    AddKnownSprite(index, file, slot, sprite, sprite.name, extender, audited);
                 }
             }
+        }
+
+        internal static void AddKnownSprite(LordVariantSpriteIndex<Sprite> index, int file, int slot,
+            Sprite sprite, string name, bool extenderOverride, bool audited)
+        {
+            string frame = LordVariantFrameNames.Normalize(name);
+            var evidence = LordVariantSpriteIndex<Sprite>.SlotEvidence.Unqualified;
+            if (audited && LordVariantGmFiles.TryGetCanonicalSlot(file, frame, out int originalSlot))
+            {
+                // Both the game resource and a confirmed Extender replacement keep the frame name.
+                // Only an actual entry at the numbered slot qualifies as the canonical placement.
+                evidence = slot == originalSlot ? LordVariantSpriteIndex<Sprite>.SlotEvidence.Canonical :
+                    LordVariantSpriteIndex<Sprite>.SlotEvidence.Alias;
+            }
+            index.Add(file, slot, sprite, extenderOverride, frame, evidence);
         }
 
         private bool VerifySlotMapping()

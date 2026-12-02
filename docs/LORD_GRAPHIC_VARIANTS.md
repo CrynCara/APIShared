@@ -178,7 +178,8 @@ For each player, the packages whose selector matches are tried in this order:
 
 Within a stage, lower numeric priority comes first, followed by ordinal owner GUID and package
 name. A package appears at most once. For each painted image, the first eligible package in this
-order that has the image wins. A missing image falls through to the next package. Choices are cached per player and
+order that can supply the image wins. A missing image or required team-colour mask falls through
+to the next package. Choices are cached per player and
 cleared at mission start and end. A lord identity that could not be read completely (a failed
 read, or a culture that is still Unknown because the lord has not spawned) is probed again after
 60 frames; until then, stages that need the missing information do not match, so the player keeps
@@ -190,7 +191,9 @@ Lord selection uses a unit's controlling player or the confirmed owner of a buil
 free-standing wall or registered stockpile surface. A wall-filler uses the two confirmed
 walls that produce it. By default a matching package can replace the filler when both
 owners are the same known player. `WithWallCornerOwner` returns a package with a different
-rule. Return zero to leave the current image available to other packages.
+rule. Return zero to leave the current image available to other packages. Changes
+to the contributing owners are read on paint. A native owner change alone need
+not repaint an existing filler.
 
 Code packages can use `LordVariantPackage.CreateForTiles` to select from tile facts rather
 than player identity. A package for every stockpile can compare
