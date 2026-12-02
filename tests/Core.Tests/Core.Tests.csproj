@@ -15,6 +15,7 @@
     <Compile Include="../../src/Economy/Storage/NativeStorageState.Snapshot.cs" Link="Production/NativeStorageState.Snapshot.cs" />
     <Compile Include="../../src/Economy/Storage/NativeStorageState.Cargo.cs" Link="Production/NativeStorageState.Cargo.cs" />
     <Compile Include="../../src/Economy/Storage/NativeStorageState.Import.cs" Link="Production/NativeStorageState.Import.cs" />
+    <Compile Include="../../src/Economy/Storage/NativeStorageState.Retirement.cs" Link="Production/NativeStorageState.Retirement.cs" />
     <Compile Include="../../src/Economy/Storage/NativeStorageBatch.cs" Link="Production/NativeStorageBatch.cs" />
     <Compile Include="../../src/Economy/Storage/NativeStorageState.Batch.cs" Link="Production/NativeStorageState.Batch.cs" />
   </ItemGroup>
@@ -100,6 +101,7 @@
     <Compile Include="../../src/ModSettings/ExcludeFromSavegameModSettingsAttribute.cs" Link="Production/ExcludeFromSavegameModSettingsAttribute.cs" />
     <Compile Include="../../src/Savegames/VersionedSaveDataContracts.cs" Link="Production/VersionedSaveDataContracts.cs" />
     <Compile Include="../../src/Savegames/VersionedSaveDataRegistry.cs" Link="Production/VersionedSaveDataRegistry.cs" />
+    <Compile Include="../../src/Savegames/VersionedSaveDataRegistry.StorageRetirement.cs" Link="Production/VersionedSaveDataRegistry.StorageRetirement.cs" />
     <Compile Include="../../src/Savegames/VersionedSavePreparedOrigin.cs" Link="Production/VersionedSavePreparedOrigin.cs" />
     <Compile Include="../../src/Savegames/VersionedSaveCriticalCapture.cs" Link="Production/VersionedSaveCriticalCapture.cs" />
     <Compile Include="../../src/Savegames/CriticalSaveContracts.cs" Link="Production/CriticalSaveContracts.cs" />

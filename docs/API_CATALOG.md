@@ -36,6 +36,12 @@ Consumer migration remains separate. See
 `NativeStoredGood.TryGetQuantity` reads one registered good in an exact observed
 store under the existing [protected read contract](NATIVE_STORAGE.md#read-one-good-in-one-store).
 
+`NativeStorageClient.TryRegisterRetirement` declares one owner's saved good at
+startup without an active-good registration or capacity installation. Its handle
+prepares and commits an immutable per-building drain in a matching SP/editor load;
+private-ledger and joint-save acceptance remain the consumer's responsibility.
+See [saved-good retirement](NATIVE_STORAGE.md#retire-one-saved-good).
+
 `NativeStorageClient.TryPrepareImport` and `TryCommitImport` support bounded typed
 cold migration of an enrolled owner's physical allocations and final cargo. A
 successful prepared plan keeps shared publication passive until every matching
@@ -441,6 +447,7 @@ Member-level documentation is also shipped as `APIShared.xml` beside the DLL.
 |---|---|---|---|
 | Client and readiness | [ModApiClient](../src/Core/ModApiClient.cs), [core contracts](../src/Core/Contracts.cs) | [ApiSharedRuntime](../src/Core/ApiSharedRuntime.cs) | [Plugin](../examples/ThirdPartyMod/ExamplePlugin.cs) |
 | External production cargo | [Cargo snapshots and methods](../src/Economy/Storage/NativeStorageCargo.Contracts.cs) | [Closed cargo engine](../src/Economy/Storage/NativeStorageCargoEngine.cs), [world state](../src/Economy/Storage/NativeStorageState.Cargo.cs), [prepared load](../src/Economy/Storage/NativeStoragePreparedLoad.cs) | [Cargo and custody](../examples/ThirdPartyMod/ExternalCargoExample.cs) |
+| Saved-good retirement | [Owner handle and immutable plan](../src/Economy/Storage/NativeStorageRetirement.Contracts.cs) | [Retirement owner](../src/Economy/Storage/NativeStorageRuntime.Retirement.cs), [state transform](../src/Economy/Storage/NativeStorageState.Retirement.cs) | [Alternative storage startup](../examples/ThirdPartyMod/NativeStorageExample.cs) |
 | Mission notifications | [Mission contracts](../src/Missions/MissionLifecycleContracts.cs) | [Capability](../src/Missions/MissionLifecycleService.cs), [relay](../src/Missions/Internal/MissionEventRelay.cs) | [Mission observer](../examples/ThirdPartyMod/MissionExample.cs) |
 | Protected native-world observations | [Read contracts](../src/Missions/NativeWorldReadContracts.cs), [guide](MISSION_LIFECYCLE.md) | [Reader](../src/Missions/NativeWorldReadReader.cs), existing mission owner | [Mission observer](../examples/ThirdPartyMod/MissionExample.cs) |
 | Lobby observations | [Lobby contracts](../src/Lobby/LobbyStateContracts.cs) | [Capability](../src/Lobby/LobbyStateService.cs) | â€” |

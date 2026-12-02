@@ -11,6 +11,14 @@ namespace ThirdPartyMod
         internal static bool Register(ModApiClient client, out NativeStoredGood armor, out string reason) =>
             client.NativeStorage.TryRegisterGood("medium-armor", NativeStoragePool.Armory, out armor, out reason);
 
+        // Alternative to Register for this exact owner/good, never both. Retirement-only
+        // startup installs persistence without a placeholder good, capacity hooks or tick.
+        // After the matching SP/editor load, hold the real engine monitor for TryPrepare
+        // and TryCommit. The handle changes shared stock only. Keep private stock passive
+        // pending a generation-checked save and restore path. See docs/NATIVE_STORAGE.md.
+        internal static bool RegisterRetirement(ModApiClient client, out NativeStorageRetirement retirement, out string reason) =>
+            client.NativeStorage.TryRegisterRetirement("medium-armor", out retirement, out reason);
+
         // Opt-in observation while already holding the actual engine monitor in a known world.
         // Protected multiplayer reads need no mutation scope. This grants no purchase permission.
         internal static bool TryReadQuantity(ModApiClient client, NativeStoredGood armor, int buildingId,

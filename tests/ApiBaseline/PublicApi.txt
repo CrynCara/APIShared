@@ -848,6 +848,7 @@ APIShared.Economy.NativeStorageClient | public bool TryGetLastCargoSequence(out 
 APIShared.Economy.NativeStorageClient | public bool TryObserve(int buildingId, out APIShared.Economy.NativeStorageSnapshot storage, out string reason)
 APIShared.Economy.NativeStorageClient | public bool TryPrepareImport(APIShared.Savegames.CriticalSaveParticipant participant, APIShared.Savegames.VersionedSaveLoad load, System.Collections.Generic.IReadOnlyList<APIShared.Economy.NativeStorageImportAllocation> allocations, System.Collections.Generic.IReadOnlyList<APIShared.Economy.NativeStorageImportCargo> cargo, out APIShared.Economy.NativeStorageImportPlan plan, out string reason)
 APIShared.Economy.NativeStorageClient | public bool TryRegisterGood(string goodId, APIShared.Economy.NativeStoragePool pool, out APIShared.Economy.NativeStoredGood good, out string reason)
+APIShared.Economy.NativeStorageClient | public bool TryRegisterRetirement(string goodId, out APIShared.Economy.NativeStorageRetirement retirement, out string reason)
 APIShared.Economy.NativeStorageClient | public static int MaximumImportAccounts { get; }
 APIShared.Economy.NativeStorageClient | public static int MaximumImportAllocations { get; }
 APIShared.Economy.NativeStorageClient | public static int MaximumImportCargo { get; }
@@ -872,6 +873,22 @@ APIShared.Economy.NativeStorageImportPlan | public string SaveDataIdentifier { g
 APIShared.Economy.NativeStoragePool | public enum APIShared.Economy.NativeStoragePool : int
 APIShared.Economy.NativeStoragePool | Armory = 1
 APIShared.Economy.NativeStoragePool | Granary = 2
+APIShared.Economy.NativeStorageRetiredAllocation | public struct APIShared.Economy.NativeStorageRetiredAllocation
+APIShared.Economy.NativeStorageRetiredAllocation | public APIShared.Economy.NativeStoragePool Pool { get; }
+APIShared.Economy.NativeStorageRetiredAllocation | public int BuildingId { get; }
+APIShared.Economy.NativeStorageRetiredAllocation | public int PlayerId { get; }
+APIShared.Economy.NativeStorageRetiredAllocation | public int Quantity { get; }
+APIShared.Economy.NativeStorageRetiredAllocation | public uint GlobalId { get; }
+APIShared.Economy.NativeStorageRetirement | public sealed class APIShared.Economy.NativeStorageRetirement
+APIShared.Economy.NativeStorageRetirement | public bool TryCommit(APIShared.Economy.NativeStorageRetirementPlan plan, out APIShared.Goods.GoodsTransactionStatus status, out string reason)
+APIShared.Economy.NativeStorageRetirement | public bool TryPrepare(out APIShared.Economy.NativeStorageRetirementPlan plan, out string reason)
+APIShared.Economy.NativeStorageRetirement | public string GoodId { get; }
+APIShared.Economy.NativeStorageRetirement | public string OwnerGuid { get; }
+APIShared.Economy.NativeStorageRetirementPlan | public sealed class APIShared.Economy.NativeStorageRetirementPlan
+APIShared.Economy.NativeStorageRetirementPlan | public System.Collections.Generic.IReadOnlyList<APIShared.Economy.NativeStorageRetiredAllocation> Allocations { get; }
+APIShared.Economy.NativeStorageRetirementPlan | public long MissionSessionId { get; }
+APIShared.Economy.NativeStorageRetirementPlan | public string GoodId { get; }
+APIShared.Economy.NativeStorageRetirementPlan | public string OwnerGuid { get; }
 APIShared.Economy.NativeStorageSnapshot | public struct APIShared.Economy.NativeStorageSnapshot
 APIShared.Economy.NativeStorageSnapshot | public APIShared.Economy.NativeStoragePool Pool { get; }
 APIShared.Economy.NativeStorageSnapshot | public int Available { get; }
