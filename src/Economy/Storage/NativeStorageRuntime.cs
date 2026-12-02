@@ -109,6 +109,7 @@ namespace APIShared.Economy
             {
                 if (MissionLifecycleService.NativeWorld != null || MissionLifecycleService.ActiveContext != null)
                 { reason = "A world started during storage registration."; return false; }
+                if (!TryAdmitActiveStorageCatalogSlot(out reason)) return false;
                 // Allocate both process-owned handles before publishing their registration.
                 var handle = new NativeStoredGood(key, kind);
                 var published = registeredHandles;
@@ -246,6 +247,9 @@ namespace APIShared.Economy
                 current.Mission == (MissionLifecycleService.ActiveContext?.SessionId ?? 0))
             {
                 var empty = CreateEmpty();
+                var elected = Volatile.Read(ref privateArmoryCapacityOwner);
+                if (elected != null && !empty.TryRegisterDormantArmory(elected.Retirement.Good, out reason))
+                    return Block(reason);
                 preparedLoad = NativeStoragePreparedLoad.ForBlankWorld(empty, current.Mission);
                 preparedCreatedWorld = true;
                 staged = empty; blocked = false; blockedWorld = null; failure = null; passiveCargoRecord = false;

@@ -67,6 +67,42 @@ namespace Core.Tests
         }
 
         [TestMethod]
+        public void LoadedMapDormantArmorySeedingPreservesForeignCargoReplay()
+        {
+            var source = Setup(out var foreign);
+            var armory = new CustomGoodId("map.owner", "armor");
+            var destination = Store();
+            var originalLot = Create(source, foreign);
+            Assert.AreEqual(5, Deposit(source, originalLot, destination, 3).Remaining);
+            var before = Capture(source);
+
+            Assert.IsTrue(source.TryPrepareNewDormantArmory(armory, out var candidate, out string reason), reason);
+            Unchanged(before, source);
+            Assert.IsFalse(source.TryValidateRetiredTarget(armory, out _));
+            Assert.IsTrue(candidate.TryValidateRetiredTarget(armory, StoragePool.Armory, out reason), reason);
+            Assert.IsFalse(candidate.TryGetQuantity(armory, Store(pool: StoragePool.Armory), out _, out _));
+            Balance(candidate, armory, 0);
+            Balance(candidate, foreign, 3);
+            Assert.AreEqual(1L, candidate.GetLastCargoSequence(foreign.OwnerGuid));
+
+            var saved = Capture(candidate);
+            Assert.IsTrue(NativeStorageState.TryRestore(candidate.GetRegistrations(), saved.Goods, saved.Stores,
+                out var reopened, out reason), reason);
+            foreach (var state in new[] { candidate, reopened })
+            {
+                Assert.AreEqual(GoodsTransactionStatus.AlreadyApplied, state.PrepareDepositCargo(originalLot,
+                    destination, 3, out var retry, out var retained, out reason), reason);
+                Assert.IsNull(retry);
+                Assert.AreEqual(5, retained.Remaining);
+                Assert.AreEqual(GoodsTransactionStatus.Conflict, state.PrepareDepositCargo(originalLot,
+                    destination, 2, out _, out _, out _));
+                Assert.IsFalse(state.TryPrepareNewDormantArmory(armory, out var refused, out _));
+                Assert.IsNull(refused);
+                Unchanged(saved, state);
+            }
+        }
+
+        [TestMethod]
         public void CargoCreationHasNoLedgerOrStorageEffectAndExactRetryReturnsCurrentRemainder()
         {
             var state = Setup(out var good); var lot = Create(state, good);

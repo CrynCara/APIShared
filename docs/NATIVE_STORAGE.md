@@ -646,7 +646,44 @@ and prepared commits. During Unity startup, a protected retirement owner can pre
 the existing native capacity hooks and reconciliation tick. The final registry lease
 validates the exact participant and source before publishing the internal owner.
 Failed or interrupted preparation leaves retirement and checkpoint capture available.
-Consumer rack updates and public startup enrollment are future work.
+
+For a selected paired archive, the elected owner can publish a detached replacement
+state and its changed rack claims in one update. Increased claims require the
+current Armory identity and enough room for native, shared, and private stock.
+Decreases can drain an overfull rack. The current world, archive selection, and
+shared publications must still match when the update commits. A prepared shared
+transaction also blocks the update until that transaction ends.
+
+Previously returned objects can be retained as immutable snapshots. Resolve the
+current selection before taking action. The provider copies only touched claim
+pages.
+
+An explicitly editor-created world uses the current NativeStorage and
+consumer created origins to publish detached empty Armory state. Its first
+protected checkpoint records the selected retired good as a zero-stock dormant
+Armory catalog identity. On a later load the paired archive follows the same
+identity and fingerprint rules as other protected restores. Private election
+requires one available catalog entry for that checkpoint. Its reservation covers
+native setup and the elected owner. Ordinary storage can use all 128 entries
+when neither is present.
+
+Before the first save, an owner can update detached state and rack claims
+using the same capacity checks as a paired archive. Publication requires
+the exact selected state and both current created origins. Repeating the
+initial publication preserves the accepted replacement.
+
+A completed map loaded into a new single-player mission or the editor can
+initialize an empty, detached Armory state when the enrolled consumer has no
+record in the exact readable map. Both prepared origins must belong to that
+load. An existing catalog identity, a pending import or a save-game
+`NoRecord` does not qualify. The same publication lease adds the dormant
+zero-stock Armory identity and preserves foreign stock and cargo. Historical
+catalog identities can fill all 128 entries even with a reserved startup
+slot. Initialization then leaves shared storage and any verified empty Armory
+capacity selection intact. The first protected save after successful
+initialization can reopen through the paired archive path.
+
+Public enrollment remains future work.
 
 Core fixtures execute the production state and codec. After warm-up, 1,000
 unchanged reconciliations with two marked-index reads each allocate zero bytes;

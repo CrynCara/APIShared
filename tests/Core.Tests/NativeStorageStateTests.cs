@@ -218,6 +218,60 @@ namespace Core.Tests
         }
 
         [TestMethod]
+        public void LivePrivateArmoryClaimsReplaceAcrossPagesWithAllocationFreeQuotes()
+        {
+            // Adjacent slots and a distant control catch page-boundary mixups. Keep
+            // the assertions on quote behavior so alternative index layouts can pass.
+            var left = Probe(slot: 63, globalId: 1063, nativeUsed: 39);
+            var right = Probe(slot: 64, globalId: 1064, nativeUsed: 39);
+            var untouched = Probe(slot: 62, globalId: 1062, nativeUsed: 39);
+            var distant = Probe(slot: 150, globalId: 1150, nativeUsed: 39);
+            var archived = new[] { Claim(left, 2), Claim(right, 3), Claim(untouched, 4), Claim(distant, 1) };
+            Assert.IsTrue(NativeStoragePrivateArmoryOccupancy.TryBuild(archived, out var original, out string reason), reason);
+            var changes = new[] { Claim(left, 5), Claim(right, 0) };
+            Assert.IsTrue(NativeStoragePrivateArmoryOccupancy.TryApplyLiveChanges(original, changes, out var current, out reason), reason);
+            changes[0] = Claim(left, 9);
+            changes[1] = Claim(right, 2);
+
+            Assert.AreEqual(2, QuoteArmoryRepeatedly(left, original, 1));
+            Assert.AreEqual(3, QuoteArmoryRepeatedly(right, original, 1));
+            Assert.AreEqual(5, QuoteArmoryRepeatedly(left, current, 1));
+            Assert.AreEqual(0, QuoteArmoryRepeatedly(right, current, 1));
+            Assert.AreEqual(4, QuoteArmoryRepeatedly(untouched, current, 1));
+            Assert.AreEqual(1, QuoteArmoryRepeatedly(distant, current, 1));
+
+            const int count = 20000;
+            QuoteArmoryRepeatedly(left, current, count);
+            QuoteArmoryRepeatedly(left, null, count);
+            long before = GC.GetAllocatedBytesForCurrentThread();
+            int electedTotal = QuoteArmoryRepeatedly(left, current, count);
+            long electedBytes = GC.GetAllocatedBytesForCurrentThread() - before;
+            before = GC.GetAllocatedBytesForCurrentThread();
+            int dormantTotal = QuoteArmoryRepeatedly(left, null, count);
+            long dormantBytes = GC.GetAllocatedBytesForCurrentThread() - before;
+
+            Assert.AreEqual(5 * count, electedTotal);
+            Assert.AreEqual(0, dormantTotal);
+            Assert.AreEqual(0L, electedBytes);
+            Assert.AreEqual(0L, dormantBytes);
+        }
+
+        private static NativeStoragePrivateArmoryOccupancy.Claim Claim(NativeStorageProbe probe, int quantity) =>
+            new NativeStoragePrivateArmoryOccupancy.Claim(probe.Slot, probe.GlobalId, probe.PlayerId, quantity);
+
+        private static int QuoteArmoryRepeatedly(NativeStorageProbe probe, NativeStoragePrivateArmoryOccupancy occupancy, int count)
+        {
+            const int shared = 2;
+            int total = 0;
+            for (int index = 0; index < count; index++)
+            {
+                if (!NativeStoragePrivateArmoryOccupancy.TryQuote(probe, shared, occupancy, out var quote)) return -1;
+                total += quote.VirtualQuantity - shared;
+            }
+            return total;
+        }
+
+        [TestMethod]
         public void DetachedArmoryIndexRefusesConflictingOrUnboundedClaims()
         {
             var initial = new NativeStoragePrivateArmoryOccupancy.Claim(1, 17, 2, 28);
@@ -602,6 +656,33 @@ namespace Core.Tests
             Assert.AreEqual(4L, empty.GetLastSequence(target.OwnerGuid));
             retired[0] = default; // The caller owns these values, never either state's published rows.
             EqualSnapshot(retiredSave, candidate); EqualSnapshot(before, loaded);
+        }
+
+        [TestMethod]
+        public void CreatedArmoryCatalogIdentityRoundTripsDormantWithoutChangingForeignStock()
+        {
+            var source = new NativeStorageState();
+            var target = new CustomGoodId("created.private.owner", "armor");
+            var foreign = Register(source, "foreign.owner");
+            var building = Probe();
+            Apply(source, foreign, 1, building, 2);
+
+            Assert.IsTrue(source.TryRegisterDormantArmory(target, out string reason), reason);
+            Assert.IsTrue(source.TryRegisterDormantArmory(target, out reason), reason);
+            Assert.IsFalse(source.TryRegisterDormantArmory(foreign, out _));
+            var saved = Capture(source);
+            Assert.IsTrue(NativeStorageState.TryRestore(source.GetRegistrations(), saved.Goods, saved.Stores,
+                out var reopened, out reason), reason);
+
+            Assert.IsTrue(reopened.TryValidateRetiredTarget(target, out reason), reason);
+            Assert.AreEqual(StoragePool.Armory, reopened.GetRegistrations(false).Single(row => row.Good.Equals(target)).Kind);
+            Assert.IsFalse(reopened.GetRegistrations().Any(row => row.Good.Equals(target)));
+            Assert.IsFalse(reopened.TryGetQuantity(target, building, out _, out _));
+            Assert.AreEqual(0, Balance(reopened, target, 1).Quantity);
+            Assert.AreEqual(0L, reopened.GetLastSequence(target.OwnerGuid));
+            Assert.AreEqual(2, Balance(reopened, foreign, 1).Quantity);
+            Assert.AreEqual(1L, reopened.GetLastSequence(foreign.OwnerGuid));
+            EqualSnapshot(saved, reopened);
         }
 
         [TestMethod]

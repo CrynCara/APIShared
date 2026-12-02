@@ -12,6 +12,8 @@ namespace APIShared.Economy
         // before the registry lease. Readers need only the engine monitor and the
         // selected generation and origin checks.
         private PrivateRestoreSet privateRestoreSet;
+        // Only the engine-bound private operation changes this guard.
+        private bool privateArmoryReplacementInProgress;
 
         private sealed class PrivateRestoreSet
         {
@@ -19,29 +21,49 @@ namespace APIShared.Economy
             internal readonly Dictionary<NativeStorageRetirement, PrivateRestoreSelection> Selections;
 
             internal PrivateRestoreSet(long generation, PrivateRestoreSet previous,
-                NativeStorageRetirement handle, PrivateRestoreSelection selection)
+                NativeStorageRetirement handle, PrivateRestoreSelection selection, bool replace = false)
             {
                 Generation = generation;
                 Selections = previous?.Generation == generation
                     ? new Dictionary<NativeStorageRetirement, PrivateRestoreSelection>(previous.Selections)
                     : new Dictionary<NativeStorageRetirement, PrivateRestoreSelection>();
-                Selections.Add(handle, selection);
+                if (replace) Selections[handle] = selection;
+                else Selections.Add(handle, selection);
             }
         }
 
         private sealed class PrivateRestoreSelection
         {
-            internal readonly object Token;
+            internal readonly object Token, State;
             internal readonly VersionedSavePreparedOrigin NativeOrigin, ConsumerOrigin;
+            internal readonly VersionedSaveCriticalCreatedWorldOrigin NativeCreatedOrigin, ConsumerCreatedOrigin;
+            internal VersionedSavePreparedSource ConsumerSource => ConsumerOrigin?.Source ?? ConsumerCreatedOrigin.Source;
             internal readonly WeakReference<object> World;
             internal readonly long NativeEpoch;
             internal readonly PrivateArmoryRestoreClaims ArmoryClaims;
 
             internal PrivateRestoreSelection(object token, VersionedSavePreparedOrigin nativeOrigin,
-                VersionedSavePreparedOrigin consumerOrigin, object world, long nativeEpoch, PrivateArmoryRestoreClaims armoryClaims)
+                VersionedSavePreparedOrigin consumerOrigin, object world, long nativeEpoch, PrivateArmoryRestoreClaims armoryClaims,
+                object state = null)
             {
-                Token = token; ArmoryClaims = armoryClaims; NativeOrigin = nativeOrigin; ConsumerOrigin = consumerOrigin;
+                Token = token; State = state; ArmoryClaims = armoryClaims; NativeOrigin = nativeOrigin; ConsumerOrigin = consumerOrigin;
                 World = new WeakReference<object>(world); NativeEpoch = nativeEpoch;
+            }
+
+            internal PrivateRestoreSelection(object token, object state, VersionedSaveCriticalCreatedWorldOrigin nativeOrigin,
+                VersionedSaveCriticalCreatedWorldOrigin consumerOrigin, object world, long nativeEpoch)
+            {
+                Token = token; State = state; ArmoryClaims = new PrivateArmoryRestoreClaims(null);
+                NativeCreatedOrigin = nativeOrigin; ConsumerCreatedOrigin = consumerOrigin;
+                World = new WeakReference<object>(world); NativeEpoch = nativeEpoch;
+            }
+
+            internal PrivateRestoreSelection(PrivateRestoreSelection previous, object state, PrivateArmoryRestoreClaims armoryClaims)
+            {
+                Token = previous.Token; State = state; ArmoryClaims = armoryClaims;
+                NativeOrigin = previous.NativeOrigin; ConsumerOrigin = previous.ConsumerOrigin;
+                NativeCreatedOrigin = previous.NativeCreatedOrigin; ConsumerCreatedOrigin = previous.ConsumerCreatedOrigin;
+                World = previous.World; NativeEpoch = previous.NativeEpoch;
             }
         }
 
@@ -96,7 +118,8 @@ namespace APIShared.Economy
                 }
                 else
                 {
-                    var entry = new PrivateRestoreSelection(token, nativeOrigin, token.ConsumerOrigin, world, nativeEpoch, token.ArmoryClaims);
+                    var entry = new PrivateRestoreSelection(token, nativeOrigin, token.ConsumerOrigin, world, nativeEpoch,
+                        token.ArmoryClaims, token.State);
                     candidate = new PrivateRestoreSet(generation, selected, token.Handle, entry);
                 }
 
@@ -126,8 +149,8 @@ namespace APIShared.Economy
             out TState current, out string reason) where TState : class
         {
             current = null;
-            if (!TryReadPrivateRestoreSelection(token, out _, out reason)) return false;
-            current = token.State;
+            if (!TryReadPrivateRestoreSelection(token, out _, out var selected, out reason)) return false;
+            current = (TState)selected.State;
             return true;
         }
 
@@ -138,7 +161,7 @@ namespace APIShared.Economy
             out NativeStoragePrivateArmoryOccupancy occupancy, out string reason) where TState : class
         {
             occupancy = null;
-            if (!TryReadPrivateRestoreSelection(token, out var selected, out reason)) return false;
+            if (!TryReadPrivateRestoreSelection(token, out _, out var selected, out reason)) return false;
             if (selected.ArmoryClaims == null)
             { reason = "The selected private state supplies no Armory claims."; return false; }
             occupancy = selected.ArmoryClaims.Index;
@@ -146,13 +169,13 @@ namespace APIShared.Economy
         }
 
         private bool TryReadPrivateRestoreSelection<TState>(NativeStoragePrivateRestore<TState> token,
-            out PrivateRestoreSelection selection, out string reason) where TState : class
+            out PrivateRestoreSet selected, out PrivateRestoreSelection selection, out string reason) where TState : class
         {
-            selection = null;
+            selected = null; selection = null;
             if (!OwnsRetirement(token.Handle))
             { reason = "The exact retirement handle and actual engine monitor are required."; return false; }
 
-            var selected = Volatile.Read(ref privateRestoreSet);
+            selected = Volatile.Read(ref privateRestoreSet);
             var consumer = token.ConsumerOrigin;
             if (selected == null || selected.Generation != consumer.Generation ||
                 !selected.Selections.TryGetValue(token.Handle, out var entry) || !ReferenceEquals(entry.Token, token))
@@ -163,19 +186,126 @@ namespace APIShared.Economy
             selection = entry; reason = string.Empty; return true;
         }
 
+        private bool TryReplacePrivateArmoryState<TState>(PrivateArmoryCapacityOwner owner,
+            NativeStoragePrivateRestore<TState> token, TState expectedState, TState replacementState,
+            ReadOnlySpan<NativeStoragePrivateArmoryOccupancy.Claim> changes, out string reason) where TState : class
+        {
+            if (token == null || !ReferenceEquals(owner, Volatile.Read(ref privateArmoryCapacityOwner)) ||
+                !ReferenceEquals(owner.Retirement, token.Handle) || !OwnsRetirement(token.Handle))
+            { reason = "The elected Armory owner, exact token and actual engine monitor are required."; return false; }
+            if (!CanPreparePrivateArmoryReplacement(expectedState, replacementState, changes.Length, out reason) ||
+                !TryReadPrivateRestoreSelection(token, out var selected, out var current, out reason)) return false;
+            return TryReplaceSelectedPrivateArmoryState(owner, selected, current, expectedState, replacementState,
+                changes, out reason);
+        }
+
+        private bool CanPreparePrivateArmoryReplacement(object expectedState, object replacementState, int changeCount,
+            out string reason)
+        {
+            if (privateArmoryReplacementInProgress || !CanReplacePrivateArmoryState())
+            { reason = "Replace private Armory state only in an idle, bound world outside native add-goods."; return false; }
+            if (expectedState == null || replacementState == null || ReferenceEquals(expectedState, replacementState) ||
+                changeCount > NativeStoragePrivateArmoryOccupancy.MaximumLiveChanges)
+            { reason = "A distinct detached state and bounded rack changes are required."; return false; }
+            reason = string.Empty;
+            return true;
+        }
+
+        private bool TryReplaceSelectedPrivateArmoryState(PrivateArmoryCapacityOwner owner,
+            PrivateRestoreSet selected, PrivateRestoreSelection current, object expectedState, object replacementState,
+            ReadOnlySpan<NativeStoragePrivateArmoryOccupancy.Claim> changes, out string reason)
+        {
+            // Both entrances validate their exact token before reaching this path.
+            // The common witness pins that selection, its actual origin pair and
+            // the shared NativeStorage publication through the final assignment.
+            if (current.ArmoryClaims == null || !ReferenceEquals(current.ConsumerSource, owner.Participant.PreparedSource) ||
+                !ReferenceEquals(current.State, expectedState))
+            { reason = "The exact elected source must still select the expected state."; return false; }
+
+            var world = MissionLifecycleService.NativeWorld;
+            var shared = state;
+            var witness = ArmoryTransaction.Capture(this, world, StoragePool.Armory);
+            if (!witness.IsElected || !witness.CanPrepare || !ReferenceEquals(selected, Volatile.Read(ref privateRestoreSet)))
+            { reason = "The exact shared world and private selection are required."; return false; }
+
+            privateArmoryReplacementInProgress = true;
+            try
+            {
+                // Consume caller-owned data before any trusted probe can reenter.
+                Span<NativeStoragePrivateArmoryOccupancy.Claim> ownedChanges = changes.Length <= 16
+                    ? stackalloc NativeStoragePrivateArmoryOccupancy.Claim[changes.Length]
+                    : new NativeStoragePrivateArmoryOccupancy.Claim[changes.Length];
+                changes.CopyTo(ownedChanges);
+                var previous = current.ArmoryClaims.Index;
+                if (!NativeStoragePrivateArmoryOccupancy.TryApplyLiveChanges(previous, ownedChanges, out var next, out reason) ||
+                    !TryConfirmPrivateArmoryIncreases(shared, witness, previous, ownedChanges, out reason)) return false;
+
+                var claims = ReferenceEquals(previous, next) ? current.ArmoryClaims : new PrivateArmoryRestoreClaims(next);
+                var replacement = new PrivateRestoreSelection(current, replacementState, claims);
+                var candidate = new PrivateRestoreSet(selected.Generation, selected, owner.Retirement, replacement, replace: true);
+                if (!witness.TryAcquire(out var lease, out reason)) return false;
+                using (lease)
+                {
+                    // The witness pins the exact private table and both shared
+                    // publication stamps after all reads. Reject a prepared shared
+                    // operation even if its publication stamp has not changed yet.
+                    if (!CanReplacePrivateArmoryState() || !ReferenceEquals(selected, Volatile.Read(ref privateRestoreSet)))
+                    { reason = "The private or shared Armory operation changed before publication."; return false; }
+                    Volatile.Write(ref privateRestoreSet, candidate);
+                }
+                reason = string.Empty;
+                return true;
+            }
+            finally { privateArmoryReplacementInProgress = false; }
+        }
+
+        private bool CanReplacePrivateArmoryState() =>
+            IsCurrentWorldReady && state != null && !state.HasPreparedPublication &&
+            productionSave == null && NativeStorageNativeRuntime.B6100Depth == 0;
+
+        private bool TryConfirmPrivateArmoryIncreases(NativeStorageState shared, ArmoryTransaction witness,
+            NativeStoragePrivateArmoryOccupancy previous, ReadOnlySpan<NativeStoragePrivateArmoryOccupancy.Claim> changes,
+            out string reason)
+        {
+            Span<NativeStorageProbe> destinations = changes.Length <= 16
+                ? stackalloc NativeStorageProbe[changes.Length] : new NativeStorageProbe[changes.Length];
+            int count = 0;
+            foreach (var change in changes)
+            {
+                int increase = change.Quantity - (previous?.GetQuantity(change) ?? 0);
+                if (increase <= 0) continue;
+                var probe = readProbe(change.Slot);
+                if (!probe.IsLive || probe.Kind != StoragePool.Armory || probe.Slot != change.Slot ||
+                    probe.GlobalId != change.GlobalId || probe.PlayerId != change.Player)
+                { reason = "The increased claim requires the exact current Armory."; return false; }
+                int occupied = shared.GetOccupied(probe.Slot, probe.GlobalId, probe.PlayerId, probe.Kind);
+                if (!NativeStoragePrivateArmoryOccupancy.TryQuote(probe, occupied, previous, out var quote) ||
+                    increase > quote.Available)
+                { reason = "The private increase exceeds current combined Armory capacity."; return false; }
+                destinations[count++] = probe;
+            }
+            for (int index = 0; index < count; index++)
+                if (!witness.ConfirmDestination(destinations[index], out reason)) return false;
+            reason = string.Empty;
+            return true;
+        }
+
         // The cold selection uses a registry lease. Hot readers retain the immutable
         // entry and confirm both origin completion and the current generation after
         // the world/epoch checks, including the interval before observer cleanup.
         private bool IsCurrentPrivateRestoreSelection(PrivateRestoreSet selected, PrivateRestoreSelection entry,
             VersionedSavePreparedSource nativeSource, long sessionId, object expectedWorld)
         {
-            var consumer = entry.ConsumerOrigin;
-            return !blocked && TryGetPrivateRestoreClock(sessionId, out var clock) &&
-                (expectedWorld == null || ReferenceEquals(expectedWorld, clock.World)) &&
-                MatchesPrivateRestoreWorld(entry, clock.World, WorkerProductionWorldSafety.Generation) &&
-                ReferenceEquals(entry.NativeOrigin, preparedStorageOrigin) &&
-                consumer.Completed && entry.NativeOrigin.Completed &&
-                ReferenceEquals(clock, MissionLifecycleService.NativeClock) &&
+            if (blocked || !TryGetPrivateRestoreClock(sessionId, out var clock) ||
+                (expectedWorld != null && !ReferenceEquals(expectedWorld, clock.World)) ||
+                !MatchesPrivateRestoreWorld(entry, clock.World, WorkerProductionWorldSafety.Generation))
+                return false;
+            bool originsCurrent = entry.NativeCreatedOrigin == null
+                ? ReferenceEquals(entry.NativeOrigin, preparedStorageOrigin) && entry.ConsumerOrigin.Completed && entry.NativeOrigin.Completed
+                : preparedCreatedWorld && clock.Context.StartKind == MissionStartKind.EditorCreated &&
+                    ReferenceEquals(entry.NativeCreatedOrigin, preparedCreatedOrigin) &&
+                    entry.ConsumerCreatedOrigin.IsCurrent && entry.NativeCreatedOrigin.IsCurrent;
+            return originsCurrent && ReferenceEquals(clock, MissionLifecycleService.NativeClock) &&
                 selected.Generation == nativeSource.Registry.CurrentGeneration;
         }
 
