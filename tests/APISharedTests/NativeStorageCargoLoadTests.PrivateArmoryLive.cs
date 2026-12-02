@@ -21,8 +21,8 @@ namespace APISharedTests
                 Binding = binding; Member = member; Alternate = alternate; Owner = owner; Probe = probe;
             }
 
-            internal NativeStoragePrivateArmoryOccupancy.Claim Claim(int quantity) =>
-                new NativeStoragePrivateArmoryOccupancy.Claim(Probe.Slot, Probe.GlobalId, Probe.PlayerId, quantity);
+            internal NativeStorageArmoryClaim Claim(int quantity) =>
+                new NativeStorageArmoryClaim(Probe.Slot, Probe.GlobalId, Probe.PlayerId, quantity);
 
             internal void Expect(PrivateRestoreStock selected, int occupancy)
             {
@@ -57,7 +57,7 @@ namespace APISharedTests
                     Assert.IsTrue(startup.Runtime.TryRegisterPrivateArmoryCapacity(startup.Retirement, member.Participant,
                         out owner, out string reason), reason);
                     member.ArmoryOwner = owner;
-                    member.ArmoryClaims = new[] { new NativeStoragePrivateArmoryOccupancy.Claim(12, 120, 1, 4) };
+                    member.ArmoryClaims = new[] { new NativeStorageArmoryClaim(12, 120, 1, 4) };
                 }))
             lock (binding.Gate)
             using (new PrivateRestoreEngineScope(binding.Gate))
@@ -107,10 +107,10 @@ namespace APISharedTests
                     new[] { fixture.Claim(1) }, out _));
                 Assert.IsFalse(owner.TryReplaceCurrent(token, previous, next,
                     new[] { fixture.Claim(1), fixture.Claim(2) }, out _));
-                var wrongRemoval = new NativeStoragePrivateArmoryOccupancy.Claim(fixture.Probe.Slot,
+                var wrongRemoval = new NativeStorageArmoryClaim(fixture.Probe.Slot,
                     fixture.Probe.GlobalId + 1, fixture.Probe.PlayerId, 0);
                 Assert.IsFalse(owner.TryReplaceCurrent(token, previous, next, new[] { wrongRemoval }, out _));
-                var wrongIncrease = new NativeStoragePrivateArmoryOccupancy.Claim(fixture.Probe.Slot,
+                var wrongIncrease = new NativeStorageArmoryClaim(fixture.Probe.Slot,
                     fixture.Probe.GlobalId + 1, fixture.Probe.PlayerId, 2);
                 Assert.IsFalse(owner.TryReplaceCurrent(token, previous, next, new[] { wrongIncrease }, out _));
                 fixture.Expect(previous, 4);
@@ -186,7 +186,7 @@ namespace APISharedTests
             {
                 var next = new PrivateRestoreStock(4);
                 Assert.IsTrue(fixture.Owner.TryReplaceCurrent(fixture.Member.Token, fixture.Member.Detached,
-                    next, ReadOnlySpan<NativeStoragePrivateArmoryOccupancy.Claim>.Empty, out string reason), reason);
+                    next, ReadOnlySpan<NativeStorageArmoryClaim>.Empty, out string reason), reason);
                 fixture.Expect(next, 4);
             });
         }
@@ -208,7 +208,7 @@ namespace APISharedTests
                     {
                         changed = true;
                         Assert.IsFalse(fixture.Owner.TryReplaceCurrent(fixture.Member.Token, previous,
-                            new PrivateRestoreStock(4), ReadOnlySpan<NativeStoragePrivateArmoryOccupancy.Claim>.Empty,
+                            new PrivateRestoreStock(4), ReadOnlySpan<NativeStorageArmoryClaim>.Empty,
                             out _), "Nested private replacement must not reuse the pending preparation.");
                         Assert.AreEqual(GoodsTransactionStatus.Applied, state.PrepareExchange(sharedGood, 1,
                             fixture.Probe, 1, 0, out var shared, out string sharedReason), sharedReason);
@@ -280,7 +280,7 @@ namespace APISharedTests
                 var previous = fixture.Member.Detached;
                 var replacement = new PrivateRestoreStock(7);
                 var second = new NativeStorageProbe(true, 70, 700, 1, StoragePool.Armory, 49, 50);
-                var changes = new[] { fixture.Claim(5), new NativeStoragePrivateArmoryOccupancy.Claim(70, 700, 1, 2) };
+                var changes = new[] { fixture.Claim(5), new NativeStorageArmoryClaim(70, 700, 1, 2) };
                 RetirementProbes(fixture.Binding, slot => slot == fixture.Probe.Slot ? fixture.Probe :
                     slot == second.Slot ? second : RetirementBuilding(slot));
 

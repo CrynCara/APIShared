@@ -43,6 +43,11 @@ private-ledger and joint-save acceptance remain the consumer's responsibility.
 See [saved-good retirement](NATIVE_STORAGE.md#retire-one-saved-good) and
 [protected private restore](NATIVE_STORAGE.md#restore-private-ownership-from-a-retired-checkpoint).
 
+The elected owner of a retired Armory good can coordinate private rack stock and
+framework capacity through [private Armory world tokens](NATIVE_STORAGE.md#share-capacity-for-private-armory-stock).
+Enrollment is process-lived and needs the exact protected participant before
+the first world.
+
 `NativeStorageClient.TryPrepareImport` and `TryCommitImport` support bounded typed
 cold migration of an enrolled owner's physical allocations and final cargo. A
 successful prepared plan keeps shared publication passive until every matching
@@ -452,6 +457,7 @@ Member-level documentation is also shipped as `APIShared.xml` beside the DLL.
 | External production cargo | [Cargo snapshots and methods](../src/Economy/Storage/NativeStorageCargo.Contracts.cs) | [Closed cargo engine](../src/Economy/Storage/NativeStorageCargoEngine.cs), [world state](../src/Economy/Storage/NativeStorageState.Cargo.cs), [prepared load](../src/Economy/Storage/NativeStoragePreparedLoad.cs) | [Cargo and custody](../examples/ThirdPartyMod/ExternalCargoExample.cs) |
 | Saved-good retirement | [Owner handle and immutable plan](../src/Economy/Storage/NativeStorageRetirement.Contracts.cs) | [Retirement owner](../src/Economy/Storage/NativeStorageRuntime.Retirement.cs), [state transform](../src/Economy/Storage/NativeStorageState.Retirement.cs) | [Alternative storage startup](../examples/ThirdPartyMod/NativeStorageExample.cs) |
 | Retired private state | [Prepared restore token](../src/Economy/Storage/NativeStorageRetirement.Contracts.cs) | [Generation-bound publication](../src/Economy/Storage/NativeStorageRuntime.PrivateRestore.cs) | [Protected archive workflow](NATIVE_STORAGE.md#restore-private-ownership-from-a-retired-checkpoint) |
+| Private Armory capacity | [Election and world tokens](../src/Economy/Storage/NativeStorageArmory.Contracts.cs), [rack claim](../src/Economy/Storage/NativeStoragePrivateArmoryOccupancy.cs) | [Native Storage owner](../src/Economy/Storage/NativeStorageRuntime.PrivateArmory.cs) | [Private stock workflow](NATIVE_STORAGE.md#share-capacity-for-private-armory-stock) |
 | Mission notifications | [Mission contracts](../src/Missions/MissionLifecycleContracts.cs) | [Capability](../src/Missions/MissionLifecycleService.cs), [relay](../src/Missions/Internal/MissionEventRelay.cs) | [Mission observer](../examples/ThirdPartyMod/MissionExample.cs) |
 | Protected native-world observations | [Read contracts](../src/Missions/NativeWorldReadContracts.cs), [guide](MISSION_LIFECYCLE.md) | [Reader](../src/Missions/NativeWorldReadReader.cs), existing mission owner | [Mission observer](../examples/ThirdPartyMod/MissionExample.cs) |
 | Lobby observations | [Lobby contracts](../src/Lobby/LobbyStateContracts.cs) | [Capability](../src/Lobby/LobbyStateService.cs) | â€” |

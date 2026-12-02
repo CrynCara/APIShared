@@ -578,6 +578,62 @@ The consumer owns decoding, state validation, save format and compatibility,
 protection of the paired archive and continued capture of private mutations.
 Plan a rollback to a verified complete prior archive before cutover.
 
+### Share capacity for private Armory stock
+
+`NativeStorageClient.TryRegisterPrivateArmoryCapacity` elects one private Armory
+owner for the process. Choose this when the protected consumer keeps a private
+ledger and needs its rack totals to count against native/shared Armory capacity.
+Use initialized Unity startup in this order.
+
+1. Register the consumer's versioned record and enroll its exact protected
+   participant with `RequiresNativeStorage`. Do this before the first storage
+   registration.
+2. Declare the formerly shared Armory good with `TryRegisterRetirement`.
+3. Call `TryRegisterPrivateArmoryCapacity` with those two handles before any
+   world, archive processing or save. Call outside the engine monitor. Election
+   takes effect for the process lifetime and is limited to one owner. A refused
+   election leaves the retirement capability available.
+
+The provider needs the elected owner's selected capacity to admit Armory
+operations. Qualify the entire consumer startup and checkpoint path before
+electing. An unsupported or passive load can leave Armory capacity unavailable.
+Choose the token preparation that matches the exact origin.
+
+| Origin | Prepare the world token |
+| --- | --- |
+| Matching protected archive | In the elected participant's `Prepared` callback, use `TryPrepareArchive` with the exact receiver, decoded state, saved NativeStorage fingerprint and all positive rack quantities. The original shared archive must already have the retired Armory identity with no stock or outstanding cargo. |
+| Existing single-player map or editor map | In the elected participant's `MapToPlay` or `EditorMap` `Prepared` callback, use `TryPrepareLoadedMap` with the exact `NoRecord` receiver and validated empty detached state. The catalog must be free of the retired identity. |
+| Newly created editor world | On Unity under the engine monitor, use `TryPrepareEditorCreated` with the exact current `EditorCreated` context and validated empty detached state. Each other protected participant acknowledges its own created origin. |
+
+Call `TryPublish` in the completed, managed-ready world while holding the
+actual engine monitor. The mapped and created paths require shared storage to
+be bound, which an ordinary storage observation can establish once pending
+imports are finished. If a loaded map must first admit another owner's exact
+pending legacy import, call the same map token's `TryPublishCapacityOnly`, let
+those owners commit, and then select the detached state with `TryPublish`.
+Early capacity leaves private state unavailable and preserves the pending-import
+barrier. Only that completed map delivery is eligible. A saved game with an
+absent consumer record requires a separate migration, and an existing stocked
+archive must follow the protected retirement workflow.
+
+Keep the selected state immutable on the consumer side. Under the engine
+monitor, `TryReadCurrent` gives the current reference. Prepare a separate
+replacement and pass both references to `TryReplaceCurrent`. For each changed
+rack give its final `NativeStorageArmoryClaim` total, including a zero to remove
+the exact prior identity. Include each slot once. Empty changes allow a
+state-only replacement. The provider validates combined capacity for increases
+and selects the new state and claims together. Repeating `TryPublish` on the
+same current token preserves the latest accepted replacement. Discard retained
+tokens and state references when the load changes.
+
+During protected capture, resolve the selected state through the current
+token and store it with the result of
+`CriticalSaveParticipant.TryReadFrozenNativeStorageFingerprint` in the same
+protected writer. The first successful mapped or newly created selection
+retains a dormant Armory identity so its first protected save can reopen via
+`TryPrepareArchive`. The consumer owns durability, format compatibility,
+private actor/stock consistency and player authorization.
+
 ## Public limits
 
 This is a storage/payment backend. It adds no rack art, food consumption, workshop
@@ -689,7 +745,7 @@ while both origins still identify that load. After selection, the token
 can replace private state and rack claims together. Repeating publication
 keeps the latest accepted state and the next protected save captures it.
 
-Public enrollment remains future work.
+See [private Armory election and publication](#share-capacity-for-private-armory-stock).
 
 Core fixtures execute the production state and codec. After warm-up, 1,000
 unchanged reconciliations with two marked-index reads each allocate zero bytes;

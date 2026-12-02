@@ -1,6 +1,7 @@
 using APIShared;
 using APIShared.Economy;
 using APIShared.Goods;
+using APIShared.Savegames;
 
 namespace ThirdPartyMod
 {
@@ -19,6 +20,13 @@ namespace ThirdPartyMod
         // then publish after the complete load. See docs/NATIVE_STORAGE.md.
         internal static bool RegisterRetirement(ModApiClient client, out NativeStorageRetirement retirement, out string reason) =>
             client.NativeStorage.TryRegisterRetirement("medium-armor", out retirement, out reason);
+
+        // With the exact protected participant enrolled before storage and retirement declared,
+        // finish startup outside the engine monitor. Store the process handle and use the token
+        // preparation that matches the next Prepared or newly created editor world.
+        internal static bool RegisterPrivateArmory(ModApiClient client, NativeStorageRetirement retirement,
+            CriticalSaveParticipant participant, out NativeStorageArmoryCapacity capacity, out string reason) =>
+            client.NativeStorage.TryRegisterPrivateArmoryCapacity(retirement, participant, out capacity, out reason);
 
         // Opt-in observation while already holding the actual engine monitor in a known world.
         // Protected multiplayer reads need no mutation scope. This grants no purchase permission.
