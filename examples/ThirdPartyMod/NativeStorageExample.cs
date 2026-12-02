@@ -13,9 +13,9 @@ namespace ThirdPartyMod
 
         // Alternative to Register for this exact owner/good, never both. Retirement-only
         // startup installs persistence without a placeholder good, capacity hooks or tick.
-        // After the matching SP/editor load, hold the real engine monitor for TryPrepare,
-        // preallocate the qualified private replacement, then TryCommit the retained plan.
-        // The handle changes shared stock only; see docs/NATIVE_STORAGE.md for save/cutover limits.
+        // After the matching SP/editor load, hold the real engine monitor for TryPrepare
+        // and TryCommit. The handle changes shared stock only. Keep private stock passive
+        // pending a generation-checked save and restore path. See docs/NATIVE_STORAGE.md.
         internal static bool RegisterRetirement(ModApiClient client, out NativeStorageRetirement retirement, out string reason) =>
             client.NativeStorage.TryRegisterRetirement("medium-armor", out retirement, out reason);
 

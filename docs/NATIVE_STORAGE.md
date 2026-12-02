@@ -492,8 +492,8 @@ same-named foreign goods and the owner's sibling goods remain separate. Every
 target building must still match its live identity, owner and pool. An unavailable
 validated native reader refuses; declaration does not bypass native validation.
 
-Preallocate and validate the consumer's destination before committing. While
-retaining the engine boundary, call:
+Prepare any private replacement as detached state before committing. Retain
+the engine boundary for the shared retirement call:
 
 ```csharp
 if (retirement.TryPrepare(out NativeStorageRetirementPlan plan, out reason))
@@ -501,11 +501,15 @@ if (retirement.TryPrepare(out NativeStorageRetirementPlan plan, out reason))
     // Preallocate and validate the qualified consumer replacement here.
     if (retirement.TryCommit(plan, out GoodsTransactionStatus status, out reason))
     {
-        // Applied: publish that replacement by nonthrowing assignment.
-        // AlreadyApplied: no additional quantity was retired or granted for private credit.
+        // Applied: the shared debit is complete. Keep private stock passive.
+        // AlreadyApplied: this retry performs no additional debit.
     }
 }
 ```
+
+The registry can revoke the retirement origin after the call returns, while
+the caller still holds the engine monitor. Publish private ownership only
+through a current-generation boundary in the verified save and restore path.
 
 The framework publishes its private ledger debit and physical-row removal together
 after final source/world/publication and save-idle checks. It writes no native

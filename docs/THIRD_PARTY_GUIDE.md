@@ -21,9 +21,9 @@ Legacy import and private-ledger retirement still require a verified consumer mi
 To retire a saved shared good, declare `TryRegisterRetirement` during initialized
 startup instead of registering that exact good as active. Its handle returns an
 immutable per-building plan and commits the framework drain under the actual
-engine monitor in a matching known SP/editor load. Preallocate the private
-replacement before commit and qualify its complete save path; the shared operation
-does not perform that cutover. Follow the [retirement workflow and retained-history limits](NATIVE_STORAGE.md#retire-one-saved-good).
+engine monitor in a matching known SP/editor load. Keep private stock passive
+until the verified save and restore path can publish it in the current source
+generation. Follow the [retirement workflow and retained-history limits](NATIVE_STORAGE.md#retire-one-saved-good).
 
 For a per-building display or withdrawal plan, observe the exact store and call
 the registered good's `TryGetQuantity`; combined virtual occupancy is not that
