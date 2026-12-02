@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Reflection;
+using APIShared;
 using APIShared.Economy;
 using APIShared.Goods;
 using APIShared.Savegames;
@@ -130,9 +131,166 @@ namespace APISharedTests
         }
 
         [TestMethod]
-        [DataRow("a.consumer", false)]
-        [DataRow("z.consumer", true)]
-        public void ProtectedCompanionFingerprintMatchesTheActualCaptureAndOriginalLoad(string owner, bool nativePreparedFirst)
+        public void ProtectedRetirementSavesANewEditorWorldAndRetainsItsOrigin()
+        {
+            using (var fixture = new RuntimeBinding(true, false, protectedStorage: true, activate: false,
+                retirementOnly: true, checkpointAvailable: true))
+            lock (fixture.Gate)
+            {
+                Assert.IsFalse(fixture.Retirement.TryPrepare(out _, out _));
+                byte[] first = SaveRetirementEditorCheckpoint(fixture);
+                NativeStorageState selected = fixture.CurrentState;
+                Assert.AreSame(MissionLifecycleService.NativeWorld, fixture.BoundWorld);
+                CollectionAssert.AreEqual(first, SaveRetirementEditorCheckpoint(fixture));
+                Assert.AreSame(selected, fixture.CurrentState);
+                Assert.IsFalse(fixture.Retirement.TryPrepare(out _, out _), "Created authority only saves.");
+
+                // The metadata changes without a replacement native world. A save must
+                // refuse the revoked token and never mint another for the same session.
+                fixture.Registry.Unload();
+                Assert.ThrowsExactly<InvalidOperationException>(() => SaveRetirementEditorCheckpoint(fixture));
+                Assert.AreSame(selected, fixture.CurrentState);
+            }
+        }
+
+        [TestMethod]
+        public void ProtectedRetirementEditorSaveRecoversOnlyForAnExplicitNewEditorWorld()
+        {
+            using (var fixture = new RuntimeBinding(false, false, protectedStorage: true, activate: false,
+                retirementOnly: true, checkpointAvailable: true))
+            lock (fixture.Gate)
+            {
+                fixture.Begin(APIShared.MissionStartKind.LoadedSave);
+                fixture.Read(new byte[] { 1, 2, 3 }, fixture.Session); fixture.Ready();
+                Assert.IsTrue(fixture.Handle.KeepsLoadedRecord);
+                object blockedWorld = MissionLifecycleService.NativeWorld;
+
+                fixture.Registry.Unload();
+                fixture.Begin(APIShared.MissionStartKind.EditorLoaded); fixture.Ready();
+                Assert.ThrowsExactly<InvalidOperationException>(() => SaveRetirementEditorCheckpoint(fixture));
+                Assert.IsNull(fixture.BoundWorld, "A missing loaded-map callback proves no absence.");
+
+                fixture.Begin(APIShared.MissionStartKind.EditorCreated); fixture.Ready();
+                Assert.AreNotSame(blockedWorld, MissionLifecycleService.NativeWorld);
+                Assert.IsNotNull(SaveRetirementEditorCheckpoint(fixture));
+                Assert.IsFalse(fixture.Handle.KeepsLoadedRecord);
+                Assert.AreEqual(0, fixture.CurrentState.RowCount);
+                Assert.IsFalse(fixture.Retirement.TryPrepare(out _, out _));
+            }
+        }
+
+        private static byte[] SaveRetirementEditorCheckpoint(RuntimeBinding fixture)
+        {
+            var context = new VersionedSaveContext(false, true, "editor.map");
+            using (var frame = fixture.Registry.BeginCriticalWriterFrame(context))
+            {
+                try
+                {
+                    fixture.Runtime.FreezeProductionSave(protectedCapture: true);
+                    frame.CompleteOwnedPreparation(); frame.PrepareOwnedCapture(context); frame.Capture(context);
+                    Assert.IsNull(frame.Failure);
+                    byte[] bytes = fixture.Save(context);
+                    var saved = VersionedSaveRecordCodec.Decode(bytes, 3);
+                    Assert.AreEqual(VersionedSaveRecordCodec.DecodeStatus.Valid, saved.Status);
+                    Assert.AreEqual(3, saved.MinimumReaderVersion);
+                    Assert.IsTrue(saved.Entries.Contains(NativeStorageProductionSave.CriticalMarkerEntry));
+                    Assert.IsTrue(frame.TryGetWrittenCapture(out _, out string reason), reason);
+                    return bytes;
+                }
+                finally { fixture.Runtime.EndProductionSave(); }
+            }
+        }
+
+        [TestMethod]
+        public void OrdinaryRetirementCargoSavesBeforeAnIndependentCriticalFrameAtItsOwnReaderFloor()
+        {
+            const string recordId = "independent-state", marker = "independent-cohort";
+            using (var fixture = new RuntimeBinding(false, true, activate: false, retirementOnly: true,
+                checkpointAvailable: true, configure: binding =>
+                {
+                    var definition = new VersionedSaveDataRegistration("another.owner", recordId, 2, 1,
+                        new[] { "payload", marker }, writer =>
+                        { writer.Write("payload", new byte[] { 17 }); return true; }, _ => { })
+                    {
+                        Scope = VersionedSaveScope.SaveGamesAndMaps, SimulationRelevant = true, Prepared = _ => { }
+                    };
+                    Assert.IsTrue(binding.Registry.TryRegister(definition, out var handle, out string reason), reason);
+                    var options = new CriticalSaveOptions(marker, 2,
+                        (VersionedSaveContext _, ref object ownerState) => true, (_, __) => { })
+                        { RequiresNativeStorage = false };
+                    Assert.IsTrue(binding.Registry.TryEnrollCriticalParticipant("another.owner", handle,
+                        options, out _, out reason), reason);
+                }))
+            lock (fixture.Gate)
+            {
+                var context = new VersionedSaveContext(true, false, "causal.sav");
+                using (fixture.Registry.BeginCriticalWriterFrame(context))
+                    Assert.ThrowsExactly<InvalidOperationException>(() => fixture.Runtime.FreezeProductionSave(false));
+
+                var requirements = new WorkerProductionSaveRequirements(false, false, false, true, true, false);
+                Assert.IsTrue(fixture.Runtime.TryFreezeOrdinaryRetirementBeforeCriticalFrame(requirements));
+                try
+                {
+                    using (var frame = fixture.Registry.BeginCriticalWriterFrame(context))
+                    using (var participants = fixture.Registry.BeginParticipantPreparation(context))
+                    {
+                        Assert.IsTrue(participants.Prepare());
+                        participants.RequireCurrent();
+                        frame.CompleteOwnedPreparation(); frame.PrepareOwnedCapture(context); frame.Capture(context);
+                        Assert.IsNull(frame.Failure);
+                        var independent = VersionedSaveRecordCodec.Decode(fixture.Saves[recordId](context), 2);
+                        Assert.AreEqual(VersionedSaveRecordCodec.DecodeStatus.Valid, independent.Status);
+                        Assert.IsTrue(independent.Entries.Contains(marker));
+                        var ordinary = VersionedSaveRecordCodec.Decode(fixture.Save(context), 2);
+                        Assert.AreEqual(VersionedSaveRecordCodec.DecodeStatus.Valid, ordinary.Status);
+                        Assert.AreEqual(2, ordinary.RecordVersion);
+                        Assert.AreEqual(2, ordinary.MinimumReaderVersion);
+                        Assert.IsFalse(ordinary.Entries.Contains(NativeStorageProductionSave.CriticalMarkerEntry));
+                        Assert.IsTrue(ordinary.Entries.TryGet("ledger", out byte[] ledger));
+                        Assert.IsTrue(ordinary.Entries.TryGet("stores", out byte[] stores));
+                        Assert.IsTrue(NativeStorageState.TryRestore(Array.Empty<NativeStorageGoodRegistration>(),
+                            ledger, stores, out var restored, out string reason), reason);
+                        Assert.IsTrue(restored.HasCargoHistory);
+                        Assert.IsTrue(frame.TryGetWrittenCapture(out _, out reason), reason);
+                    }
+                }
+                finally { fixture.Runtime.EndProductionSave(); }
+            }
+        }
+
+        [TestMethod]
+        public void FailedActiveCapacityStartupKeepsAcceptedRetirementPersistence()
+        {
+            using (var fixture = new RuntimeBinding(false, false, activate: false, retirementOnly: true))
+            lock (fixture.Gate)
+            {
+                var initialize = typeof(NativeStorageRuntime).GetMethod("EnsureInitialized", BindingFlags.Instance | BindingFlags.NonPublic);
+                // Use the actual promotion method with the fixture's unavailable wallet.
+                var arguments = new object[] { null };
+                Assert.IsFalse((bool)initialize.Invoke(fixture.Runtime, arguments));
+                Assert.IsFalse(string.IsNullOrWhiteSpace((string)arguments[0]));
+                Assert.IsFalse(fixture.Runtime.IsCurrentWorldReady);
+
+                fixture.Begin(APIShared.MissionStartKind.LoadedSave);
+                var incoming = State(false, out var good); RetirementStock(incoming, good, 10, 4);
+                fixture.Read(VersionedSaveRecordCodec.Encode(1, 1, Entries(incoming)), fixture.Session);
+                fixture.Ready();
+                Assert.IsFalse(fixture.Handle.KeepsLoadedRecord);
+                Assert.IsFalse(fixture.Runtime.HasUnreadyArchiveSaveDemand);
+                RetirementProbes(fixture, RetirementBuilding);
+                Assert.IsTrue(fixture.Retirement.TryPrepare(out var plan, out string reason), reason);
+                Assert.AreEqual(4, plan.Allocations[0].Quantity);
+                Assert.IsNotNull(fixture.SaveCurrent());
+                Assert.IsFalse(NativeStorageNativeRuntime.IsInstalled);
+            }
+        }
+
+        [TestMethod]
+        [DataRow("a.consumer", false, false)]
+        [DataRow("z.consumer", true, false)]
+        [DataRow("a.consumer", false, true)]
+        public void ProtectedCompanionFingerprintMatchesTheActualCaptureAndOriginalLoad(
+            string owner, bool nativePreparedFirst, bool editorCreated)
         {
             CriticalSaveParticipant participant = null;
             VersionedSaveLoad delivered = null;
@@ -141,7 +299,7 @@ namespace APISharedTests
             int readCallbacks = 0;
             string readReason = null;
             const string id = "fingerprint-consumer";
-            using (var fixture = new RuntimeBinding(false, false, protectedStorage: true, activate: false,
+            using (var fixture = new RuntimeBinding(editorCreated, false, protectedStorage: true, activate: false,
                 retirementOnly: true, checkpointAvailable: true, configure: f =>
                 {
                     var registration = new VersionedSaveDataRegistration(owner, id, 2, 2, new[] { "cohort" },
@@ -171,7 +329,12 @@ namespace APISharedTests
             {
                 Assert.IsFalse(fixture.Runtime.TryReadFrozenNativeStorageFingerprint(participant, out var unavailable, out _));
                 Assert.IsNull(unavailable);
-                var context = new VersionedSaveContext(true, false, "causal.sav");
+                if (editorCreated)
+                {
+                    Assert.IsTrue(fixture.Registry.TryAuthorizeCriticalCreatedWorld(participant.PreparedSource,
+                        MissionLifecycleService.NativeWorld, fixture.Session, out string createdReason), createdReason);
+                }
+                var context = new VersionedSaveContext(!editorCreated, editorCreated, editorCreated ? "editor.map" : "causal.sav");
                 byte[] native, consumer;
                 using (var frame = fixture.Registry.BeginCriticalWriterFrame(context))
                 using (var preparation = fixture.Registry.BeginParticipantPreparation(context))
@@ -182,10 +345,13 @@ namespace APISharedTests
                         Assert.IsTrue(preparation.Prepare(), readReason);
                         Assert.IsNotNull(duringPrepare);
                         frame.CompleteOwnedPreparation(); frame.PrepareOwnedCapture(context); frame.Capture(context);
-                        native = fixture.SaveCurrent();
+                        native = fixture.Save(context);
                         consumer = fixture.Saves[id](context);
                         Assert.IsTrue(frame.TryGetWrittenCapture(out _, out string why), why);
                         var decoded = VersionedSaveRecordCodec.Decode(native, 3);
+                        Assert.AreEqual(VersionedSaveRecordCodec.DecodeStatus.Valid, decoded.Status);
+                        Assert.AreEqual(3, decoded.RecordVersion);
+                        Assert.AreEqual(3, decoded.MinimumReaderVersion);
                         Assert.IsTrue(decoded.Entries.TryGet("ledger", out byte[] ledger));
                         Assert.IsTrue(decoded.Entries.TryGet("stores", out byte[] stores));
                         CollectionAssert.AreEqual(NativeStorageCheckpointFingerprint.Compute(ledger, stores), duringPrepare);

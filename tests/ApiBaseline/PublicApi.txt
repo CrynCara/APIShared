@@ -3964,6 +3964,7 @@ APIShared.Savegames.VersionedSaveWriter | public bool IsMapEditorSave { get; }
 APIShared.Savegames.VersionedSaveWriter | public bool IsSaveFile { get; }
 APIShared.Savegames.VersionedSaveWriter | public int Count { get; }
 APIShared.Savegames.VersionedSaveWriter | public string FilePath { get; }
+APIShared.Savegames.VersionedSaveWriter | public void UseVersion(int recordVersion, int minimumReader)
 APIShared.Savegames.VersionedSaveWriter | public void Write(string name, byte[] data)
 APIShared.ScriptExtenderReplacements.GamePathingManagerAPI | public sealed class APIShared.ScriptExtenderReplacements.GamePathingManagerAPI
 APIShared.ScriptExtenderReplacements.GamePathingManagerAPI | public SHCDESE.Interop.Enums.PathfindingProfile GetUnitTypePathfindingProfile(SHCDESE.Interop.eChimps unitType)

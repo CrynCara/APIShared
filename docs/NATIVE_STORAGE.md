@@ -471,7 +471,8 @@ if (!api.NativeStorage.TryRegisterRetirement("medium-armor",
 The handle and declaration last for the process. An active registration for the
 same owner/good, duplicate declaration or late registration refuses. Retirement-only
 startup registers persistence but installs no capacity hooks or reconciliation
-tick. It does not unregister an existing capacity owner, certify competing private
+tick. A later refusal to start active capacity leaves established retirement
+persistence available. Retirement does not unregister an existing capacity owner, certify competing private
 hooks or supply a live toggle. See the [declarations](../src/Economy/Storage/NativeStorageRetirement.Contracts.cs)
 and the alternative startup helper in the [existing example](../examples/ThirdPartyMod/NativeStorageExample.cs).
 
@@ -483,6 +484,11 @@ associated `NoRecord` or absent target can produce an empty plan without inventi
 a catalog entry, stock or sequence. Unknown, corrupt, too-new or passive records
 refuse. Preparation and refusal do not activate storage or reconcile other owners'
 losses. No preview or abandoned plan authorizes private stock credit.
+
+Protected retirement-only startup can save an explicitly created blank editor world
+under its retained created-world authorization. Retirement mutation still requires
+a matching completed archive. When ordinary cargo storage accompanies an independent
+critical participant, its own checkpoint retains the ordinary reader floor.
 
 `NativeStorageRetirementPlan` exposes `OwnerGuid`, `GoodId`, diagnostic
 `MissionSessionId` and immutable `Allocations`. Each owned value contains

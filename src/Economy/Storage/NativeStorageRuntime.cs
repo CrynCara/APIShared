@@ -144,8 +144,9 @@ namespace APIShared.Economy
         {
             if (ready) { reason = string.Empty; return true; }
             if (retirementStartupFailed) { reason = failure ?? "Retirement persistence startup failed; do not promote a partial source."; return false; }
-            if (attempted) { reason = failure; return false; }
-            attempted = true; retirementOnlyStartup = false;
+            if (attempted) { reason = failure ?? "Native storage capacity startup did not complete."; return false; }
+            // Keep established retirement persistence until active capacity and its tick complete.
+            attempted = true;
             try
             {
                 engine = GoodsWalletNative.Instance.EngineMonitor ?? throw new InvalidOperationException("The wallet/engine boundary is unavailable.");
@@ -160,6 +161,7 @@ namespace APIShared.Economy
                 // fallible startup operation. Tick remains inert until ready=true.
                 if (criticalEnrollmentRequested && !retirementCriticalJoined && !VersionedSaveDataRuntime.TryJoinCriticalWriterCohort(criticalPreparedSource, NativeStorageProductionSave.CriticalMarkerEntry, 3, out reason))
                     throw new InvalidOperationException(reason);
+                retirementOnlyStartup = false;
                 ready = true; reason = string.Empty; return true;
             }
             catch (Exception error)
