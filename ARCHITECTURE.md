@@ -4,6 +4,29 @@ APIShared is one process-wide BepInEx service library. Assembly identity `APISha
 and plugin GUID `APIShared_Serp` are stable. Its public entry point binds a caller's
 GUID without installing hooks or reserving a capability.
 
+## Purpose
+
+APIShared is a shared foundation for independently developed mods. It gives mods
+reusable access to the game and coordinates changes at places where several mods
+may interact. It builds on the Script Extender's existing APIs and events.
+
+- **General game APIs** expose typed facts and relationships, such as a
+  building's type and owner or the object occupying a tile. A consumer that
+  needs to identify hovels compares the returned building type with the
+  corresponding enum value.
+- **Shared helpers** combine queries or calculations when multiple mods would
+  otherwise repeat substantial or error-prone logic. A helper could resolve a
+  stockpile connection tile to its registered structure or find the distinct
+  buildings within a distance of a tile. Each result can serve different features.
+- **Shared hooks and coordination** give overlapping integrations one hook
+  owner and documented rules for callback order, conflicting writes and failure
+  handling. Shared registration, ownership and compatibility mechanisms help
+  independently developed mods work together across game and dependency updates.
+
+Consumers decide which objects qualify for their feature, when it is active and
+what happens with the result. A helper that needs a policy can offer a documented
+default for common cases and let the caller supply a different rule.
+
 ## Responsibilities
 
 `Economy/Storage` owns registered virtual stock in exact native Armory/Granary

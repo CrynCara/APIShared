@@ -104,6 +104,7 @@ namespace APIShared
                 new NativeInitializationStep("Vanilla AutoTrade option", () => Economy.AutoTrade.Initialize(context, hash, RuntimeLogger)),
                 new NativeInitializationStep("map filename policy", () => Maps.MapLoadPolicy.Initialize(hash, RuntimeLogger)),
                 new NativeInitializationStep("typed construction costs", () => Buildings.ConstructionCosts.Initialize(context.ModuleHandle, context.Memory, hash, RuntimeLogger)),
+                new NativeInitializationStep("effective placement arguments", () => Buildings.PlacementValidationRuntime.Initialize(RuntimeLogger)),
                 new NativeInitializationStep("AI building access exemptions", () =>
                 {
                     Buildings.AiBuildingAccessNativeRuntime.Initialize(context, hash, RuntimeLogger);

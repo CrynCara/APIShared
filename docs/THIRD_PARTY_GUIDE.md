@@ -2048,6 +2048,20 @@ and Unity-thread-only. The [tooltip guide](TOOLTIPS.md) defines targets, semanti
 placements, ordering, inactive contexts, lifetime and migration. The
 [standalone example](../examples/ThirdPartyMod/TooltipExample.cs) demonstrates both paths.
 
+## Reading effective placement arguments
+
+Script Extender placement and adjacency Post notifications carry the original inputs.
+To observe the arguments that Pre subscribers actually supplied, read
+`APIShared.Buildings.PlacementValidation.TryGetPlacement` or `TryGetAdjacency` inside
+the corresponding Extender Post callback, passing the event argument received there.
+During the original placement validator, a nested adjacency callback can also use
+`TryGetActivePlacement` to read the innermost placement call's effective arguments.
+
+The methods return a value copy scoped to that call and thread. Treat a false
+return as unavailable, including for a changed Extender implementation. Extender
+event arguments may be reused after delivery, so keep the snapshot if you need to
+record the values. The effective inputs do not establish that a building spawned.
+
 ## Building tooltip text
 
 APIShared 0.9.0 provides `APIShared.Presentation.BuildingTooltipPresentation`.

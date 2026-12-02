@@ -436,8 +436,24 @@ APIShared.Buildings.BuildingActions | public static bool TryExecute(APIShared.Bu
 APIShared.Buildings.BuildingActions | public static bool TryGetActionByKey(int key, out string ownerGuid, out string actionId)
 APIShared.Buildings.BuildingActions | public static bool TryRegister(APIShared.Buildings.BuildingActionOptions options, out string reason)
 APIShared.Buildings.BuildingActions | public static int GetActionKey(string ownerGuid, string actionId)
+APIShared.Buildings.BuildingAdjacencySnapshot | public struct APIShared.Buildings.BuildingAdjacencySnapshot
+APIShared.Buildings.BuildingAdjacencySnapshot | public SHCDESE.Interop.eStructs Building { get; }
+APIShared.Buildings.BuildingAdjacencySnapshot | public bool SkipOriginalFunction { get; }
+APIShared.Buildings.BuildingAdjacencySnapshot | public int PlayerId { get; }
+APIShared.Buildings.BuildingAdjacencySnapshot | public int PotentialRange { get; }
+APIShared.Buildings.BuildingAdjacencySnapshot | public int TileX { get; }
+APIShared.Buildings.BuildingAdjacencySnapshot | public int TileY { get; }
 APIShared.Buildings.BuildingGeometry | public static class APIShared.Buildings.BuildingGeometry
 APIShared.Buildings.BuildingGeometry | public static bool TryGetSquareFootprintCenter(int beginX, int beginY, int gridSize, out int centerX, out int centerY)
+APIShared.Buildings.BuildingPlacementSnapshot | public struct APIShared.Buildings.BuildingPlacementSnapshot
+APIShared.Buildings.BuildingPlacementSnapshot | public SHCDESE.Interop.eMappers Mappers { get; }
+APIShared.Buildings.BuildingPlacementSnapshot | public bool CustomValidationRules { get; }
+APIShared.Buildings.BuildingPlacementSnapshot | public bool ForceBlockPlacementState { get; }
+APIShared.Buildings.BuildingPlacementSnapshot | public byte Unknown2 { get; }
+APIShared.Buildings.BuildingPlacementSnapshot | public int PlayerId { get; }
+APIShared.Buildings.BuildingPlacementSnapshot | public int TileX { get; }
+APIShared.Buildings.BuildingPlacementSnapshot | public int TileY { get; }
+APIShared.Buildings.BuildingPlacementSnapshot | public int Unknown1 { get; }
 APIShared.Buildings.BuildingStateRegistration | public sealed class APIShared.Buildings.BuildingStateRegistration
 APIShared.Buildings.BuildingStateRegistration | public .ctor(string ownerGuid, string registrationId, string saveDataIdentifier, System.Collections.Generic.IEnumerable<SHCDESE.Interop.eStructs> buildingTypes, System.Collections.Generic.IEnumerable<APIShared.Buildings.BuildingStateValue> values)
 APIShared.Buildings.BuildingStateRegistration | public System.Collections.Generic.IReadOnlyList<APIShared.Buildings.BuildingStateValue> Values { get; }
@@ -589,6 +605,10 @@ APIShared.Buildings.HumanConstructionCostRegistration | public void SetCosts(API
 APIShared.Buildings.HumanConstructionCosts | public static class APIShared.Buildings.HumanConstructionCosts
 APIShared.Buildings.HumanConstructionCosts | public static bool TryGetEffectiveCosts(APIShared.Buildings.ConstructionCostTarget target, int playerId, out System.Collections.Generic.IReadOnlyDictionary<SHCDESE.Interop.eGoods, int> values)
 APIShared.Buildings.HumanConstructionCosts | public static bool TryRegister(string ownerGuid, string registrationId, string saveDataIdentifier, out APIShared.Buildings.HumanConstructionCostRegistration registration, out string reason)
+APIShared.Buildings.PlacementValidation | public static class APIShared.Buildings.PlacementValidation
+APIShared.Buildings.PlacementValidation | public static bool TryGetActivePlacement(out APIShared.Buildings.BuildingPlacementSnapshot snapshot)
+APIShared.Buildings.PlacementValidation | public static bool TryGetAdjacency(SHCDESE.EventAPI.Buildings.IsGameBuildingAdjacentToOtherEventArgs post, out APIShared.Buildings.BuildingAdjacencySnapshot snapshot)
+APIShared.Buildings.PlacementValidation | public static bool TryGetPlacement(SHCDESE.EventAPI.Buildings.BuildingPlacementValidationEventArgs post, out APIShared.Buildings.BuildingPlacementSnapshot snapshot)
 APIShared.Buildings.QuarryPilePlacement | public static class APIShared.Buildings.QuarryPilePlacement
 APIShared.Buildings.QuarryPilePlacement | public static bool InitialSearchAvailable { get; }
 APIShared.Buildings.QuarryPilePlacement | public static bool RelocationAvailable { get; }
