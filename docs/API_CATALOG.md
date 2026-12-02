@@ -18,6 +18,8 @@ nested orders. See [unit-move ownership, origin, lifetime and result contracts](
 editor terrain, moat work and demolition observations, consumer-private invocation
 receipts, outer batches and world generations. See [source, thread, lifetime and
 caller-boundary contracts](WORLD_MUTATIONS.md).
+For terminal building and opt-in unit removal, the completion can carry the
+exact cleared actor's copied identity. [Removal receipt contract](WORLD_MUTATIONS.md#invocation-and-outer-batch)
 
 ## Native pooled storage
 

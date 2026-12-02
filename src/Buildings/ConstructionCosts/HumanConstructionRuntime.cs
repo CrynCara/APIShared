@@ -28,6 +28,7 @@ namespace APIShared.Buildings
         private static bool ready;
         internal static bool HasBuildOriginalBoundary { get; private set; }
         internal static bool HasRemovalOriginalBoundary { get; private set; }
+        internal static bool HasUnitRemovalOriginalBoundary { get; private set; }
         [ThreadStatic] private static BuildFrame building;
         [ThreadStatic] private static RefundFrame refund;
         [ThreadStatic] private static DemolitionFrame demolition;
@@ -71,6 +72,7 @@ namespace APIShared.Buildings
                     BuildingRemovalNativeContracts.ExtenderAdapter.ReleaseBuildingSlotDelegateName, Operation.ReleaseBuildingSlot);
                 HasRemovalOriginalBoundary = true;
                 Install(assembly, "BulkUnitDetours", "c_game_unit_delete_hook_impl", "c_game_unit_delete_hook_delegate", Operation.RetireUnit);
+                HasUnitRemovalOriginalBoundary = true;
                 Install(assembly, "BulkPlayerDetours", "c_game_player_add_resources_hook_impl", "c_game_player_add_resources_delegate", Operation.AddResource);
                 InitializeDecorationRemoval(context, hash, logger);
                 InitializeDisband(context, hash, logger);
@@ -139,10 +141,13 @@ namespace APIShared.Buildings
                 lock (this)
                 {
                     if (ReferenceEquals(original, prior)) return replacement;
-                    Delegate effectiveOriginal = operation == Operation.Build
-                        ? WorldMutations.WorldMutationRuntime.WrapOriginal(original, type, WorldMutations.WorldMutationSource.BuildStructure) :
-                        operation == Operation.ReleaseBuildingSlot
-                        ? WorldMutations.WorldMutationRuntime.WrapOriginal(original, type, WorldMutations.WorldMutationSource.BuildingRemoval) : original;
+                    Delegate effectiveOriginal = operation switch
+                    {
+                        Operation.Build => WorldMutations.WorldMutationRuntime.WrapOriginal(original, type, WorldMutations.WorldMutationSource.BuildStructure),
+                        Operation.ReleaseBuildingSlot => WorldMutations.WorldMutationRuntime.WrapOriginal(original, type, WorldMutations.WorldMutationSource.BuildingRemoval),
+                        Operation.RetireUnit => WorldMutations.WorldMutationRuntime.WrapOriginal(original, type, WorldMutations.WorldMutationSource.UnitRemoval),
+                        _ => original
+                    };
                     var invoke = type.GetMethod("Invoke");
                     var parameters = invoke.GetParameters().Select(p => Expression.Parameter(p.ParameterType, p.Name)).ToArray();
                     Expression interested = Expression.Call(typeof(HumanConstructionRuntime), nameof(Interested), null, Expression.Constant(operation));

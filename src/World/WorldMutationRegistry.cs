@@ -11,6 +11,8 @@ namespace APIShared.WorldMutations
         internal WorldMutationWorld(long session, object identity) { Session = session; NativeIdentity = identity; }
     }
 
+    internal delegate bool WorldMutationActorReader(WorldMutationContext context, out WorldMutationRemovedActor actor);
+
     // Process-owned registry. All game identity access is injected through one immutable native-world snapshot.
     // The same implementation is exercised without loading or calling the native game in offline tests.
     internal sealed class WorldMutationRegistry
@@ -28,6 +30,8 @@ namespace APIShared.WorldMutations
             internal long Id, Session, Generation;
             internal int Depth;
             internal bool Failed, WrapperFailed;
+            internal bool SuspendsUnitInvocation;
+            internal long SuspendedUnitInvocation;
             internal Batch Previous;
             internal Registration[] Registrations;
             internal WorldMutationBatchCompletion Completion;
@@ -65,7 +69,7 @@ namespace APIShared.WorldMutations
             Func<bool> enabled, int order, out string reason)
         {
             if (string.IsNullOrWhiteSpace(owner) || string.IsNullOrWhiteSpace(id) || observer == null ||
-                sources == WorldMutationSource.None || (sources & ~WorldMutationSource.All) != 0)
+                sources == WorldMutationSource.None || (sources & ~(WorldMutationSource.All | WorldMutationSource.UnitRemoval)) != 0)
             { reason = "A nonempty owner/ID, observer and declared source mask are required."; return false; }
             lock (sync)
             {
@@ -97,9 +101,9 @@ namespace APIShared.WorldMutations
                 if ((registration.Sources & sources) != 0 && Enabled(registration)) return true;
             return false;
         }
-        private bool HasAnyDemand()
+        private bool HasAnyLegacyDemand()
         {
-            var sources = AvailableSources;
+            var sources = AvailableSources & WorldMutationSource.All;
             foreach (var registration in Volatile.Read(ref registrations))
                 if ((registration.Sources & sources) != 0 && Enabled(registration)) return true;
             return false;
@@ -132,17 +136,23 @@ namespace APIShared.WorldMutations
         internal long EnterBatch(WorldMutationSource source)
         {
             // No TLS dictionary, context, closure or buffer allocation without active demand.
-            if (!HasAnyDemand()) return 0;
+            if (source == WorldMutationSource.UnitRemoval ? !HasDemand(source) : !HasAnyLegacyDemand()) return 0;
             TryGetWorld(out long currentSession, out long currentGeneration);
             var thread = Thread();
             var batch = thread.Batch;
-            if (batch != null && batch.Session == currentSession && batch.Generation == currentGeneration)
+            // Unit-only observation must not change the boundary, ordering or parent IDs of
+            // pre-existing legacy observers when native unit removal invokes a legacy wrapper.
+            bool splitLegacy = batch?.Completion.BoundarySource == WorldMutationSource.UnitRemoval &&
+                source != WorldMutationSource.UnitRemoval;
+            if (!splitLegacy && batch != null && batch.Session == currentSession && batch.Generation == currentGeneration)
             { batch.Depth++; return batch.Id; }
             batch = new Batch { Id = Interlocked.Increment(ref sequence), Session = currentSession,
                 Generation = currentGeneration, Depth = 1, Previous = batch,
+                SuspendsUnitInvocation = splitLegacy, SuspendedUnitInvocation = splitLegacy ? thread.Invocation : 0,
                 Registrations = Volatile.Read(ref registrations) };
             batch.Completion = new WorldMutationBatchCompletion(batch.Id, currentSession, currentGeneration, source);
             thread.Batch = batch;
+            if (splitLegacy) thread.Invocation = 0;
             return batch.Id;
         }
         internal void LeaveBatch(long token, bool returnedNormally)
@@ -154,11 +164,15 @@ namespace APIShared.WorldMutations
             if (!returnedNormally) batch.WrapperFailed = true;
             if (--batch.Depth != 0) return;
             thread.Batch = batch.Previous;
+            if (batch.SuspendsUnitInvocation) thread.Invocation = batch.SuspendedUnitInvocation;
             bool current = TryGetWorld(out long currentSession, out long currentGeneration) &&
                 currentSession == batch.Session && currentGeneration == batch.Generation;
             batch.Completion.Set(returnedNormally && !batch.Failed && !batch.WrapperFailed, batch.Failed, current);
             foreach (var registration in batch.Registrations)
             {
+                // A top-level unit-only batch is delivered only to observers that opted in.
+                if (batch.Completion.BoundarySource == WorldMutationSource.UnitRemoval &&
+                    (registration.Sources & WorldMutationSource.UnitRemoval) == 0) continue;
                 // Batch membership is snapshotted. Disabled registrations receive no new publications.
                 if (!Enabled(registration)) continue;
                 try { registration.Observer.OnBatchCompleted(batch.Completion); }
@@ -188,6 +202,31 @@ namespace APIShared.WorldMutations
             }
             return state;
         }
+        private bool IsCurrent(WorldMutationContext context) =>
+            TryGetWorld(out long currentSession, out long currentGeneration) &&
+            currentSession == context.SessionId && currentGeneration == context.WorldGeneration;
+
+        // Called after all observer begins and directly before Original. Never treat an unavailable
+        // row as an empty row. The second world read also covers invalidation inside the reader.
+        internal WorldMutationRemovedActor CaptureActorBeforeOriginal(Invocation state, WorldMutationActorReader read)
+        {
+            if (state == null || state.Active.Count == 0 ||
+                (state.Context.Source != WorldMutationSource.BuildingRemoval && state.Context.Source != WorldMutationSource.UnitRemoval) ||
+                state.Context.ObjectId <= 0 || !IsCurrent(state.Context) ||
+                !read(state.Context, out var before) || before.GlobalId == 0 ||
+                before.ObjectId != state.Context.ObjectId || !IsCurrent(state.Context)) return default;
+            return before;
+        }
+
+        // Called immediately after normal Original return and before any receipt or public Post.
+        internal void ConfirmActorAfterOriginal(Invocation state, WorldMutationRemovedActor before, WorldMutationActorReader read)
+        {
+            if (before.GlobalId == 0 || before.ObjectId != state.Context.ObjectId ||
+                !IsCurrent(state.Context) || !read(state.Context, out var after) ||
+                after.ObjectId != before.ObjectId || after.GlobalId != 0 || !IsCurrent(state.Context)) return;
+            state.Completion.SetRemovedActor(before);
+        }
+
         internal void Complete(Invocation state, bool originalInvoked, bool originalReturned, long result, Exception error)
         {
             if (state == null) return;
