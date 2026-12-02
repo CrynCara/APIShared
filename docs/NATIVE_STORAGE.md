@@ -642,8 +642,11 @@ with the selected state. Empty and populated typed Armory claims require a retir
 Armory target in both the original saved catalog and the current bound catalog.
 Generic private restoration remains available for retired Granary targets.
 NativeStorage rechecks the archive generation and world for elected capacity reads
-and prepared commits. This internal provider work
-prepares startup registration and consumer-owned rack updates.
+and prepared commits. During Unity startup, a protected retirement owner can prepare
+the existing native capacity hooks and reconciliation tick. The final registry lease
+validates the exact participant and source before publishing the internal owner.
+Failed or interrupted preparation leaves retirement and checkpoint capture available.
+Consumer rack updates and public startup enrollment are future work.
 
 Core fixtures execute the production state and codec. After warm-up, 1,000
 unchanged reconciliations with two marked-index reads each allocate zero bytes;

@@ -1,5 +1,6 @@
 using System;
 using System.Threading;
+using APIShared.Internal;
 using APIShared.Savegames;
 
 namespace APIShared.Economy
@@ -7,10 +8,13 @@ namespace APIShared.Economy
     internal sealed unsafe partial class NativeStorageRuntime
     {
         private PrivateArmoryCapacityOwner privateArmoryCapacityOwner;
+        // Only initialized Unity startup changes this reservation. It prevents
+        // reentrant startup from registering the permanent capacity tick twice.
+        private bool privateArmoryStartupInProgress;
 
         // Election is process-lifetime metadata. The actual world claim still lives
-        // in the one protected PR149 selection table.
-        private sealed class PrivateArmoryCapacityOwner
+        // in the one protected retirement selection table.
+        internal sealed class PrivateArmoryCapacityOwner
         {
             internal readonly NativeStorageRetirement Retirement;
             internal readonly CriticalSaveParticipant Participant;
@@ -19,37 +23,135 @@ namespace APIShared.Economy
             internal PrivateArmoryCapacityOwner(NativeStorageRetirement retirement,
                 CriticalSaveParticipant participant, VersionedSavePreparedSource nativeSource)
             { Retirement = retirement; Participant = participant; NativeSource = nativeSource; }
+
+            // Prepared can run ahead of native activation. The exact elected binding
+            // scopes staging and the registry verifies the original delivery.
+            internal bool TryStageRestore<TState>(VersionedSaveLoad load, byte[] fingerprint, TState state,
+                ReadOnlySpan<NativeStoragePrivateArmoryOccupancy.Claim> claims,
+                out NativeStoragePrivateRestore<TState> restore, out string reason) where TState : class
+            {
+                var runtime = Retirement.Runtime;
+                if (!ReferenceEquals(this, Volatile.Read(ref runtime.privateArmoryCapacityOwner)))
+                { restore = null; reason = "The exact elected Armory capacity owner is required."; return false; }
+                return runtime.TryStagePrivateArmoryRestore(Retirement, Participant, load, fingerprint, state,
+                    claims, out restore, out reason);
+            }
+
+            internal bool TryPublishArchivedAbsence(out string reason) =>
+                Retirement.Runtime.TryPublishEmptyPrivateArmoryCapacity(this, out reason);
         }
 
-        // Startup composition only, under the actual engine gate. Election by
-        // itself does not install the NativeStorage cohort or register a good.
-        // This private entry awaits a complete capacity transaction/consumer owner.
+        private static bool IsPrivateArmoryStartupReady() =>
+            UnityMainThreadDispatch.IsMainThread && ApiSharedRuntime.ProcessInstance.State == NativeApiState.Ready &&
+            GoodsWalletNative.Instance.IsReady;
+
+        // Start from an existing protected retirement declaration during initialized
+        // Unity startup. Own the engine boundary here so native setup can run outside
+        // it and outside the save registry. Only the final lease changes authority.
+        internal bool TryRegisterPrivateArmoryCapacity(NativeStorageRetirement retirement,
+            CriticalSaveParticipant participant, out PrivateArmoryCapacityOwner owner, out string reason)
+        {
+            owner = null;
+            var gate = engine;
+            if (!privateArmoryStartupReady() || gate == null || Monitor.IsEntered(gate))
+            { reason = "Register private Armory capacity during initialized Unity startup outside the engine monitor."; return false; }
+
+            PrivateArmoryCapacityOwner candidate;
+            lock (gate)
+            {
+                if (privateArmoryStartupInProgress)
+                { reason = "Private Armory capacity startup is already in progress."; return false; }
+                if (!TryCreatePrivateArmoryOwner(retirement, participant, out candidate, out reason)) return false;
+                if (ready) return TryPublishPrivateArmoryOwner(candidate, false, out owner, out reason);
+
+                // Validate the same startup boundary before any permanent setup.
+                // The lease is released because setup can call another publisher.
+                if (!candidate.NativeSource.Registry.TryAcquirePrivateArmoryElection(participant,
+                    candidate.NativeSource, out var preflight, out reason)) return false;
+                preflight.Dispose();
+                privateArmoryStartupInProgress = true;
+            }
+
+            try
+            {
+                if (!TryPreparePrivateArmoryCapacity(out reason)) return false;
+                lock (gate)
+                    return TryPublishPrivateArmoryOwner(candidate, true, out owner, out reason);
+            }
+            finally
+            {
+                lock (gate) privateArmoryStartupInProgress = false;
+            }
+        }
+
+        private bool TryPreparePrivateArmoryCapacity(out string reason)
+        {
+            // Preparation may leave a permanent installation or registered tick.
+            // Their dispatch remains dormant while the retirement-only owner is live.
+            try { return EnsureCapacityInstallation(out reason) && EnsureCapacityTick(out reason); }
+            catch (Exception error) { reason = error.Message; return false; }
+        }
+
+        // Existing managed callers supply the engine boundary and simulate activation
+        // themselves. Keep the metadata-only entrance on the same election path.
         internal bool TryElectPrivateArmoryCapacity(NativeStorageRetirement retirement,
             CriticalSaveParticipant participant, out string reason)
         {
+            if (privateArmoryStartupInProgress)
+            { reason = "Private Armory capacity startup is already in progress."; return false; }
+            return TryCreatePrivateArmoryOwner(retirement, participant, out var candidate, out reason) &&
+                TryPublishPrivateArmoryOwner(candidate, false, out _, out reason);
+        }
+
+        private bool TryCreatePrivateArmoryOwner(NativeStorageRetirement retirement, CriticalSaveParticipant participant,
+            out PrivateArmoryCapacityOwner owner, out string reason)
+        {
+            owner = null;
             var nativeSource = criticalPreparedSource;
             if (!OwnsRetirement(retirement) || !HasCriticalWriterEnrollment || nativeSource == null ||
                 participant == null || !participant.RequiresNativeStorage ||
                 !ReferenceEquals(participant.Registry, nativeSource.Registry) ||
                 !StringComparer.Ordinal.Equals(participant.OwnerGuid, retirement.OwnerGuid) ||
-                MissionLifecycleService.NativeWorld != null || MissionLifecycleService.ActiveContext != null)
+                !PrivateArmoryStartupWindowOpen)
             { reason = "Elect an exact joined retirement participant before the first native world."; return false; }
+            if (Volatile.Read(ref privateArmoryCapacityOwner) != null)
+            { reason = "Private Armory capacity already has a process owner."; return false; }
+            owner = new PrivateArmoryCapacityOwner(retirement, participant, nativeSource);
+            reason = string.Empty;
+            return true;
+        }
+
+        private static bool PrivateArmoryStartupWindowOpen =>
+            MissionLifecycleService.NativeWorld == null && MissionLifecycleService.ActiveContext == null;
+
+        private bool TryPublishPrivateArmoryOwner(PrivateArmoryCapacityOwner candidate, bool promote,
+            out PrivateArmoryCapacityOwner owner, out string reason)
+        {
+            owner = null;
+            if (!OwnsRetirement(candidate.Retirement) || !ReferenceEquals(candidate.NativeSource, criticalPreparedSource) ||
+                !HasCriticalWriterEnrollment || (promote && (!RetirementPersistenceReady || !nativeCapacityInstalled || !capacityTickRegistered)))
+            { reason = "The prepared private Armory owner or its startup state changed."; return false; }
 
             lock (importSync)
             {
-                var current = privateArmoryCapacityOwner;
-                if (current != null)
+                if (privateArmoryCapacityOwner != null)
                 { reason = "Private Armory capacity already has a process owner."; return false; }
-                var candidate = new PrivateArmoryCapacityOwner(retirement, participant, nativeSource);
-                if (!nativeSource.Registry.TryAcquirePrivateArmoryElection(participant, nativeSource,
+                if (!candidate.NativeSource.Registry.TryAcquirePrivateArmoryElection(candidate.Participant, candidate.NativeSource,
                     out var lease, out reason)) return false;
                 using (lease)
                 {
-                    if (MissionLifecycleService.NativeWorld != null || MissionLifecycleService.ActiveContext != null)
+                    if (!PrivateArmoryStartupWindowOpen)
                     { reason = "The native world started during private Armory election."; return false; }
                     Volatile.Write(ref privateArmoryCapacityOwner, candidate);
+                    if (promote)
+                    {
+                        attempted = true;
+                        retirementOnlyStartup = false;
+                        ready = true;
+                    }
                 }
                 PublishCapacityDemand(true);
+                owner = candidate;
             }
             reason = string.Empty;
             return true;
@@ -58,10 +160,13 @@ namespace APIShared.Economy
         // An authenticated archive NoRecord is different from an unselected token,
         // a missing delivery or a refused source. A blank editor created-world
         // has a different origin and is not inferred from a missing archive here.
-        internal bool TryPublishEmptyPrivateArmoryCapacity(out string reason)
+        internal bool TryPublishEmptyPrivateArmoryCapacity(out string reason) =>
+            TryPublishEmptyPrivateArmoryCapacity(Volatile.Read(ref privateArmoryCapacityOwner), out reason);
+
+        private bool TryPublishEmptyPrivateArmoryCapacity(PrivateArmoryCapacityOwner owner, out string reason)
         {
-            var owner = Volatile.Read(ref privateArmoryCapacityOwner);
-            if (owner == null || !OwnsRetirement(owner.Retirement))
+            if (owner == null || !ReferenceEquals(owner, Volatile.Read(ref privateArmoryCapacityOwner)) ||
+                !OwnsRetirement(owner.Retirement))
             { reason = "The elected Armory source and actual engine monitor are required."; return false; }
 
             lock (importSync)

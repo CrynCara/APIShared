@@ -19,6 +19,7 @@ namespace APIShared.Savegames
                 if (generation != 0 || windowOpen || criticalCreatedWorldStarted || sourceSaveAttempted ||
                     member == null || storage == null || member.CriticalSource?.WriterCohortJoined != true ||
                     !ReferenceEquals(member.CriticalSource, participant.CriticalSource) ||
+                    !ReferenceEquals(member.Handle, participant.Handle) || !IsRegisteredPrivateArmoryParticipant(participant) ||
                     nativeStorageCriticalSource == null || !ReferenceEquals(storage.CriticalSource, nativeStorageCriticalSource))
                 { reason = "The exact joined critical participant and NativeStorage startup source are required."; return false; }
                 prepared.Acquired();
@@ -27,6 +28,15 @@ namespace APIShared.Savegames
                 return true;
             }
             finally { if (lease == null) Monitor.Exit(sync); }
+        }
+
+        // Cold startup only, under the registry lease. Matching metadata does not
+        // confer the identity of the participant returned by enrollment.
+        private bool IsRegisteredPrivateArmoryParticipant(CriticalSaveParticipant participant)
+        {
+            foreach (var enrolled in criticalParticipants)
+                if (ReferenceEquals(enrolled.Participant, participant)) return true;
+            return false;
         }
 
         internal bool TryReadPrivateArmoryArchiveAbsence(VersionedSavePreparedSource source,
