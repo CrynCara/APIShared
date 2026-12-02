@@ -203,7 +203,8 @@ namespace APISharedTests
 
             internal RuntimeBinding(bool editorCreated, bool cargo = true, bool protectedStorage = false,
                 Action<RuntimeBinding> configure = null, bool activate = true, Action<bool> demandSink = null, bool retirementOnly = false, Action<NativeStorageState, CustomGoodId> seedStock = null, bool checkpointAvailable = false,
-                ArmoryStartupEffects armoryStartup = null, StoragePool goodPool = StoragePool.Granary)
+                ArmoryStartupEffects armoryStartup = null, StoragePool goodPool = StoragePool.Granary,
+                bool markManagedReady = true)
             {
                 // Demand updates would write native fixture memory if a process-wide cohort
                 // existed. Preserve it; do not clear/replace it to make this fixture run.
@@ -307,7 +308,7 @@ namespace APISharedTests
                         else if (!editorCreated) Read(VersionedSaveRecordCodec.Encode(2, 2, Entries(stock)), Session);
                         if (activate) Assert.IsTrue(Runtime.TryGetStock(Good, 1, out _, out reason), reason);
                     }
-                    Ready();
+                    if (markManagedReady) Ready();
                 }
                 catch
                 {

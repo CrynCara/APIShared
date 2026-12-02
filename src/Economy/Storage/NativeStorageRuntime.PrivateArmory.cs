@@ -40,6 +40,12 @@ namespace APIShared.Economy
             internal bool TryPublishArchivedAbsence(out string reason) =>
                 Retirement.Runtime.TryPublishEmptyPrivateArmoryCapacity(this, out reason);
 
+            // Acknowledge the explicit editor-created context on Unity with the
+            // engine held. Supply an owner-validated detached empty initial state.
+            internal bool TryPrepareEditorCreated<TState>(MissionContext context, TState emptyState,
+                out PrivateArmoryEditorCreated<TState> token, out string reason) where TState : class =>
+                Retirement.Runtime.TryPreparePrivateArmoryEditorCreated(this, context, emptyState, out token, out reason);
+
             // Call with the actual engine monitor in the current paired archive
             // world. Prepare replacementState separately from the selected object.
             // Its changed rack totals must match changes, including zero removals.
@@ -128,6 +134,7 @@ namespace APIShared.Economy
             { reason = "Elect an exact joined retirement participant before the first native world."; return false; }
             if (Volatile.Read(ref privateArmoryCapacityOwner) != null)
             { reason = "Private Armory capacity already has a process owner."; return false; }
+            if (!TryRequirePrivateArmoryCatalogSlot(out reason)) return false;
             owner = new PrivateArmoryCapacityOwner(retirement, participant, nativeSource);
             reason = string.Empty;
             return true;
@@ -135,6 +142,28 @@ namespace APIShared.Economy
 
         private static bool PrivateArmoryStartupWindowOpen =>
             MissionLifecycleService.NativeWorld == null && MissionLifecycleService.ActiveContext == null;
+
+        // These checks run under the engine monitor. The pending election reserves its
+        // dormant editor-checkpoint entry until setup either publishes or unwinds.
+        private bool TryRequirePrivateArmoryCatalogSlot(out string reason)
+        {
+            if (definitions.Count >= NativeStorageState.MaximumGoods)
+            { reason = "Private Armory requires one free storage catalog entry for editor checkpoints."; return false; }
+            reason = string.Empty;
+            return true;
+        }
+
+        private bool TryAdmitActiveStorageCatalogSlot(out string reason)
+        {
+            bool reserved = privateArmoryStartupInProgress || privateArmoryCapacityOwner != null;
+            if (definitions.Count >= NativeStorageState.MaximumGoods - (reserved ? 1 : 0))
+            {
+                reason = reserved ? "Private Armory reserves the final entry in the storage catalog." : "The storage catalog is full.";
+                return false;
+            }
+            reason = string.Empty;
+            return true;
+        }
 
         private bool TryPublishPrivateArmoryOwner(PrivateArmoryCapacityOwner candidate, bool promote,
             out PrivateArmoryCapacityOwner owner, out string reason)
@@ -148,6 +177,7 @@ namespace APIShared.Economy
             {
                 if (privateArmoryCapacityOwner != null)
                 { reason = "Private Armory capacity already has a process owner."; return false; }
+                if (!TryRequirePrivateArmoryCatalogSlot(out reason)) return false;
                 if (!candidate.NativeSource.Registry.TryAcquirePrivateArmoryElection(candidate.Participant, candidate.NativeSource,
                     out var lease, out reason)) return false;
                 using (lease)
@@ -254,7 +284,7 @@ namespace APIShared.Economy
 
             var selection = Volatile.Read(ref privateRestoreSet);
             if (selection == null || !selection.Selections.TryGetValue(owner.Retirement, out var current) ||
-                current.ArmoryClaims == null || !ReferenceEquals(current.ConsumerOrigin.Source, owner.Participant.PreparedSource) ||
+                current.ArmoryClaims == null || !ReferenceEquals(current.ConsumerSource, owner.Participant.PreparedSource) ||
                 !IsCurrentPrivateRestoreSelection(selection, current, owner.NativeSource, stagedSession, world) ||
                 !NativeStoragePrivateArmoryOccupancy.TryQuote(probe, occupied, current.ArmoryClaims.Index, out var quote))
             { occupied = 0; return false; }

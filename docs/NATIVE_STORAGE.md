@@ -656,8 +656,17 @@ transaction also blocks the update until that transaction ends.
 
 Previously returned objects can be retained as immutable snapshots. Resolve the
 current selection before taking action. The provider copies only touched claim
-pages. Public startup enrollment and initial empty-world producer state remain
-future work.
+pages.
+
+An explicitly editor-created world uses the current NativeStorage and
+consumer created origins to publish detached empty Armory state. Its first
+protected checkpoint records the selected retired good as a zero-stock dormant
+Armory catalog identity. On a later load the paired archive follows the same
+identity and fingerprint rules as other protected restores. Private election
+requires one available catalog entry for that checkpoint. Its reservation covers
+native setup and the elected owner. Ordinary storage can use all 128 entries
+when neither is present. Public enrollment and edits to the initial created
+state remain future work.
 
 Core fixtures execute the production state and codec. After warm-up, 1,000
 unchanged reconciliations with two marked-index reads each allocate zero bytes;

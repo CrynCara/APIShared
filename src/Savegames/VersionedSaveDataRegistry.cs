@@ -763,7 +763,8 @@ namespace APIShared.Savegames
 
             internal void ResetMission()
             {
-                PreparedOrigin?.Invalidate(); PreparedOrigin = null; CreatedWorldOrigin = null;
+                PreparedOrigin?.Invalidate(); PreparedOrigin = null;
+                CreatedWorldOrigin?.Invalidate(); CreatedWorldOrigin = null;
                 if (CriticalCapture != null)
                 {
                     CriticalCapture.Failed = true;

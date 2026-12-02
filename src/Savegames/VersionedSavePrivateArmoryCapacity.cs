@@ -62,11 +62,16 @@ namespace APIShared.Savegames
         }
 
         internal bool ValidatePrivateArmoryConsumerInLease(VersionedSavePreparedSource source,
-            VersionedSavePreparedOrigin origin, object world, long sessionId, out string reason)
+            VersionedSavePreparedOrigin origin, object world, long sessionId, out string reason) =>
+            ValidatePrivateArmoryConsumerInLease(source, origin, null, world, sessionId, out reason);
+
+        internal bool ValidatePrivateArmoryConsumerInLease(VersionedSavePreparedSource source,
+            VersionedSavePreparedOrigin origin, VersionedSaveCriticalCreatedWorldOrigin createdOrigin,
+            object world, long sessionId, out string reason)
         {
             if (!Monitor.IsEntered(sync))
             { reason = "Armory publication requires the retained protected registry lease."; return false; }
-            return ValidateCriticalWorldPublicationLocked(source, origin, null, world, sessionId, out reason);
+            return ValidateCriticalWorldPublicationLocked(source, origin, createdOrigin, world, sessionId, out reason);
         }
     }
 }

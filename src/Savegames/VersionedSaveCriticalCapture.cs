@@ -45,6 +45,9 @@ namespace APIShared.Savegames
         internal readonly VersionedSavePreparedSource Source;
         internal readonly long Generation, Session;
         internal readonly object World;
+        private volatile bool current = true;
+        internal bool IsCurrent => current;
+        internal void Invalidate() => current = false;
     }
 
     // One same-registry bundle belongs to the already-existing critical save owner.
@@ -354,6 +357,7 @@ namespace APIShared.Savegames
                 slot.PreparedOrigin?.Invalidate(); slot.PreparedOrigin = null;
                 slot.PreparedOutcome = null; slot.PreparedFailed = false;
                 slot.LoadedBytes = null; slot.Unknown = null; slot.KeepLoaded = false; slot.Handle.SetKeepsLoaded(false);
+                previous?.Invalidate();
                 slot.CreatedWorldOrigin = prepared; created = prepared;
                 reason = string.Empty; return true;
             }
