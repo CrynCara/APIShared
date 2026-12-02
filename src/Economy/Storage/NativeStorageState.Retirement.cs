@@ -35,6 +35,28 @@ namespace APIShared.Economy
             reason = string.Empty; return true;
         }
 
+        // Catalog identities survive the load, reconciliation, import and retirement
+        // paths. Only a never-present good can be seeded for a new loaded-map owner.
+        // Build through the paired codec so other owners' stock and receipts survive.
+        internal bool TryPrepareNewDormantArmory(CustomGoodId good, out NativeStorageState candidate, out string reason)
+        {
+            candidate = null;
+            if (HasPreparedPublication || !ValidGood(good) || catalog.ContainsKey(good))
+            { reason = "Loaded-map Armory initialization requires an idle state and a never-present retired key."; return false; }
+
+            try
+            {
+                Capture(out byte[] goods, out byte[] stores);
+                if (!TryRestore(GetRegistrations(), goods, stores, out var next, out reason) ||
+                    !next.TryRegisterDormantArmory(good, out reason)) return false;
+                candidate = next;
+                reason = string.Empty;
+                return true;
+            }
+            catch (Exception error)
+            { reason = "Loaded-map Armory catalogue preparation failed: " + error.Message; return false; }
+        }
+
         // Cold preparation only. The runtime owns source/world admission and publishes the
         // returned candidate after its final checks. Neither this owner nor native stock changes.
         // Keep catalog identities and replay/cargo history: deleting them can invalidate the

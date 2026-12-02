@@ -40,6 +40,12 @@ namespace APIShared.Economy
             internal bool TryPublishArchivedAbsence(out string reason) =>
                 Retirement.Runtime.TryPublishEmptyPrivateArmoryCapacity(this, out reason);
 
+            // The owner supplies a detached empty state only in its own original
+            // map NoRecord callback. Capacity-only absence remains a separate phase.
+            internal bool TryPrepareLoadedMap<TState>(VersionedSaveLoad load, TState emptyState,
+                out PrivateArmoryLoadedMap<TState> token, out string reason) where TState : class =>
+                Retirement.Runtime.TryPreparePrivateArmoryLoadedMap(this, load, emptyState, out token, out reason);
+
             // Acknowledge the explicit editor-created context on Unity with the
             // engine held. Supply an owner-validated detached empty initial state.
             internal bool TryPrepareEditorCreated<TState>(MissionContext context, TState emptyState,

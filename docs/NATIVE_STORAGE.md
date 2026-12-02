@@ -655,6 +655,14 @@ Before the first save, an owner can update detached state and rack claims
 using the same capacity checks as a paired archive. Publication requires
 the exact selected state and both current created origins. Repeating the
 initial publication preserves the accepted replacement.
+
+A completed map loaded into a new single-player mission or the editor can
+initialize an empty, detached Armory state when the enrolled consumer has no
+record in the exact readable map. Both prepared origins must belong to that
+load. An existing catalog identity, a pending import or a save-game
+`NoRecord` does not qualify. The same publication lease adds the dormant
+zero-stock Armory identity and preserves foreign stock and cargo. The first
+protected save can then reopen through the paired archive path.
 Armory-bearing protected claims require the retired target to belong to
 the Armory in both the original saved catalog and the bound catalog.
 Ordinary retirement can still restore a saved Granary target through its

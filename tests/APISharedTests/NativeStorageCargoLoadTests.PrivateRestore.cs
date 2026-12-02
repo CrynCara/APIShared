@@ -32,6 +32,8 @@ namespace APISharedTests
             internal CriticalSaveParticipant Participant => participant;
             internal NativeStorageRuntime.PrivateArmoryCapacityOwner ArmoryOwner;
             internal NativeStorageRuntime.PrivateArmoryEditorCreated<PrivateRestoreStock> CreatedToken;
+            internal NativeStorageRuntime.PrivateArmoryLoadedMap<PrivateRestoreStock> LoadedMapToken;
+            internal Action<VersionedSaveLoad> PreparedObserver;
             internal NativeStoragePrivateArmoryOccupancy.Claim[] ArmoryClaims;
             internal byte[] ArmoryFingerprintOverride;
             internal bool CaptureSelectedState;
@@ -61,6 +63,7 @@ namespace APISharedTests
             {
                 Token = null;
                 PublishedInPrepared = PublishedInLoaded = false;
+                PreparedObserver?.Invoke(load);
                 if (load.Status != VersionedSaveLoadStatus.Restored) return;
 
                 Detached = new PrivateRestoreStock(load.Entries["quantity"][0]);
@@ -91,6 +94,12 @@ namespace APISharedTests
                 capturedQuantity = initialQuantity;
                 if (!CaptureSelectedState) return true;
 
+                if (Token == null && LoadedMapToken != null)
+                {
+                    if (!LoadedMapToken.TryReadCurrent(out var mapState, out CaptureFailure)) return false;
+                    capturedQuantity = mapState.Quantity;
+                    return true;
+                }
                 if (Token == null && CreatedToken != null)
                 {
                     if (!CreatedToken.TryReadCurrent(out var createdState, out CaptureFailure)) return false;
