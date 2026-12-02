@@ -116,10 +116,10 @@ namespace APIShared.Presentation
                 !ApiShared.ForMod(APISharedPlugin.PluginGuid).TryGetNativeWorldReads(out worldReads, out _))
                 return false;
 
-            object gate = worldReads.SyncRoot;
-            if (!System.Threading.Monitor.TryEnter(gate)) return false;
-            try { return worldReads.TryReadTile(gameX, gameY, out tile); }
-            finally { System.Threading.Monitor.Exit(gate); }
+            // Only requested frames reach this read. Vanilla can emit a tile only once,
+            // so skipping a busy lock here can leave the original sprite on screen.
+            lock (worldReads.SyncRoot)
+                return worldReads.TryReadTile(gameX, gameY, out tile);
         }
 
         public bool TryReadWallCorner(int gameX, int gameY, out WorldWallCorner corner)
@@ -129,10 +129,10 @@ namespace APIShared.Presentation
                 !ApiShared.ForMod(APISharedPlugin.PluginGuid).TryGetNativeWorldReads(out worldReads, out _))
                 return false;
 
-            object gate = worldReads.SyncRoot;
-            if (!System.Threading.Monitor.TryEnter(gate)) return false;
-            try { return worldReads.TryReadWallCorner(gameX, gameY, out corner); }
-            finally { System.Threading.Monitor.Exit(gate); }
+            // Only requested frames reach this read. Vanilla can emit a tile only once,
+            // so skipping a busy lock here can leave the original sprite on screen.
+            lock (worldReads.SyncRoot)
+                return worldReads.TryReadWallCorner(gameX, gameY, out corner);
         }
 
         public bool TryGetTilemapView(out int tilemapSize, out int quarterTurns)

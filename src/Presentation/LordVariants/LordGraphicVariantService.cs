@@ -381,11 +381,20 @@ namespace APIShared.Presentation
             return wantedFrames.Contains(key);
         }
 
+        private bool HasActiveTileVariant(long key, bool extenderOverride, bool corner)
+        {
+            foreach (LordVariantEntry entry in packages)
+                if (entry.Active && (!corner || entry.Package.TileMatches == null) &&
+                    TryVariant(entry, key, false, extenderOverride, out _)) return true;
+            return false;
+        }
+
         private Sprite PickAt(int gameX, int gameY, long key, bool extenderOverride, bool allowAreaOwner,
             out LordVariantEntry chosen)
         {
             chosen = null;
-            if (!world.TryReadTile(gameX, gameY, out WorldTileInfo tile)) return null;
+            if (!HasActiveTileVariant(key, extenderOverride, corner: false) ||
+                !world.TryReadTile(gameX, gameY, out WorldTileInfo tile)) return null;
 
             Sprite direct = Pick(tile.OwnerPlayerId, key, false, extenderOverride, out chosen);
             if (!ReferenceEquals(direct, null)) return direct;
@@ -434,7 +443,8 @@ namespace APIShared.Presentation
             out LordVariantEntry chosen)
         {
             chosen = null;
-            if (!world.TryReadWallCorner(x, y, out WorldWallCorner corner) || !corner.MatchesFrame(frame, quarterTurns))
+            if (!HasActiveTileVariant(key, extenderOverride, corner: true) ||
+                !world.TryReadWallCorner(x, y, out WorldWallCorner corner) || !corner.MatchesFrame(frame, quarterTurns))
                 return null;
 
             int defaultOwner = corner.First.OwnerPlayerId == corner.Second.OwnerPlayerId ? corner.First.OwnerPlayerId : 0;

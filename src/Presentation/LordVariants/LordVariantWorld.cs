@@ -24,7 +24,7 @@ namespace APIShared.Presentation
         /// <summary>Feeds renderer-to-unit bindings from the Script Extender's unit visual events; null on success.</summary>
         string ObserveUnitVisuals(LordVariantUnitBindings bindings);
 
-        /// <summary>Reads the current game tile without waiting for the simulation thread.</summary>
+        /// <summary>Reads the current game tile under the validated engine monitor.</summary>
         bool TryReadTile(int gameX, int gameY, out WorldTileInfo tile);
         bool TryReadWallCorner(int gameX, int gameY, out WorldWallCorner corner);
         /// <summary>The live tilemap size and view rotation in quarter turns (0 North .. 3 West); false without a map.</summary>

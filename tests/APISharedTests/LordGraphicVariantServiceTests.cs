@@ -676,6 +676,7 @@ namespace APISharedTests
 
             Assert.IsTrue(service.TryRegister("z.mod", Pack("background", background, 2, false), out string reason), reason);
             Assert.AreSame(extender, Paint(extender));
+            Assert.AreEqual(0, world.OwnerQueries.Count, "A protected override does not need a world read.");
             Assert.AreSame(background, Paint(vanilla));
             Assert.IsTrue(service.TryRegister("a.mod", Pack("priority", winner, 1, true), out reason), reason);
             Assert.AreSame(winner, Paint(extender));
