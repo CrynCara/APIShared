@@ -23,7 +23,8 @@ namespace APIShared.Units
         /// <remarks>The caller must already hold the actual engine monitor. Real multiplayer additionally requires a shared native
         /// tick or authenticated Chore callback; identical registrations and deterministic decisions on every peer remain mandatory.
         /// Offline/editor callers may mark under the monitor in a confirmed world. No dispatch, purchase authorization or command is issued.
-        /// False preserves every existing mark and reports invalid context, stale identity, wrong carrier or conflicting owner/variant.</remarks>
+        /// False preserves every existing mark and reports invalid context, a world invalidated during the native probe,
+        /// stale identity, wrong carrier or conflicting owner/variant.</remarks>
         public bool TryMark(int unitId, uint globalId, out string reason) => runtime.Mark(Definition, unitId, globalId, out reason);
         /// <summary>Removes only this variant's exact mark. Missing marks succeed; stale slots and foreign marks are never removed.</summary>
         /// <remarks>Uses the same mutation-context requirements as TryMark. No native unit state is changed.</remarks>

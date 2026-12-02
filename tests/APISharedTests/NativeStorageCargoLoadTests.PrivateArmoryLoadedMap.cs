@@ -8,10 +8,15 @@ namespace APISharedTests
 {
     public sealed partial class NativeStorageCargoLoadTests
     {
-        private static byte[] MapWithForeignStock()
+        private static byte[] MapWithForeignStock(int count)
         {
             var shared = new NativeStorageState();
             Assert.IsTrue(shared.TryRegister(PrivateRestoreForeignGood, StoragePool.Granary, out string reason), reason);
+            for (int index = 1; index < count; index++)
+            {
+                var good = new CustomGoodId(EditorCatalogOwner, EditorCatalogId(index));
+                Assert.IsTrue(shared.TryRegister(good, StoragePool.Granary, out reason), reason);
+            }
             RetirementStock(shared, PrivateRestoreForeignGood, 11, 9);
             return VersionedSaveRecordCodec.Encode(2, 2, Entries(shared));
         }
@@ -34,15 +39,18 @@ namespace APISharedTests
         }
 
         [TestMethod]
-        [DataRow(false)]
-        [DataRow(true)]
-        public void NativeStorageArmoryLoadedMapSelectsTypedEmptyStateAndReopensFirstProtectedSave(bool editorMap)
+        [DataRow(false, 1)]
+        [DataRow(true, 0)]
+        [DataRow(false, NativeStorageState.MaximumGoods - 1)]
+        [DataRow(false, NativeStorageState.MaximumGoods)]
+        public void NativeStorageArmoryLoadedMapHonorsCatalogCapacityAndReopensFirstProtectedSave(bool editorMap,
+            int historicalGoods)
         {
             WithCreatedArmory(false, true, fixture =>
             {
                 var source = editorMap ? VersionedSaveLoadSource.EditorMap : VersionedSaveLoadSource.MapToPlay;
                 var kind = editorMap ? MissionStartKind.EditorLoaded : MissionStartKind.NewGame;
-                var prepared = PrepareLoadedMap(fixture, kind, source, editorMap ? null : MapWithForeignStock());
+                var prepared = PrepareLoadedMap(fixture, kind, source, editorMap ? null : MapWithForeignStock(historicalGoods));
                 Assert.IsFalse(prepared.TryPublish(out _, out _), "The map has yet to complete ManagedReady.");
                 fixture.Binding.Ready();
 
@@ -52,10 +60,29 @@ namespace APISharedTests
                 Assert.AreEqual(editorMap ? 0 : 9, before);
                 if (!editorMap)
                     Assert.IsTrue(fixture.Owner.TryPublishArchivedAbsence(out string earlyReason), earlyReason);
-                Assert.IsFalse(fixture.Binding.CurrentState.TryValidateRetiredTarget(fixture.Binding.Good, out _),
+                var beforeState = fixture.Binding.CurrentState;
+                Assert.AreEqual(historicalGoods, beforeState.GetRegistrations(false).Length);
+                Assert.IsFalse(beforeState.TryValidateRetiredTarget(fixture.Binding.Good, out _),
                     "The loaded NativeStorage catalog must lack the target before typing the empty state.");
 
-                Assert.IsTrue(prepared.TryPublish(out var status, out string reason), reason);
+                bool applied = prepared.TryPublish(out var status, out string reason);
+                if (historicalGoods == NativeStorageState.MaximumGoods)
+                {
+                    Assert.IsFalse(applied);
+                    Assert.AreEqual(GoodsTransactionStatus.InvalidRequest, status);
+                    StringAssert.Contains(reason, "catalog");
+                    Assert.AreSame(beforeState, fixture.Binding.CurrentState);
+                    Assert.IsFalse(prepared.TryReadCurrent(out var unavailable, out _));
+                    Assert.IsNull(unavailable);
+                    Assert.IsTrue(fixture.Binding.Runtime.TryGetNativeOccupied(granary, out int retainedForeign));
+                    Assert.AreEqual(before, retainedForeign);
+                    Assert.IsTrue(fixture.Binding.Runtime.TryGetNativeOccupied(fixture.Armory, out int retainedArmory),
+                        "The verified empty capacity selection must survive refusal.");
+                    Assert.AreEqual(0, retainedArmory);
+                    return;
+                }
+
+                Assert.IsTrue(applied, reason);
                 Assert.AreEqual(GoodsTransactionStatus.Applied, status);
                 Assert.IsTrue(prepared.TryReadCurrent(out var empty, out reason), reason);
                 Assert.AreEqual((byte)0, empty.Quantity);
@@ -65,7 +92,9 @@ namespace APISharedTests
                 Assert.AreEqual(before, unchanged);
                 Assert.IsTrue(fixture.Binding.Runtime.TryGetNativeOccupied(fixture.Armory, out int occupied));
                 Assert.AreEqual(0, occupied);
-                Assert.IsTrue(fixture.Binding.CurrentState.TryValidateRetiredTarget(fixture.Binding.Good, out reason), reason);
+                Assert.IsTrue(fixture.Binding.CurrentState.TryValidateRetiredTarget(fixture.Binding.Good,
+                    StoragePool.Armory, out reason), reason);
+                Assert.AreEqual(historicalGoods + 1, fixture.Binding.CurrentState.GetRegistrations(false).Length);
 
                 fixture.Member.LoadedMapToken = prepared;
                 fixture.Member.CaptureSelectedState = true;
@@ -77,6 +106,7 @@ namespace APISharedTests
                 Assert.AreEqual((byte)0, reopened.Quantity);
                 Assert.IsTrue(fixture.Binding.Runtime.TryGetNativeOccupied(granary, out int reopenedForeign));
                 Assert.AreEqual(before, reopenedForeign);
+                Assert.AreEqual(historicalGoods + 1, fixture.Binding.CurrentState.GetRegistrations(false).Length);
             });
         }
 
