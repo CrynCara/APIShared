@@ -5,6 +5,7 @@ Audio. Consumer settings remain outside APIShared.
 
 - [Public contracts](#public-audio-contracts): registration, context and custom clips.
 - [Native source events](#native-source-events): exact-unit attribution and sound replacement before the native record.
+- [Melee pain](#melee-pain-playback) and [projectile pain](#projectile-pain-playback): filter nonfatal vocals during Unity playback.
 - [Source selections](#source-selections): limit a registration to the catalog sources it needs.
 - [Unit voices](#unit-voices): attributed troop/civilian speech, replacement resources and request gain.
 - [Lord messages](LORD_MESSAGES.md): a separate presentation API for message audio, video and subtitles.
@@ -52,8 +53,9 @@ after emission. `UnitType` and `SourceKey` identify the snapshot provenance;
 there are no unit/player IDs. Unknown or unsafe origins remain `Unknown`.
 `SituationEvidence` is source-specific: `Unknown`, `Inferred`, `NativeAudited`,
 `InGameConfirmed`. `SituationConfirmed` is true only for the last value.
-The Arabian draw entry is confirmed; the other interpretations are inferred,
-including currently unconfirmed Arabian sheathing reachability. Enum values stay
+The Arabian draw entry is confirmed; the other soldier-action interpretations are inferred,
+including currently unconfirmed Arabian sheathing reachability. Pain cues carry
+`NativeAudited` evidence as described below. Enum values stay
 stable when an individual source is confirmed. A named context alone does not
 imply in-game confirmation.
 
@@ -171,8 +173,50 @@ The variant follows bit 0 of the victim's word at GameUnit+0x380. A victim cry i
 cue the routine already played for victim types 17, 21, 55, 56, 57, 63 or
 (conditionally) 64. A special victim has the native byte at GameUnit+0x328 set and
 gets only the attacker-tile cue; its meaning is not audited. Other attacker types
-and every death voice reaching the same CALLs stay unpublished. Hurt and order cues
-are not attributed: their native call paths were not audited for this catalog.
+and every death voice reaching the same CALLs stay unpublished. The native-stage
+event does not report hurt or order cues.
+
+### Melee pain playback
+
+Select `SoundSituation.MeleePain` when a rule needs the ordinary nonfatal
+melee pain vocals. Check `SoundEvents.SupportedSituations` after native
+initialization. These records carry `NativeAudited` evidence, a source key, and
+the original tile and effect. Unit type and identity are unavailable.
+
+Set `SkipOriginalFunction` in the existing playback Pre callback to suppress an
+eligible cue. The simulation has already produced its normal sound record.
+The rule changes the Unity submission only. Keep probability, RNG and settings
+in the consumer. Leave the legacy melee filter disabled when enabling the
+replacement policy.
+
+The existing spatial wrapper observes returns `0x196E17` and `0x196F68` from
+the audio-only routine at `0x196D30`. They carry the ordinary eight voice banks.
+Wood contacts and other reactions in that routine use separate tail jumps,
+and fatal damage uses a different routine. The entire producer must match at
+startup. An occupied or changed producer leaves this optional family
+unavailable, while existing audio contexts stay available. An unchanged cue is
+marked through the existing record transport. No new native hook is installed.
+
+The keys `MeleePain.Source01` and `MeleePain.Source02` join the playback
+catalog, so broad playback registrations can see named context where these
+records previously arrived as Unknown. A native-source registration ignores
+these keys in a mixed selection and rejects a playback-only selection.
+
+### Projectile pain playback
+
+Select `SoundSituation.ProjectilePain` for ordinary pain from a projectile hit.
+It uses one playback key, `ProjectilePain`, across eight returns with exact
+effect IDs. A match also requires the caller's victim slot to resolve in the
+same manager, a nonzero global ID, positive health, a clear death marker and
+matching sound coordinates. The record carries the effect, tile, key and
+`NativeAudited` evidence. Victim identity stays in the native verification.
+
+The same return and effect can occur when the native death marker is already
+set. Those calls keep their usual playback. Wood and special reactions use
+separate origins. A changed frame or cue path disables this family independently.
+Check `SupportedSituations` after startup and retire the legacy projectile
+filter before enabling a shared playback policy. The native-source event
+ignores this key as it does the melee pain keys.
 
 `ContextRejections` counts known sources whose unit lookup/type/coordinate/state
 checks did not match. The first rejection logs bounded native diagnostics; that
@@ -200,12 +244,13 @@ The existing overloads equal `SoundSourceSelection.All` and keep their behavior.
 lifetime, while `SetEnabled` adds or removes its demand. Order, thread, replay,
 failure isolation and the Pre/Post contracts are unchanged.
 
-- `SoundSourceEvents`: the callback receives only calls whose `SourceKey` is selected.
+- `SoundSourceEvents`: the callback receives only calls whose `SourceKey` is selected
+  and available at the native stage.
 - `SoundEvents`: callbacks still receive every covered playback call, including
   Unknown ones. Named context (`Situation`, `SourceKey`, `UnitType`, evidence) is
   guaranteed only for selected sources; an unselected source arrives as Unknown, or
   named when another enabled registration selects it. Do not rely on either. Kill
-  cues never reach playback, so a selection without soldier sources is rejected.
+  cues have no playback attribution, so a selection without playback sources is rejected.
 
 While no enabled registration selects a source, its wrapper calls stay native:
 no managed transition, no unit lookup and no record marking. Select as narrowly as
@@ -628,13 +673,13 @@ atomic write.
 
 With demand, the wrapper bridges additionally test the native return address
 against a process-lifetime bitmap of the attributable origins (the 91 soldier
-source call sites and the melee kill sites, `SoundReturnFilter`). Every other
+source calls, melee kill calls and available melee pain calls, `SoundReturnFilter`). Every other
 positional sound of the map (workers, animals, buildings) jumps straight to the
 trampoline: OnWrapper would only have forwarded it unchanged, so no observable
 behavior changes. The filter uses R10 as scratch, which is volatile in Win64 and
 validated not to be read by either displaced wrapper prologue. The emitter bridge
 tests an "armed" counter, not the playback demand byte, that OnWrapper
-raises only around a matched soldier source with playback demand; all other emitter
+raises only around a matched playback source with playback demand; all other emitter
 calls stay native. The emitter demand byte remains as the documented upper bound
 (armed implies context ready and playback demand). The table below was measured without both filters. Same harness with the filters
 (minimum of 31 samples, 0 bytes per call in every mode): unhooked 2.65 ns, dormant

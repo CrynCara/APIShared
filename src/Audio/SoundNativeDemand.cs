@@ -14,14 +14,14 @@ namespace APIShared.Audio
         private static readonly object gate = new object();
         // Process-lifetime unmanaged storage: the permanent bridges embed this address.
         private static readonly byte* bytes = Allocate();
-        // Enabled handles per SoundSourceSelection demand index. Playback counts only soldier
-        // sources (Unity records never carry kill context); source events count both.
+        // Enabled handles per demand index. The two channels count only the sources that
+        // can publish there, so a native-source registration cannot arm playback-only pain.
         private static readonly int[] playbackSources = new int[SoundSourceSelection.Count];
         private static readonly int[] eventSources = new int[SoundSourceSelection.Count];
         // Process-lifetime catalog filters (one per installed runtime; tests install private copies).
         private static SoundReturnFilter[] filters = new SoundReturnFilter[0];
-        internal static readonly SoundDemand Playback = new SoundDemand((sources, delta) => Update(playbackSources, sources, delta, SoundSources.All.Length));
-        internal static readonly SoundDemand Source = new SoundDemand((sources, delta) => Update(eventSources, sources, delta, SoundSourceSelection.Count));
+        internal static readonly SoundDemand Playback = new SoundDemand((sources, delta) => Update(playbackSources, sources, delta, true));
+        internal static readonly SoundDemand Source = new SoundDemand((sources, delta) => Update(eventSources, sources, delta, false));
         /// <summary>Wrapper bridges enter managed code only when this byte is nonzero.</summary>
         internal static IntPtr Wrapper => new IntPtr(bytes);
         /// <summary>The emitter bridge enters managed code only when this byte is nonzero.</summary>
@@ -60,10 +60,13 @@ namespace APIShared.Audio
         }
         // Caller holds a SoundDemand gate (handle -> demand -> this gate). An increase is published
         // before the handle is enabled, a decrease after it is disabled.
-        private static void Update(int[] counts, SoundSourceSelection sources, int delta, int limit)
+        private static void Update(int[] counts, SoundSourceSelection sources, int delta, bool playback)
         {
             lock (gate) {
-                for (int i = 0; i < limit; i++) if (sources.Has(i)) Volatile.Write(ref counts[i], counts[i] + delta);
+                int limit = playback ? SoundSources.All.Length : SoundSourceSelection.Count;
+                for (int i = 0; i < limit; i++)
+                    if (sources.Has(i) && (playback || i >= SoundSources.All.Length || !SoundSources.All[i].PlaybackOnly))
+                        Volatile.Write(ref counts[i], counts[i] + delta);
                 RefreshLocked();
             }
         }

@@ -226,6 +226,79 @@ namespace APISharedTests
         }
 
         [TestMethod]
+        public void NativeStorageArmoryLiveReplacementDoesNotCrossAnUnpublishedSharedExchange()
+        {
+            WithLiveArmory(45, fixture =>
+            {
+                var previous = fixture.Member.Detached;
+                var replacement = new PrivateRestoreStock(5);
+                var changes = new[] { fixture.Claim(5) };
+                var state = fixture.Binding.CurrentState;
+                var shared = new CustomGoodId("another.owner", "pending-armory-stock");
+                Assert.IsTrue(state.TryRegister(shared, StoragePool.Armory, out string reason), reason);
+                var occupied = NativeStorageRuntime.ArmoryTransaction.Capture(fixture.Binding.Runtime,
+                    fixture.Binding.BoundWorld, StoragePool.Armory).Occupancy;
+                Assert.IsNotNull(occupied);
+                var physicalPublication = state.PublicationIdentity;
+                var cargoPublication = state.CargoPublicationIdentity;
+                NativeStorageState.PreparedExchange pending = null;
+                RetirementProbes(fixture.Binding, slot =>
+                {
+                    if (slot != fixture.Probe.Slot) return RetirementBuilding(slot);
+                    if (pending == null)
+                    {
+                        Assert.AreEqual(GoodsTransactionStatus.Applied, state.PrepareExchange(shared, 1,
+                            fixture.Probe, 1, 0, out pending, out string prepareReason, occupied), prepareReason);
+                    }
+                    return fixture.Probe;
+                });
+                try
+                {
+                    Assert.IsFalse(fixture.Owner.TryReplaceCurrent(fixture.Member.Token, previous, replacement,
+                        changes, out _));
+                    Assert.IsTrue(pending?.IsPrepared == true, "The shared exchange must still own its preparation.");
+                    Assert.AreSame(physicalPublication, state.PublicationIdentity);
+                    Assert.AreSame(cargoPublication, state.CargoPublicationIdentity);
+                    fixture.Expect(previous, 4);
+                }
+                finally { pending?.Dispose(); }
+
+                RetirementProbes(fixture.Binding, slot => slot == fixture.Probe.Slot ? fixture.Probe : RetirementBuilding(slot));
+                Assert.IsTrue(fixture.Owner.TryReplaceCurrent(fixture.Member.Token, previous, replacement,
+                    changes, out reason), reason);
+                fixture.Expect(replacement, 5);
+                Assert.AreEqual(0, state.GetOccupied(fixture.Probe.Slot, fixture.Probe.GlobalId,
+                    fixture.Probe.PlayerId, StoragePool.Armory));
+            });
+        }
+
+        [TestMethod]
+        public void NativeStorageArmoryLiveReplacementKeepsBothRacksWhenOneIncreaseWillNotFit()
+        {
+            WithLiveArmory(45, fixture =>
+            {
+                var previous = fixture.Member.Detached;
+                var replacement = new PrivateRestoreStock(7);
+                var second = new NativeStorageProbe(true, 70, 700, 1, StoragePool.Armory, 49, 50);
+                var changes = new[] { fixture.Claim(5), new NativeStorageArmoryClaim(70, 700, 1, 2) };
+                RetirementProbes(fixture.Binding, slot => slot == fixture.Probe.Slot ? fixture.Probe :
+                    slot == second.Slot ? second : RetirementBuilding(slot));
+
+                Assert.IsFalse(fixture.Owner.TryReplaceCurrent(fixture.Member.Token, previous, replacement, changes, out _));
+                fixture.Expect(previous, 4);
+                Assert.IsTrue(fixture.Binding.Runtime.TryGetNativeOccupied(second, out int occupied));
+                Assert.AreEqual(0, occupied);
+
+                second = new NativeStorageProbe(true, 70, 700, 1, StoragePool.Armory, 48, 50);
+                Assert.IsTrue(fixture.Owner.TryReplaceCurrent(fixture.Member.Token, previous, replacement,
+                    changes, out string reason), reason);
+                fixture.Expect(replacement, 5);
+                Assert.IsTrue(fixture.Binding.Runtime.TryGetNativeOccupied(second, out occupied));
+                Assert.AreEqual(2, occupied);
+            });
+        }
+
+        [TestMethod]
         public void NativeStorageArmoryLiveReplacementRejectsArchiveGenerationReentry()
         {
             WithLiveArmory(45, fixture =>

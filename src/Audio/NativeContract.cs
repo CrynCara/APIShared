@@ -40,6 +40,32 @@ namespace APIShared.Audio
         internal static readonly byte[] MeleeAttackerSlotBytes = { 0x4C, 0x89, 0x54, 0x24, 0x70 };
         // Entry RSP + 8 is the routine's RSP after `sub rsp,0x30`; +0x70 is the spilled attacker offset.
         internal const int MeleeAttackerFrameOffset = 0x78;
+        // Unlike the damage frame, playback pain attribution trusts the entire audio-only
+        // producer. An occupied entry or altered branch leaves these two sources unavailable.
+        internal const int MeleePainRva = 0x196D30, MeleePainLength = 0x24D;
+        internal const string MeleePainHash = "C1995AE6B23909A308413DEA4967FD82D76D032D9E9BFA2825AED13D1BF64DF2";
+        internal static bool MatchesMeleePainProducer(ReadOnlySpan<byte> live)
+            => MatchesRegion(live, MeleePainRva, MeleePainLength, MeleePainHash);
+
+        // Wrapper RSP is the damage routine's RSP minus the CALL return word. The
+        // routine spills the victim at +0x28 and the entry manager at +0x70.
+        internal const int ProjectileVictimOffset = 0x30, ProjectileManagerOffset = 0x78;
+        internal static readonly (int Rva, int Length, string Hash)[] ProjectilePainRegions = {
+            (0x192765, 0x16, "47337811ECBE900ED0DFDCF2F8C0EE30FAB5B73DF00A6860A462965CD9DB84D9"),
+            (0x1932DD, 0x1F, "A98FA49123866BBCF9962C7A2AF3BAF7B9BFB7A240925ED710B2885DD16B3DDC"),
+            (0x19376C, 0x21C, "576794EE211D3883E51736EB98E49E513B0E72378B738A1DEF715AAF7DA22C4A"),
+            (0x193A30, 0x37, "315B00F484EAD146E96BD5F2BBC60D52F9C5F2D774D259A2D36BF3C04A9275FB")
+        };
+        internal static bool MatchesProjectilePainProducer(ReadOnlySpan<byte> live)
+        {
+            // The Extender can own the entry and the separate damage callbacks.
+            // These regions pin the frame setup, incoming edge, cue tail and jump table.
+            foreach (var region in ProjectilePainRegions)
+                if (!MatchesRegion(live, region.Rva, region.Length, region.Hash)) return false;
+            return true;
+        }
+        private static bool MatchesRegion(ReadOnlySpan<byte> live, int rva, int length, string hash)
+            => live.Length >= rva + length && Sha256Hex.Of(live.Slice(rva, length).ToArray()) == hash;
 
         internal static string HashFile(string path)
         {

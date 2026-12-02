@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Reflection;
 using System.Threading;
 using APIShared;
@@ -67,7 +68,97 @@ namespace APISharedTests
             }
         }
 
-        private static void WithCreatedArmory(bool editorCreated, bool managedReady, Action<CreatedArmoryFixture> exercise)
+        private const string EditorCatalogOwner = "editor.catalog.fixture";
+
+        private static string EditorCatalogId(int index) =>
+            "good-" + index.ToString(System.Globalization.CultureInfo.InvariantCulture);
+
+        // Reuse the already-ready managed startup fixture. Actual registration
+        // still owns the engine gate and publishes the real catalog.
+        private static void MarkEditorCatalogReady(RuntimeBinding binding)
+        {
+            MarkArmoryCapacityReady(binding);
+            typeof(NativeStorageRuntime).GetField("retirementOnlyStartup", BindingFlags.Instance | BindingFlags.NonPublic)
+                .SetValue(binding.Runtime, false);
+        }
+
+        private static void WithReadyStorageRegistration(RuntimeBinding binding, Action register)
+        {
+            var field = typeof(ApiSharedRuntime).GetField("state", BindingFlags.Instance | BindingFlags.NonPublic);
+            var runtime = ApiSharedRuntime.ProcessInstance;
+            object previous = field.GetValue(runtime);
+            using (new CreatedArmoryUnityScope(binding.Registry))
+            {
+                try
+                {
+                    field.SetValue(runtime, NativeApiState.Ready);
+                    register();
+                }
+                finally { field.SetValue(runtime, previous); }
+            }
+        }
+
+        private static NativeStoredGood RegisterEditorCatalogGood(RuntimeBinding binding, int index)
+        {
+            Assert.IsTrue(binding.Runtime.TryRegister(EditorCatalogOwner, EditorCatalogId(index),
+                NativeStoragePool.Granary, out var good, out string reason), reason);
+            return good;
+        }
+
+        private static void AssertEditorCatalog(NativeStorageState state, int sharedGoods, CustomGoodId? retiredArmory = null)
+        {
+            var expected = new HashSet<CustomGoodId>();
+            for (int index = 0; index < sharedGoods; index++)
+                expected.Add(new CustomGoodId(EditorCatalogOwner, EditorCatalogId(index)));
+            if (retiredArmory.HasValue) expected.Add(retiredArmory.Value);
+
+            foreach (var entry in state.GetRegistrations(false))
+            {
+                Assert.IsTrue(expected.Remove(entry.Good), "Unexpected or repeated catalog identity.");
+                Assert.AreEqual(retiredArmory.HasValue && retiredArmory.Value.Equals(entry.Good)
+                    ? StoragePool.Armory : StoragePool.Granary, entry.Kind);
+            }
+            Assert.AreEqual(0, expected.Count, "A startup catalog identity was lost.");
+        }
+
+        [TestMethod]
+        public void NativeStorageArmoryStartupRefusesElectionWhenOrdinaryCatalogIsFull()
+        {
+            var effects = new ArmoryStartupEffects();
+            NativeStoredGood last = null;
+            CriticalSaveParticipant participant = null;
+            using (var fixture = new RuntimeBinding(true, false, protectedStorage: true, activate: false,
+                retirementOnly: true, checkpointAvailable: true, armoryStartup: effects, configure: binding =>
+                {
+                    MarkEditorCatalogReady(binding);
+                    WithReadyStorageRegistration(binding, () =>
+                    {
+                        for (int index = 0; index < NativeStorageState.MaximumGoods; index++)
+                            last = RegisterEditorCatalogGood(binding, index);
+                    });
+                    participant = new PrivateRestoreMember(binding, "full-editor-catalog", 0).Participant;
+                    Assert.IsFalse(binding.Runtime.TryRegisterPrivateArmoryCapacity(binding.Retirement, participant,
+                        out var owner, out string reason));
+                    Assert.IsNull(owner);
+                    StringAssert.Contains(reason, "catalog");
+                    Assert.AreEqual(0, effects.NativeInstalls);
+                    Assert.AreEqual(0, effects.TickRegistrations);
+                    Assert.AreEqual(0, effects.Demand.Count);
+                }))
+            lock (fixture.Gate)
+            using (new PrivateRestoreEngineScope(fixture.Gate))
+            using (new CreatedArmoryUnityScope(fixture.Registry))
+            {
+                Assert.IsTrue(CriticalSaveRuntime.TryConfirmCreatedWorld(participant.OwnerGuid, participant,
+                    MissionLifecycleService.ActiveContext, out string reason), reason);
+                Assert.IsTrue(fixture.Runtime.TryGetStock(last.Key, 1, out _, out reason), reason);
+                Assert.AreEqual(NativeStorageState.MaximumGoods, fixture.CurrentState.GetRegistrations().Length);
+                AssertEditorCatalog(fixture.CurrentState, NativeStorageState.MaximumGoods);
+            }
+        }
+
+        private static void WithCreatedArmory(bool editorCreated, bool managedReady,
+            Action<CreatedArmoryFixture> exercise, int sharedGoods = 0)
         {
             var effects = new ArmoryStartupEffects();
             PrivateRestoreMember first = null, other = null;
@@ -76,12 +167,30 @@ namespace APISharedTests
                 retirementOnly: true, checkpointAvailable: true, armoryStartup: effects, markManagedReady: managedReady,
                 configure: runtime =>
                 {
+                    if (sharedGoods != 0)
+                    {
+                        MarkEditorCatalogReady(runtime);
+                        WithReadyStorageRegistration(runtime, () =>
+                        {
+                            for (int index = 0; index < sharedGoods - 1; index++)
+                                RegisterEditorCatalogGood(runtime, index);
+                        });
+                    }
                     first = new PrivateRestoreMember(runtime, "created-primary", 0);
                     other = new PrivateRestoreMember(runtime, "created-alternate", 0);
                     Assert.IsTrue(runtime.Runtime.TryRegisterPrivateArmoryCapacity(runtime.Retirement, first.Participant,
                         out owner, out string reason), reason);
                     first.ArmoryOwner = owner;
                     first.ArmoryClaims = Array.Empty<NativeStorageArmoryClaim>();
+                    if (sharedGoods != 0)
+                        WithReadyStorageRegistration(runtime, () =>
+                        {
+                            RegisterEditorCatalogGood(runtime, sharedGoods - 1);
+                            Assert.IsFalse(runtime.Runtime.TryRegister(EditorCatalogOwner, EditorCatalogId(sharedGoods),
+                                NativeStoragePool.Granary, out var refused, out string refusal));
+                            Assert.IsNull(refused);
+                            StringAssert.Contains(refusal, "catalog");
+                        });
                 }))
             lock (binding.Gate)
             using (new PrivateRestoreEngineScope(binding.Gate))
@@ -92,7 +201,9 @@ namespace APISharedTests
         }
 
         [TestMethod]
-        public void NativeStorageArmoryEditorCreatedStateReopensItsFirstProtectedCheckpoint()
+        [DataRow(0)]
+        [DataRow(NativeStorageState.MaximumGoods - 1)]
+        public void NativeStorageArmoryEditorCreatedStateReopensItsFirstProtectedCheckpoint(int sharedGoods)
         {
             WithCreatedArmory(true, false, fixture =>
             {
@@ -113,6 +224,7 @@ namespace APISharedTests
                 Assert.AreEqual(0, occupied);
                 Assert.IsTrue(fixture.Binding.CurrentState.TryValidateRetiredTarget(fixture.Binding.Good, out reason), reason);
                 Assert.AreEqual(0, fixture.Binding.CurrentState.RowCount);
+                AssertEditorCatalog(fixture.Binding.CurrentState, sharedGoods, fixture.Binding.Good);
 
                 fixture.Member.CreatedToken = created;
                 fixture.Member.CaptureSelectedState = true;
@@ -125,6 +237,7 @@ namespace APISharedTests
                     out var exactNative, out reason), reason);
                 Assert.IsTrue(exactNative.TryValidateRetiredTarget(fixture.Binding.Good, out reason), reason);
                 Assert.AreEqual(0, exactNative.RowCount);
+                AssertEditorCatalog(exactNative, sharedGoods, fixture.Binding.Good);
 
                 OpenPrivateRestoreArchive(fixture.Binding, fixture.Member, fixture.Alternate, archive);
                 Assert.IsFalse(created.TryReadCurrent(out _, out _));
@@ -135,7 +248,8 @@ namespace APISharedTests
                 Assert.AreEqual((byte)0, reopened.Quantity);
                 Assert.IsTrue(fixture.Binding.Runtime.TryGetNativeOccupied(fixture.Armory, out occupied));
                 Assert.AreEqual(0, occupied);
-            });
+                AssertEditorCatalog(fixture.Binding.CurrentState, sharedGoods, fixture.Binding.Good);
+            }, sharedGoods);
         }
 
         [TestMethod]

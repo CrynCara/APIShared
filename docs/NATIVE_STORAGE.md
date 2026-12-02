@@ -471,7 +471,8 @@ if (!api.NativeStorage.TryRegisterRetirement("medium-armor",
 The handle and declaration last for the process. An active registration for the
 same owner/good, duplicate declaration or late registration refuses. Retirement-only
 startup registers persistence but installs no capacity hooks or reconciliation
-tick. It does not unregister an existing capacity owner, certify competing private
+tick. A later refusal to start active capacity leaves established retirement
+persistence available. Retirement does not unregister an existing capacity owner, certify competing private
 hooks or supply a live toggle. See the [declarations](../src/Economy/Storage/NativeStorageRetirement.Contracts.cs)
 and the alternative startup helper in the [existing example](../examples/ThirdPartyMod/NativeStorageExample.cs).
 
@@ -483,6 +484,11 @@ associated `NoRecord` or absent target can produce an empty plan without inventi
 a catalog entry, stock or sequence. Unknown, corrupt, too-new or passive records
 refuse. Preparation and refusal do not activate storage or reconcile other owners'
 losses. No preview or abandoned plan authorizes private stock credit.
+
+Protected retirement-only startup can save an explicitly created blank editor world
+under its retained created-world authorization. Retirement mutation still requires
+a matching completed archive. When ordinary cargo storage accompanies an independent
+critical participant, its own checkpoint retains the ordinary reader floor.
 
 `NativeStorageRetirementPlan` exposes `OwnerGuid`, `GoodId`, diagnostic
 `MissionSessionId` and immutable `Allocations`. Each owned value contains
@@ -688,25 +694,35 @@ installed. The Granary finder still performs its original aggregate recomputatio
 and reachability search. See [the native update contract](../UpdateToNewDLL.md#native-pooled-storage).
 
 The protected restore owner can carry an immutable private Armory capacity index
-with the selected state. NativeStorage rechecks the archive generation and world
-for elected capacity reads and prepared commits. A protected retirement owner
-can prepare the existing native capacity hooks and reconciliation tick during
-Unity startup. The final registry lease validates the exact participant and
-source before publishing the internal owner. Failed or interrupted preparation
-leaves retirement and checkpoint capture available.
+with the selected state. Empty and populated typed Armory claims require a retired
+Armory target in both the original saved catalog and the current bound catalog.
+Generic private restoration remains available for retired Granary targets.
+NativeStorage rechecks the archive generation and world for elected capacity reads
+and prepared commits. During Unity startup, a protected retirement owner can prepare
+the existing native capacity hooks and reconciliation tick. The final registry lease
+validates the exact participant and source before publishing the internal owner.
+Failed or interrupted preparation leaves retirement and checkpoint capture available.
 
-For a selected paired archive, the owner can publish a detached replacement
-state together with changed rack claims. The shared and private publication
-identities must match through capacity probes and the final registry lease.
-A claim increase checks the current Armory identity and combined capacity.
-Decreases can drain stock after the pool becomes overfull. The current
-snapshot stays immutable and only touched claim pages are copied.
+For a selected paired archive, the elected owner can publish a detached replacement
+state and its changed rack claims in one update. Increased claims require the
+current Armory identity and enough room for native, shared, and private stock.
+Decreases can drain an overfull rack. The current world, archive selection, and
+shared publications must still match when the update commits. A prepared shared
+transaction also blocks the update until that transaction ends.
+
+Previously returned objects can be retained as immutable snapshots. Resolve the
+current selection before taking action. The provider copies only touched claim
+pages.
 
 An explicitly editor-created world uses the current NativeStorage and
 consumer created origins to publish detached empty Armory state. Its first
-protected checkpoint records the selected retired good as a zero-stock
-dormant catalog identity. On a later load the paired archive follows the
-same identity and fingerprint rules as other protected restores.
+protected checkpoint records the selected retired good as a zero-stock dormant
+Armory catalog identity. On a later load the paired archive follows the same
+identity and fingerprint rules as other protected restores. Private election
+requires one available catalog entry for that checkpoint. Its reservation covers
+native setup and the elected owner. Ordinary storage can use all 128 entries
+when neither is present.
+
 Before the first save, an owner can update detached state and rack claims
 using the same capacity checks as a paired archive. Publication requires
 the exact selected state and both current created origins. Repeating the
@@ -717,18 +733,19 @@ initialize an empty, detached Armory state when the enrolled consumer has no
 record in the exact readable map. Both prepared origins must belong to that
 load. An existing catalog identity, a pending import or a save-game
 `NoRecord` does not qualify. The same publication lease adds the dormant
-zero-stock Armory identity and preserves foreign stock and cargo. The first
-protected save can then reopen through the paired archive path.
+zero-stock Armory identity and preserves foreign stock and cargo. Historical
+catalog identities can fill all 128 entries even with a reserved startup
+slot. Initialization then leaves shared storage and any verified empty Armory
+capacity selection intact. The first protected save after successful
+initialization can reopen through the paired archive path.
 
 A token for the exact map may publish capacity before the detached state
 is selected. This permits foreign imports to account for the same Armory
 while both origins still identify that load. After selection, the token
 can replace private state and rack claims together. Repeating publication
 keeps the latest accepted state and the next protected save captures it.
-Armory-bearing protected claims require the retired target to belong to
-the Armory in both the original saved catalog and the bound catalog.
-Ordinary retirement can still restore a saved Granary target through its
-usual path. See [private Armory election and publication](#share-capacity-for-private-armory-stock).
+
+See [private Armory election and publication](#share-capacity-for-private-armory-stock).
 
 Core fixtures execute the production state and codec. After warm-up, 1,000
 unchanged reconciliations with two marked-index reads each allocate zero bytes;

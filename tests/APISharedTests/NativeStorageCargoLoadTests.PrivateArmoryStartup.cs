@@ -92,10 +92,13 @@ namespace APISharedTests
         }
 
         [TestMethod]
-        public void NativeStorageArmoryStartupUsesBoundTypedRestoreBeforeCapacityBecomesVisible()
+        [DataRow(true, 4)]
+        [DataRow(false, 0)]
+        [DataRow(false, 4)]
+        public void NativeStorageArmoryStartupUsesBoundTypedRestoreBeforeCapacityBecomesVisible(bool armoryCatalog, int quantity)
         {
             (byte[] Native, byte[] Primary, byte[] Alternate) archive;
-            using (var original = BindPrivateRestoreMembers(out var saved, out var savedAlternate, armoryCatalog: true))
+            using (var original = BindPrivateRestoreMembers(out var saved, out var savedAlternate, armoryCatalog: armoryCatalog))
             lock (original.Gate)
             using (new PrivateRestoreEngineScope(original.Gate))
             {
@@ -112,7 +115,9 @@ namespace APISharedTests
                     Assert.IsTrue(binding.Runtime.TryRegisterPrivateArmoryCapacity(binding.Retirement, primary.Participant,
                         out var owner, out string reason), reason);
                     primary.ArmoryOwner = owner;
-                    primary.ArmoryClaims = new[] { new NativeStorageArmoryClaim(12, 120, 1, 4) };
+                    primary.ArmoryClaims = quantity == 0
+                        ? Array.Empty<NativeStorageArmoryClaim>()
+                        : new[] { new NativeStorageArmoryClaim(12, 120, 1, quantity) };
                 }))
             lock (fixture.Gate)
             using (new PrivateRestoreEngineScope(fixture.Gate))
@@ -120,13 +125,22 @@ namespace APISharedTests
                 var armory = new NativeStorageProbe(true, 12, 120, 1, StoragePool.Armory, 45, 50);
                 var granary = RetirementBuilding(11);
                 RetirementProbes(fixture, slot => slot == armory.Slot ? armory : RetirementBuilding(slot));
-                OpenPrivateRestoreArchive(fixture, primary, alternate, archive);
+                OpenPrivateRestoreArchive(fixture, primary, alternate, archive, primaryExpected: armoryCatalog);
                 Assert.IsFalse(fixture.Runtime.TryGetNativeOccupied(armory, out _));
                 Assert.IsFalse(alternate.Token.TryPublish(out _, out _));
+                if (!armoryCatalog)
+                {
+                    Assert.IsNull(primary.Token);
+                    StringAssert.Contains(primary.StageFailure, "different storage pool");
+                    Assert.IsFalse(primary.ArmoryOwner.TryPublishArchivedAbsence(out _),
+                        "A present but refused typed record cannot certify archive absence.");
+                    Assert.IsFalse(fixture.Runtime.TryGetNativeOccupied(armory, out _));
+                    return;
+                }
                 Assert.IsTrue(primary.Token.TryPublish(out var status, out string reason), reason);
                 Assert.AreEqual(GoodsTransactionStatus.Applied, status);
                 Assert.IsTrue(fixture.Runtime.TryGetNativeOccupied(armory, out int occupied));
-                Assert.AreEqual(4, occupied);
+                Assert.AreEqual(quantity, occupied);
                 Assert.IsTrue(fixture.Runtime.TryGetNativeOccupied(granary, out int foreign));
                 Assert.AreEqual(9, foreign);
                 Assert.AreEqual(1, effects.NativeInstalls);
@@ -217,6 +231,36 @@ namespace APISharedTests
                 Assert.IsFalse(fixture.Runtime.TryPublishEmptyPrivateArmoryCapacity(out _));
                 CheckpointRetiredStock(fixture, primary, alternate);
                 Assert.AreEqual(0, effects.Demand.Count);
+            }
+        }
+
+        [TestMethod]
+        public void NativeStorageArmoryStartupRetriesTickWithoutReinstallingCapacity()
+        {
+            var effects = new ArmoryStartupEffects { TickAvailable = false };
+            using (new RuntimeBinding(false, false, protectedStorage: true, activate: false, retirementOnly: true,
+                checkpointAvailable: true, armoryStartup: effects, configure: binding =>
+                {
+                    var participant = new PrivateRestoreMember(binding, "startup-retry", 0).Participant;
+                    Assert.IsFalse(binding.Runtime.TryRegisterPrivateArmoryCapacity(binding.Retirement, participant,
+                        out var refused, out string reason));
+                    Assert.IsNull(refused);
+                    StringAssert.Contains(reason, "tick registration refusal");
+                    Assert.AreEqual(1, effects.NativeInstalls);
+                    Assert.AreEqual(1, effects.TickRegistrations);
+                    Assert.IsNull(effects.RegisteredTick);
+                    Assert.AreEqual(0, effects.Demand.Count);
+
+                    effects.TickAvailable = true;
+                    Assert.IsTrue(binding.Runtime.TryRegisterPrivateArmoryCapacity(binding.Retirement, participant,
+                        out var owner, out reason), reason);
+                    Assert.IsNotNull(owner);
+                    Assert.AreEqual(1, effects.NativeInstalls);
+                    Assert.AreEqual(2, effects.TickRegistrations);
+                    Assert.IsNotNull(effects.RegisteredTick);
+                    CollectionAssert.AreEqual(new[] { true }, effects.Demand);
+                }))
+            {
             }
         }
 

@@ -1987,6 +1987,8 @@ before changing a request; preload clips outside playback callbacks. If your rul
 needs only some named situations or sources, pass a `SoundSourceSelection` to
 `TryRegister` so the other soldier sounds stay native ([source selections](AUDIO.md#source-selections)).
 See the [audio integration guide](AUDIO.md#situational-sound-rules).
+Filter ordinary nonfatal vocals with the [melee](AUDIO.md#melee-pain-playback)
+and [projectile](AUDIO.md#projectile-pain-playback) playback situations.
 
 ### Consumer filters, repeat limits and other sound policies
 
