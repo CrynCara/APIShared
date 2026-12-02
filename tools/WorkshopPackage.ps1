@@ -104,7 +104,7 @@ function Assert-ApiWorkshopPathPart([string]$Name) {
 }
 
 # Run on the author's disposable release staging tree, before the manifest hashes are written.
-function Expand-ApiWorkshopOptInLayout([string]$Plugins, [string]$MinimumAPISharedVersion) {
+function Expand-ApiWorkshopOptInLayout([string]$Plugins, [string]$MinimumAPISharedVersion, [scriptblock]$Complete) {
     Assert-ApiWorkshopUnlinkedTree $Plugins
     $roots = @(Get-ChildItem -LiteralPath $Plugins -Force -Directory)
     $identities = [Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
@@ -154,7 +154,7 @@ function Expand-ApiWorkshopOptInLayout([string]$Plugins, [string]$MinimumAPIShar
                 $moves.Add(@{Source=$source; Target=$target})
             }
             $info.PSObject.Properties.Remove('APISharedExtractMods')
-            $controls.Add(@{Path=$infoPath; Original=$json; Manifest=$info})
+            $controls.Add(@{Path=$infoPath; Original=[IO.File]::ReadAllBytes($infoPath); Manifest=$info})
         }
         if (-not $steamApps) { continue }
         if ($steamApps.Value -is [array] -and -not $steamApps.Value.Count) { continue }
@@ -177,7 +177,6 @@ function Expand-ApiWorkshopOptInLayout([string]$Plugins, [string]$MinimumAPIShar
         $archives.Add(@{Source=$archive.FullName; Root=$root; Manifest=$wrapper})
     }
 
-    $encoding = [Text.UTF8Encoding]::new($false)
     $undo = [Collections.Generic.Stack[scriptblock]]::new()
     try {
         foreach ($move in $moves) {
@@ -222,9 +221,10 @@ function Expand-ApiWorkshopOptInLayout([string]$Plugins, [string]$MinimumAPIShar
             Write-ApiWorkshopLayoutJson $infoPath $gate.Manifest
         }
         foreach ($control in $controls) {
-            $undo.Push({ [IO.File]::WriteAllText($control.Path, $control.Original, $encoding) }.GetNewClosure())
+            $undo.Push({ [IO.File]::WriteAllBytes($control.Path, $control.Original) }.GetNewClosure())
             Write-ApiWorkshopLayoutJson $control.Path $control.Manifest
         }
+        & $Complete
     } catch {
         $failure = $_
         $rollbackErrors = @()

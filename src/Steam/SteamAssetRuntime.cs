@@ -1,7 +1,6 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
-using System.Linq;
 using APIShared.Internal;
 using BepInEx;
 using BepInEx.Bootstrap;
@@ -41,12 +40,8 @@ namespace APIShared.Steam
                     }
                 }
 
-                pending = new List<SteamAssetPackage>();
-                foreach (var group in packages.GroupBy(package => package.Guid, StringComparer.OrdinalIgnoreCase).OrderBy(group => group.Key, StringComparer.Ordinal))
-                {
-                    if (group.Count() == 1) pending.Add(group.First());
-                    else NativeApiLog.Warning(logger, "SteamAppDependencies skipped [" + group.Key + "]: multiple wrappers declare this payload GUID.");
-                }
+                pending = SteamAssetPackage.SelectRegistered(packages, RegisteredDirectory, WarnInactiveWrapper,
+                    guid => NativeApiLog.Warning(logger, "SteamAppDependencies skipped [" + guid + "]: multiple active wrappers declare this payload GUID."));
 
                 // SE offers early Steam initialization before APIShared Awake. Query now if it
                 // succeeded, and retry unavailable results only on the ordinary Steam event.
@@ -85,9 +80,9 @@ namespace APIShared.Steam
         {
             var manager = GameAssetModManager.Instance;
             string context = "SteamAppDependencies skipped [" + package.Guid + "]: ";
-            if (!manager.TryGetRegisteredDirectory(package.WrapperGuid, out string wrapper) || !SteamAssetPackage.PathsEqual(wrapper, package.WrapperPath))
+            if (!package.MatchesRegisteredWrapper(RegisteredDirectory(package.WrapperGuid)))
             {
-                NativeApiLog.Warning(logger, context + "the Extender did not register the declared wrapper at " + package.WrapperPath + ".");
+                WarnInactiveWrapper(package);
                 return false;
             }
             if (manager.IsRegistered(package.Guid) || Chainloader.PluginInfos.ContainsKey(package.Guid))
@@ -120,5 +115,11 @@ namespace APIShared.Steam
                 NativeApiLog.Info(logger, "SteamAppDependencies registered [" + package.Guid + "] from " + package.Path + ".");
             return false;
         }
+
+        private static string RegisteredDirectory(string guid) =>
+            GameAssetModManager.Instance.TryGetRegisteredDirectory(guid, out string directory) ? directory : null;
+
+        private static void WarnInactiveWrapper(SteamAssetPackage package) =>
+            NativeApiLog.Warning(logger, "SteamAppDependencies skipped [" + package.Guid + "]: the Extender did not register the declared wrapper at " + package.WrapperPath + ".");
     }
 }

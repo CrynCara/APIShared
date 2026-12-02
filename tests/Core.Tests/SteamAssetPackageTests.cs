@@ -56,6 +56,39 @@ public sealed class SteamAssetPackageTests
     }
 
     [TestMethod]
+    public void OnlyExtenderWinnersParticipateInPayloadDuplicateCheck()
+    {
+        SteamAssetPackage Candidate(string name, string guid, string version)
+        {
+            string wrapper = Path.Combine(root, name);
+            string payload = Path.Combine(wrapper, "SteamAssets", "PayloadGuid");
+            Directory.CreateDirectory(payload);
+            File.WriteAllText(Path.Combine(wrapper, "info.json"),
+                $"{{\"GUID\":\"{guid}\",\"Version\":\"{version}\",\"APISharedSteamAssets\":\"SteamAssets/PayloadGuid\"}}");
+            File.WriteAllText(Path.Combine(payload, "info.json"), "{" + PayloadFields + "}");
+            return SteamAssetPackage.Read(wrapper, _ => Assert.Fail());
+        }
+
+        var old = Candidate("old", "WrapperGuid", "1.0");
+        var current = Candidate("current", "WrapperGuid", "2.0");
+        var competing = Candidate("competing", "DifferentWrapperGuid", "1.0");
+        var inactive = new List<SteamAssetPackage>();
+        var ambiguous = new List<string>();
+        var selected = SteamAssetPackage.SelectRegistered(new[] { old, current, competing },
+            guid => guid == current.WrapperGuid ? current.WrapperPath : null, inactive.Add, ambiguous.Add);
+        CollectionAssert.AreEqual(new[] { current }, selected);
+        CollectionAssert.AreEqual(new[] { old, competing }, inactive);
+        Assert.AreEqual(0, ambiguous.Count);
+
+        inactive.Clear();
+        selected = SteamAssetPackage.SelectRegistered(new[] { old, current, competing },
+            guid => guid == current.WrapperGuid ? current.WrapperPath : competing.WrapperPath, inactive.Add, ambiguous.Add);
+        Assert.AreEqual(0, selected.Count);
+        CollectionAssert.AreEqual(new[] { old }, inactive);
+        CollectionAssert.AreEqual(new[] { "PayloadGuid" }, ambiguous);
+    }
+
+    [TestMethod]
     [DataRow("\"SteamAppDependencies\":null")]
     [DataRow("\"SteamAppDependencies\":[]")]
     [DataRow("\"SteamAppDependencies\":[0]")]

@@ -1,6 +1,7 @@
 using APIShared.Workshop;
 using APIShared.Workshop.Install;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
+using System.IO.Compression;
 
 namespace APIShared.Core.Tests;
 
@@ -40,6 +41,57 @@ public sealed class WorkshopPackageTests
         return InstallSwap.Apply(paths, plan.WorkshopId, _ => { });
     }
     private WorkshopInstallPlan Plan(WorkshopAction action, ulong id = 123) => WorkshopInstallation.Prepare("owner", Game, id, action == WorkshopAction.Remove ? null! : Source, action);
+
+    [TestMethod]
+    public void PublishingRejectsSteamWrappersThatTheRuntimeCannotLoad()
+    {
+        Write(Source, "Payload/" + Root + "/info.json",
+            "{\"GUID\":\"Wrapper\",\"Version\":\"1.0.0\",\"APISharedSteamAssets\":\"SteamAssets/Asset\"}");
+        Write(Source, "Payload/" + Root + "/SteamAssets/Asset/info.json",
+            "{\"GUID\":\"Asset\",\"Version\":\"1.0.0\",\"SteamAppDependencies\":[3024040]}");
+        Write(Source, "Payload/" + Root + "/Override/Asset.txt", "outside the gate");
+        var draft = new WorkshopPackageDraft("Pack", "1.0.0", "0.84.0");
+        Assert.ThrowsExactly<InvalidDataException>(() => WorkshopPackageBuilder.Manifest(Source, draft));
+        Directory.Delete(WorkshopPaths.Inside(Source, "Payload/" + Root + "/Override"), true);
+        Write(Source, "Payload/" + Root + "/SteamAssets/Asset/Asset.dll", "outside the asset-only contract");
+        Assert.ThrowsExactly<InvalidDataException>(() => WorkshopPackageBuilder.Manifest(Source, draft));
+    }
+
+    [TestMethod]
+    public void PreviouslyPublishedSteamLayoutStillProvidesAnOwnershipClaim()
+    {
+        string infoPath = "Payload/" + Root + "/info.json";
+        Write(Source, infoPath, "{\"GUID\":\"LegacyAsset\",\"Version\":\"1.0.0\",\"SteamAppDependencies\":[3024040]}");
+        string file = WorkshopPaths.Inside(Source, infoPath);
+        var package = WorkshopPackageCodec.Read(WorkshopPackageCodec.Write(new {
+            SchemaVersion = 1, PackageId = "LegacyAsset", Version = "1.0.0", MinimumAPISharedVersion = "0.83.0",
+            Roots = new[] { Root }, Files = new[] { new WorkshopFile(Root + "/info.json", new FileInfo(file).Length, WorkshopInventory.Hash(file)) }
+        }));
+        WorkshopPaths.VerifyPublishedInventory(package, Source);
+        CollectionAssert.AreEqual(new[] { "LegacyAsset" }, package.ModGuids.ToArray());
+        Assert.ThrowsExactly<InvalidDataException>(() => WorkshopPaths.Verify(package, Source));
+    }
+
+    [TestMethod]
+    public void PackedSteamPayloadIdentityIsInventoryAndOwnershipEvidence()
+    {
+        Write(Source, "Payload/" + Root + "/info.json",
+            "{\"GUID\":\"Wrapper\",\"Version\":\"1.0.0\",\"APISharedSteamAssets\":\"SteamAssets/Asset.semod\"}");
+        string archivePath = WorkshopPaths.Inside(Source, "Payload/" + Root + "/SteamAssets/Asset.semod");
+        Directory.CreateDirectory(Path.GetDirectoryName(archivePath)!);
+        using (var zip = ZipFile.Open(archivePath, ZipArchiveMode.Create))
+        using (var writer = new StreamWriter(zip.CreateEntry("info.json").Open()))
+            writer.Write("{\"GUID\":\"Asset\",\"Version\":\"2.1.0\",\"SteamAppDependencies\":[3024040]}");
+        var draft = new WorkshopPackageDraft("Pack", "1.0.0", "0.84.0");
+        var package = WorkshopPackageCodec.Read(WorkshopPackageBuilder.Manifest(Source, draft));
+        WorkshopPaths.Verify(package, Source);
+        CollectionAssert.AreEqual(new[] { "Asset", "Wrapper" }, package.ModGuids.ToArray());
+        Assert.AreEqual(new Version(2, 1, 0, 0), package.ModVersions["Asset"]);
+        CollectionAssert.AreEqual(new[] { "Asset", "Wrapper" }, WorkshopPaths.ReadDeclaredGuids(package, Source).ToArray());
+
+        Write(Source, "Payload/BepInEx/plugins/Other/info.json", "{\"GUID\":\"Asset\",\"Version\":\"2.0.0\"}");
+        Assert.ThrowsExactly<InvalidDataException>(() => WorkshopPackageBuilder.Manifest(Source, draft));
+    }
 
     [TestMethod]
     public void StartupStagingRejectsANewerLocalVersionAfterTheOffer()
@@ -197,6 +249,42 @@ public sealed class WorkshopPackageTests
         Assert.AreEqual("unverified replacement", Read(OldChild + "/Child.dll"));
         Assert.AreEqual("<missing>", Read(ChildRoot + "/Child.dll"));
         Assert.IsNull(WorkshopInstallation.ReadReceipt(Game, 123));
+    }
+
+    [TestMethod]
+    [DataRow(false)]
+    [DataRow(true)]
+    public void SplitRootsRecoverPersistedPlayerFilesFromAnUninstalledNestedPackage(bool interrupt)
+    {
+        Write(Source, "Payload/" + Root + "/apishared-keep.txt", "Mods/Child/LobbyModSettings/ persist\n");
+        var old = NestedPackage();
+        Install(Plan(WorkshopAction.Install));
+        Write(Game, OldChild + "/LobbyModSettings/user.json", "persisted player data");
+        Install(Plan(WorkshopAction.Remove));
+        var paths = new InstallPaths(Game);
+        Assert.IsNull(WorkshopInstallation.ReadReceipt(Game, 123));
+        Assert.IsFalse(Directory.Exists(WorkshopPaths.Inside(Game, OldChild)));
+        Assert.IsTrue(File.Exists(Path.Combine(paths.Park(old.PackageId, Root), "Mods", "Child", "LobbyModSettings", "user.json")));
+
+        Drop("apishared-keep.txt");
+        SplitPackage(old);
+        WorkshopStaging.StagePlan(paths, Plan(WorkshopAction.Install), _ => { });
+        if (interrupt)
+        {
+            InstallBatch.Fault = step => { if (step == "new-moved") throw new InstallCrashSimulation(step); };
+            try { Assert.ThrowsExactly<InstallCrashSimulation>(() => InstallRunner.Run(Game, _ => { }, _ => { })); }
+            finally { InstallBatch.Fault = null; }
+            var recovery = new List<string>();
+            Assert.IsTrue(InstallRunner.Run(Game, _ => { }, recovery.Add));
+            Assert.HasCount(1, recovery);
+            Assert.IsTrue(File.Exists(Path.Combine(paths.Park(old.PackageId, Root), "Mods", "Child", "LobbyModSettings", "user.json")));
+            Assert.AreEqual("<missing>", Read(ChildRoot + "/Child.dll"));
+            WorkshopStaging.StagePlan(paths, Plan(WorkshopAction.Install), _ => { });
+        }
+        Assert.IsTrue(InstallRunner.Run(Game, _ => { }, message => Assert.Fail(message)));
+        Assert.AreEqual("new code", Read(ChildRoot + "/Child.dll"));
+        Assert.AreEqual("persisted player data", Read(ChildRoot + "/LobbyModSettings/user.json"));
+        Assert.IsFalse(Directory.Exists(paths.Park(old.PackageId, Root)), "migration consumes the parked old host");
     }
 
     [TestMethod]

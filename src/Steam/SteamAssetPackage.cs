@@ -16,11 +16,12 @@ namespace APIShared.Steam
         internal const string AppsProperty = "SteamAppDependencies";
         private const long MaximumManifestSize = 1024 * 1024;
 
-        private SteamAssetPackage(string wrapperGuid, string wrapperPath, string guid, string path, uint[] appIds)
+        private SteamAssetPackage(string wrapperGuid, string wrapperPath, string guid, string version, string path, uint[] appIds)
         {
             WrapperGuid = wrapperGuid;
             WrapperPath = wrapperPath;
             Guid = guid;
+            Version = version;
             Path = path;
             AppIds = appIds;
         }
@@ -28,6 +29,7 @@ namespace APIShared.Steam
         internal string WrapperGuid { get; }
         internal string WrapperPath { get; }
         internal string Guid { get; }
+        internal string Version { get; }
         internal string Path { get; }
         private uint[] AppIds { get; }
 
@@ -87,8 +89,32 @@ namespace APIShared.Steam
                     throw new InvalidDataException(AppsProperty + " requires positive integer Steam app IDs in the UInt32 range.");
                 if (seen.Add((uint)id)) idsToCheck.Add((uint)id);
             }
-            return new SteamAssetPackage(outerGuid, wrapper, guid, path, idsToCheck.ToArray());
+            return new SteamAssetPackage(outerGuid, wrapper, guid, WorkshopPackageCodec.Text(inner, "Version"), path, idsToCheck.ToArray());
         }
+
+        internal static List<SteamAssetPackage> SelectRegistered(
+            IEnumerable<SteamAssetPackage> candidates, Func<string, string> registeredDirectory,
+            Action<SteamAssetPackage> inactive, Action<string> ambiguous)
+        {
+            // The Extender has already selected one physical copy of each wrapper GUID.
+            var registered = new List<SteamAssetPackage>();
+            foreach (SteamAssetPackage candidate in candidates)
+            {
+                if (candidate.MatchesRegisteredWrapper(registeredDirectory(candidate.WrapperGuid))) registered.Add(candidate);
+                else inactive(candidate);
+            }
+
+            var result = new List<SteamAssetPackage>();
+            foreach (var group in registered.GroupBy(package => package.Guid, StringComparer.OrdinalIgnoreCase).OrderBy(group => group.Key, StringComparer.Ordinal))
+            {
+                if (group.Count() == 1) result.Add(group.First());
+                else ambiguous(group.Key);
+            }
+            return result;
+        }
+
+        internal bool MatchesRegisteredWrapper(string directory) =>
+            !string.IsNullOrEmpty(directory) && PathsEqual(directory, WrapperPath);
 
         internal SteamAppAccess CheckAccess(Func<uint, SteamAppAccess> query, out uint appId)
         {

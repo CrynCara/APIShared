@@ -163,6 +163,18 @@ try {
             throw "Malformed extraction moved files: $option"
         }
     }
+    $settings = Join-Path $plugins 'Pack/Mods/Empty/config/player.txt'
+    [void][IO.Directory]::CreateDirectory((Split-Path -Parent $settings))
+    [IO.File]::WriteAllText($settings, 'local settings')
+    [IO.File]::WriteAllText($packInfo, '{"GUID":"Pack","Version":"1.0","APISharedExtractMods":["Mods/Empty"]}', [Text.UTF8Encoding]::new($true))
+    $originalPackInfo = Get-WorkshopFileHash $packInfo
+    $rejected = $false
+    try { $null = & $prepare -Directory $optInStage -PackageId 'Pack' -Version '1.0' -MinimumAPISharedVersion '0.84.0' }
+    catch { $rejected = $_.Exception.Message -like 'Invalid payload target:*' }
+    if (-not $rejected -or -not [IO.File]::Exists($settings) -or [IO.Directory]::Exists((Join-Path $plugins 'Empty')) -or
+        (Get-WorkshopFileHash $packInfo) -cne $originalPackInfo -or (Get-WorkshopFileHash $manifestPath) -cne $first) {
+        throw 'Final inventory rejection did not restore the authored layout and previous manifest.'
+    }
 } finally {
     # The fixture is generated locally and contains no links or external paths.
     if (-not [IO.Path]::GetFullPath($fixture).StartsWith([IO.Path]::GetTempPath(), [StringComparison]::OrdinalIgnoreCase)) { throw 'Unsafe fixture path.' }

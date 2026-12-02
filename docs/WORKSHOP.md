@@ -192,7 +192,8 @@ the previous receipt for the same Workshop item or an audited historical
 delivery. Move the old host's keep declarations for the relocated files to
 the new child's keep list. The preloader copies the selected files from
 their last on-disk state in the same transaction that installs the separate
-roots and replaces the old host. Keep the migration declarations in later
+roots and replaces the old host. Reinstalling after an uninstall also
+carries over selected `persist` files parked for the old host. Keep the migration declarations in later
 releases while players can update directly from the old layout. An independently installed child at the
 target blocks the update until the conflicting installation is resolved.
 
