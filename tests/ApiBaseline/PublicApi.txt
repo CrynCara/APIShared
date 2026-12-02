@@ -4794,6 +4794,7 @@ APIShared.WorldMutations.WorldMutationCompletion | public APIShared.WorldMutatio
 APIShared.WorldMutations.WorldMutationCompletion | public System.Exception Failure { get; }
 APIShared.WorldMutations.WorldMutationCompletion | public bool OriginalInvoked { get; }
 APIShared.WorldMutations.WorldMutationCompletion | public bool OriginalReturned { get; }
+APIShared.WorldMutations.WorldMutationCompletion | public bool TryGetRemovedActor(out APIShared.WorldMutations.WorldMutationRemovedActor actor)
 APIShared.WorldMutations.WorldMutationCompletion | public long ReturnValue { get; }
 APIShared.WorldMutations.WorldMutationContext | public sealed class APIShared.WorldMutations.WorldMutationContext
 APIShared.WorldMutations.WorldMutationContext | public APIShared.WorldMutations.WorldMutationSource Source { get; }
@@ -4823,6 +4824,11 @@ APIShared.WorldMutations.WorldMutationEvents | public static APIShared.WorldMuta
 APIShared.WorldMutations.WorldMutationEvents | public static bool IsAvailable { get; }
 APIShared.WorldMutations.WorldMutationEvents | public static bool TryGetCurrentWorld(out long sessionId, out long worldGeneration)
 APIShared.WorldMutations.WorldMutationEvents | public static bool TryRegister(string ownerGuid, string registrationId, APIShared.WorldMutations.IWorldMutationObserver observer, out string reason, int order = 0, APIShared.WorldMutations.WorldMutationSource sources = (APIShared.WorldMutations.WorldMutationSource)32767, System.Func<bool> enabled = null)
+APIShared.WorldMutations.WorldMutationRemovedActor | public struct APIShared.WorldMutations.WorldMutationRemovedActor
+APIShared.WorldMutations.WorldMutationRemovedActor | public int NativeType { get; }
+APIShared.WorldMutations.WorldMutationRemovedActor | public int ObjectId { get; }
+APIShared.WorldMutations.WorldMutationRemovedActor | public uint GlobalId { get; }
+APIShared.WorldMutations.WorldMutationRemovedActor | public ushort Owner { get; }
 APIShared.WorldMutations.WorldMutationSource | public enum APIShared.WorldMutations.WorldMutationSource : int
 APIShared.WorldMutations.WorldMutationSource | AiWall = 8
 APIShared.WorldMutations.WorldMutationSource | AivBuildStep = 1
@@ -4840,4 +4846,5 @@ APIShared.WorldMutations.WorldMutationSource | HumanWall = 4
 APIShared.WorldMutations.WorldMutationSource | MoatDig = 2048
 APIShared.WorldMutations.WorldMutationSource | MoatFill = 4096
 APIShared.WorldMutations.WorldMutationSource | None = 0
+APIShared.WorldMutations.WorldMutationSource | UnitRemoval = 32768
 APIShared.WorldMutations.WorldMutationSource | WallRemoval = 16384

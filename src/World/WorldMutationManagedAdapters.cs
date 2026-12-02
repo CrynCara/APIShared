@@ -35,6 +35,10 @@ namespace APIShared.WorldMutations
                     () => { System.Threading.Volatile.Write(ref suspended, 1); Registry.Invalidate(); },
                     () => { Registry.Invalidate(); System.Threading.Volatile.Write(ref suspended, 0); }, out string reason))
                 throw new InvalidOperationException(reason);
+            // EngineInterface assigns its private monitor once in its static constructor.
+            // Missing monitor support suppresses the additional removal receipt only.
+            try { actorReadMonitor = Internal.EngineMonitor.Current; }
+            catch (Exception error) { Report(error); }
             System.Threading.Volatile.Write(ref worldLifecycleReady,1);
             if (ApiShared.ForMod(APISharedPlugin.PluginGuid).TryGetAivBuildStep(out _, out _))
                 Available(WorldMutationSource.AivBuildStep);
@@ -47,6 +51,8 @@ namespace APIShared.WorldMutations
                 "c_game_ai_build_wall_delegate", WorldMutationSource.AiWall, false);
             TryInstall(assembly, "BulkBuildingDetours", "c_game_building_bulldoze_hook_impl",
                 "c_game_building_bulldoze_delegate", WorldMutationSource.BuildingRemoval, true);
+            TryInstall(assembly, "BulkUnitDetours", "c_game_unit_delete_hook_impl",
+                "c_game_unit_delete_hook_delegate", WorldMutationSource.UnitRemoval, true);
             TryInstall(assembly, "BulkBuildingDetours", "c_game_bulldoze_wall_hook_impl",
                 "c_game_bulldoze_wall_delegate", WorldMutationSource.WallRemoval, false);
             string[] editor = { "set_tiletype", "set_tiletype_to_none", "set_height_to_preset", "raise_tileheight",
@@ -75,9 +81,14 @@ namespace APIShared.WorldMutations
                 if (method.ReturnType != invoke.ReturnType || !method.GetParameters().Select(p => p.ParameterType)
                     .SequenceEqual(invoke.GetParameters().Select(p => p.ParameterType)))
                     throw new InvalidOperationException("World-mutation outer wrapper ABI changed.");
-                if (existingBuildOwner && (source == WorldMutationSource.BuildStructure
-                    ? !Buildings.HumanConstructionRuntime.HasBuildOriginalBoundary : !Buildings.HumanConstructionRuntime.HasRemovalOriginalBoundary))
-                    throw new InvalidOperationException("The existing building-original owner did not initialize.");
+                if (existingBuildOwner && !(source switch
+                {
+                    WorldMutationSource.BuildStructure => Buildings.HumanConstructionRuntime.HasBuildOriginalBoundary,
+                    WorldMutationSource.BuildingRemoval => Buildings.HumanConstructionRuntime.HasRemovalOriginalBoundary,
+                    WorldMutationSource.UnitRemoval => Buildings.HumanConstructionRuntime.HasUnitRemovalOriginalBoundary,
+                    _ => false
+                }))
+                    throw new InvalidOperationException("The existing final-original owner did not initialize.");
                 var targets = new List<MethodInfo> { method };
                 if (!existingBuildOwner)
                     foreach (var nested in type.GetNestedTypes(BindingFlags.Public | BindingFlags.NonPublic))
@@ -110,6 +121,7 @@ namespace APIShared.WorldMutations
                 case WorldMutationSource.HumanWall: expected = new[] { pointer, integer, integer, integer, integer, integer, mapper, integer }; break;
                 case WorldMutationSource.AiWall: expected = new[] { pointer, integer, integer, integer, mapper }; break;
                 case WorldMutationSource.BuildingRemoval: expected = new[] { typeof(RedBird.Core.Memory.NativePointer<SHCDESE.Interop.GameBuildingManager>), integer }; break;
+                case WorldMutationSource.UnitRemoval: expected = new[] { typeof(RedBird.Core.Memory.NativePointer<SHCDESE.Interop.GameUnitManager>), typeof(uint) }; break;
                 case WorldMutationSource.WallRemoval: expected = new[] { pointer, integer, integer }; break;
                 case WorldMutationSource.EditorTileType: expected = new[] { pointer, integer, integer, integer, integer, integer, integer, typeof(byte) }; break;
                 case WorldMutationSource.EditorHeightPreset:

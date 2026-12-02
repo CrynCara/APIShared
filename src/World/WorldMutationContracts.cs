@@ -38,7 +38,10 @@ namespace APIShared.WorldMutations
         BuildingRemoval = 8192,
         /// <summary>Effective wall/moat-removal original; final tile geometry still requires verification.</summary>
         WallRemoval = 16384,
-        /// <summary>Every declared source. Check AvailableSources for initialized adapters.</summary>
+        /// <summary>Terminal clearing of a unit record by its final native removal original. Opt in explicitly.</summary>
+        UnitRemoval = 32768,
+        /// <summary>The original world-mutation source set. Add UnitRemoval explicitly for terminal units.
+        /// Check AvailableSources for initialized adapters.</summary>
         All = 32767
     }
 
@@ -100,8 +103,10 @@ namespace APIShared.WorldMutations
         public int Direction => Source == WorldMutationSource.BuildStructure ? (int)arguments[6] : 0;
         /// <summary>Native moat task slot, or zero for another source.</summary>
         public int TaskSlot => Source == WorldMutationSource.MoatDig || Source == WorldMutationSource.MoatFill ? (int)arguments[1] : 0;
-        /// <summary>Building ID for terminal cleanup, or zero for another source.</summary>
-        public int ObjectId => Source == WorldMutationSource.BuildingRemoval ? (int)arguments[1] : 0;
+        /// <summary>One-based building or unit ID for terminal cleanup, or zero for another source.
+        /// Unsigned unit IDs outside the valid managed range return zero.</summary>
+        public int ObjectId => Source == WorldMutationSource.BuildingRemoval ? (int)arguments[1] :
+            Source == WorldMutationSource.UnitRemoval && arguments[1] > 0 && arguments[1] <= int.MaxValue ? (int)arguments[1] : 0;
         /// <summary>Packed editor center tile ID; -1 for XY deletion and other sources.</summary>
         public int TileId => Source == WorldMutationSource.WallRemoval ? (int)arguments[2] : !IsEditor || Source == WorldMutationSource.EditorDelete ? -1 :
             (int)arguments[Source == WorldMutationSource.EditorTileType ? 2 : 1];
@@ -111,10 +116,39 @@ namespace APIShared.WorldMutations
             WorldMutationSource.EditorHeightEven | WorldMutationSource.EditorDelete)) != 0;
     }
 
+    /// <summary>Identity seen immediately before a terminal removal whose exact slot then had a zero global ID.
+    /// All fields are copied values and may be retained together with the completion's world and batch IDs.</summary>
+    public readonly struct WorldMutationRemovedActor
+    {
+        internal WorldMutationRemovedActor(int objectId, uint globalId, ushort owner, int nativeType)
+        { ObjectId = objectId; GlobalId = globalId; Owner = owner; NativeType = nativeType; }
+
+        /// <summary>One-based building or unit ID in the completion's source domain.</summary>
+        public int ObjectId { get; }
+        /// <summary>Nonzero identity from the slot before the effective native original.</summary>
+        public uint GlobalId { get; }
+        /// <summary>Building owner or unit controlling player. Zero can denote a neutral actor.</summary>
+        public ushort Owner { get; }
+        /// <summary>Building type or unit chimp value. Interpret using the completion's source.</summary>
+        public int NativeType { get; }
+    }
+
     /// <summary>One original call's outcome; child completion is not permission to mutate the world.</summary>
     public sealed class WorldMutationCompletion
     {
+        private WorldMutationRemovedActor removedActor;
         internal WorldMutationCompletion(WorldMutationContext context) { Context = context; }
+        internal void SetRemovedActor(WorldMutationRemovedActor actor) => removedActor = actor;
+
+        /// <summary>In a removal receipt's Complete callback, returns the old identity only if the
+        /// actual original returned normally and the same validated slot had a zero global ID immediately
+        /// afterward in the same native world. APIShared must hold its validated engine monitor on the
+        /// publisher thread on both sides. Failed reads and an overwritten slot supply no receipt.</summary>
+        /// <remarks>The result supplies no write authority. Enclosing and nested intervals can both
+        /// witness the same removal. Consumers must handle repeats idempotently and revalidate the
+        /// world before applying queued work. No receipt is replayed.</remarks>
+        public bool TryGetRemovedActor(out WorldMutationRemovedActor actor)
+        { actor = removedActor; return actor.GlobalId != 0; }
         internal void Set(bool invoked, bool returned, long result, Exception error)
         { OriginalInvoked = invoked; OriginalReturned = returned; ReturnValue = result; Failure = error; }
         /// <summary>The exact immutable begin context.</summary>

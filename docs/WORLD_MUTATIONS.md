@@ -16,6 +16,8 @@ for logical activation. There is no replay, unregistration, background queue or
 implicit UI dispatch. Registration fails before any source is available; requesting
 a mask does not promise every bit initialized. Require the necessary source bits
 explicitly, and recheck availability after mission/editor start.
+The default set keeps the original source mask. Opt in to `UnitRemoval` separately.
+A registration that watches only unit removals leaves other root adapters dormant.
 
 Callbacks execute on the invoking simulation/editor thread. UI work must use a
 separate supported UI scheduler. Order is numeric, owner GUID ordinal, then
@@ -37,15 +39,29 @@ with the extender for those sources.
 `WorldMutationCompletion` records `OriginalInvoked`, `OriginalReturned`, integral
 `ReturnValue` and the original `Failure`. Normal return does not mean placement
 succeeded. Exceptions propagate unchanged and originals are never retried.
+For terminal building cleanup and explicitly selected unit removal,
+`TryGetRemovedActor` additionally provides the prior global ID, slot, owner
+and native type when the original clears that exact slot. The shared owner
+reads the same manager and managed native-world generation under the engine
+monitor before and after the original. Unavailable or overwritten slots give
+no receipt. The mark-for-deletion building callback is a separate earlier
+operation. Read the copied receipt in `Complete`, then revalidate the world
+when applying queued work. Nested calls can witness the same cleared identity.
+Consumers must handle repeats idempotently.
+
 Each child has an invocation ID, parent invocation ID and outer batch ID. Mirror
 siblings share the batch even though the extender runs them before public Pre.
 
 `OnBatchCompleted` runs after the outer wrapper's Post/finally processing. For
 AIV it encloses the entire native build-step original, including its cleanup and
 tail call; nested build observations do not independently close that AIV batch.
-The batch callback is supplied to every enabled registration in the batch snapshot;
-the source mask selects invocation begins, not batch callbacks. Consumers should
-ignore batches for which they accumulated no work.
+The batch callback is supplied to every enabled registration in the batch snapshot.
+A unit-removal root is delivered to registrations that explicitly include
+`UnitRemoval`. A legacy-source wrapper called from that root retains its own
+batch and publishes at its usual boundary. Unit removal nested in an existing legacy
+batch joins it. If demand first becomes active after outer wrapper entry, a
+single-original fallback can complete before the wrapper's public Post.
+Consumers should ignore batches for which they accumulated no work.
 
 **Batch completion is not general permission to mutate native state.** Calling
 frames outside the observed function can still be active. In particular, a
@@ -89,6 +105,7 @@ integers must be interpreted through the selected SDK enums.
 | EditorDelete | tile manager, X, Y, brush size |
 | MoatDig / MoatFill | tile manager, task slot |
 | BuildingRemoval | building manager, terminal building ID |
+| UnitRemoval | unit manager, unsigned terminal unit ID (opt in explicitly alongside `All` if needed) |
 | WallRemoval | tile manager, player ID, tile ID |
 
 Typed convenience properties select only applicable fields: `FrameIndex`, `X/Y`,
@@ -102,7 +119,7 @@ building direction; consumers must inspect the created compound where needed.
 
 Managed adapters decorate the extender's existing Original delegate and outer
 wrapper with permanent, rooted IL hooks. Human construction and terminal building
-removal cooperate with the existing `HumanConstructionRuntime` owner. Other entry
+and unit removal share the existing `HumanConstructionRuntime` final-original owner. Other entry
 detours are not installed for these sources. All seven editor root wrappers and
 their generated mirror closures are covered.
 

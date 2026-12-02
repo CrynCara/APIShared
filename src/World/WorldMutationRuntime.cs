@@ -6,6 +6,8 @@ using System.Runtime.ExceptionServices;
 using System.Threading;
 using BepInEx.Logging;
 using SHCDESE.API.LowLevel;
+using SHCDESE.API;
+using SHCDESE.Interop;
 
 namespace APIShared.WorldMutations
 {
@@ -14,6 +16,8 @@ namespace APIShared.WorldMutations
         private static ManualLogSource log;
         private static int suspended;
         private static int worldLifecycleReady;
+        private static object actorReadMonitor;
+        private static readonly WorldMutationActorReader ReadRemovalActor = TryReadActor;
         internal static bool IsWorldLifecycleReady=>Volatile.Read(ref worldLifecycleReady)!=0;
         private static readonly Func<WorldMutationWorld> ReadWorld = CurrentWorld;
         internal static readonly WorldMutationRegistry Registry = new WorldMutationRegistry(ReadWorld, Report);
@@ -59,8 +63,33 @@ namespace APIShared.WorldMutations
             if (value is ulong wide) return unchecked((long)wide);
             if (value is RedBird.Core.Memory.NativePointer<SHCDESE.Interop.GameBuildingManager> building)
                 return unchecked((long)building.Pointer);
+            if (value is RedBird.Core.Memory.NativePointer<GameUnitManager> unit)
+                return unchecked((long)unit.Pointer);
             return Convert.ToInt64(value);
         }
+
+        private static unsafe bool TryReadActor(WorldMutationContext context, out WorldMutationRemovedActor actor)
+        {
+            actor = default;
+            object monitor = actorReadMonitor;
+            if (monitor == null || !Monitor.IsEntered(monitor) || context.NativeContextAddress == 0) return false;
+            int id = context.ObjectId;
+            if (context.Source == WorldMutationSource.UnitRemoval)
+            {
+                var units = GameUnitManagerAPI.Instance;
+                if (units == null || (ulong)units.GetUnitManager().Pointer != context.NativeContextAddress ||
+                    !UnitAccess.TryGetById(units, id, out var unit, out _)) return false;
+                actor = new WorldMutationRemovedActor(id, unit->r_GlobalId, unit->r_ControllableForPlayerId, (int)unit->r_UnitChimp);
+                return true;
+            }
+
+            var buildings = GameBuildingManagerAPI.Instance;
+            if (buildings == null || (ulong)buildings.GetBuildingManager().Pointer != context.NativeContextAddress ||
+                !BuildingAccess.TryGetById(buildings, id, out var building, out _)) return false;
+            actor = new WorldMutationRemovedActor(id, building->r_GlobalId, building->r_PlayerIdOwner, (int)building->r_BuildingType);
+            return true;
+        }
+
         internal static object Dispatch(WorldMutationSource source, Delegate original, object[] args)
         {
             long fallback = 0;
@@ -79,11 +108,22 @@ namespace APIShared.WorldMutations
                     state = Begin(source, effective);
                 }
                 catch (Exception preparationError) { Report(preparationError); }
+                WorldMutationRemovedActor before = default;
+                if (source == WorldMutationSource.BuildingRemoval || source == WorldMutationSource.UnitRemoval)
+                {
+                    try { before = Registry.CaptureActorBeforeOriginal(state, ReadRemovalActor); }
+                    catch (Exception readError) { Report(readError); }
+                }
                 invoked = true;
                 try { result = original.DynamicInvoke(args); }
                 catch (TargetInvocationException error) when (error.InnerException != null)
                 { ExceptionDispatchInfo.Capture(error.InnerException).Throw(); throw; }
                 returned = true;
+                if (before.GlobalId != 0)
+                {
+                    try { Registry.ConfirmActorAfterOriginal(state, before, ReadRemovalActor); }
+                    catch (Exception readError) { Report(readError); }
+                }
                 return result;
             }
             catch (Exception error) { failure = error; throw; }

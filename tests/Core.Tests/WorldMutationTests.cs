@@ -32,6 +32,97 @@ namespace Core.Tests
         }
 
         [TestMethod]
+        public void UnitRemovalRequiresOptInWithoutChangingExistingNestedBatchCompletion()
+        {
+            var legacy = new Observer(); var unit = new Observer();
+            var registry = Registry(legacy);
+            registry.SetAvailable(WorldMutationSource.All | WorldMutationSource.UnitRemoval);
+            Assert.AreEqual(0L, registry.EnterBatch(WorldMutationSource.UnitRemoval));
+            Assert.IsTrue(registry.Register("test", "unit", unit, WorldMutationSource.UnitRemoval, null, 0, out _));
+            long root = registry.EnterBatch(WorldMutationSource.UnitRemoval);
+            var removed = registry.Begin(WorldMutationSource.UnitRemoval, new long[] { 123, 29 });
+            Assert.AreEqual(29, removed.Context.ObjectId);
+            registry.Complete(removed, true, true, 99, null);
+            registry.LeaveBatch(root, true);
+            Assert.AreEqual(0, legacy.Starts.Count);
+            Assert.AreEqual(0, legacy.Batches.Count);
+            Assert.AreEqual(1, unit.Starts.Count);
+            Assert.AreEqual(1, unit.Batches.Count);
+
+            root = registry.EnterBatch(WorldMutationSource.UnitRemoval);
+            removed = registry.Begin(WorldMutationSource.UnitRemoval, new long[] { 123, uint.MaxValue });
+            Assert.AreEqual(0, removed.Context.ObjectId);
+            long nested = registry.EnterBatch(WorldMutationSource.BuildingRemoval);
+            var building = registry.Begin(WorldMutationSource.BuildingRemoval, new long[] { 456, 14 });
+            Assert.AreEqual(0L, building.Context.ParentInvocationId);
+            registry.Complete(building, true, true, 0, null);
+            registry.LeaveBatch(nested, true);
+            Assert.AreEqual(1, legacy.Starts.Count);
+            Assert.AreEqual(1, legacy.Batches.Count);
+            Assert.AreEqual(WorldMutationSource.BuildingRemoval, legacy.Batches[0].BoundarySource);
+            var nestedUnit = registry.Begin(WorldMutationSource.UnitRemoval, new long[] { 123, 30 });
+            Assert.AreEqual(removed.Context.InvocationId, nestedUnit.Context.ParentInvocationId);
+            registry.Complete(nestedUnit, true, true, 0, null);
+            registry.Complete(removed, true, true, 99, null);
+            registry.LeaveBatch(root, true);
+            Assert.AreEqual(1, legacy.Batches.Count);
+
+            var onlyUnit = new WorldMutationRegistry(() => throw new Exception("must not read"), null);
+            onlyUnit.SetAvailable(WorldMutationSource.All | WorldMutationSource.UnitRemoval);
+            Assert.IsTrue(onlyUnit.Register("test", "only-unit", unit, WorldMutationSource.UnitRemoval, null, 0, out _));
+            Assert.AreEqual(0L, onlyUnit.EnterBatch(WorldMutationSource.BuildingRemoval));
+        }
+
+        [TestMethod]
+        public void RemovalEvidenceRequiresValidatedBlankSlotAndUnchangedWorld()
+        {
+            object token = new();
+            var observer = new Observer();
+            var registry = Registry(observer, () => new WorldMutationWorld(7, token));
+            int readCount = 0;
+            uint global = 42;
+            bool accessible = true, replaceAtRead = false;
+            WorldMutationActorReader read = (WorldMutationContext context, out WorldMutationRemovedActor actor) =>
+            {
+                readCount++;
+                actor = new WorldMutationRemovedActor(context.ObjectId, global, 7, 153);
+                if (replaceAtRead) token = new object();
+                return accessible;
+            };
+            // A previous observer can change the selected occupant during TryBegin.
+            // Only the value observed after that callback and before the original is authoritative.
+            observer.Before = _ => global = 63;
+            void Run(int mode)
+            {
+                global = 42; accessible = true; replaceAtRead = false;
+                long batch = registry.EnterBatch(WorldMutationSource.BuildingRemoval);
+                var state = registry.Begin(WorldMutationSource.BuildingRemoval, new long[] { 123, 15 });
+                var before = registry.CaptureActorBeforeOriginal(state, read);
+                Assert.AreEqual(63u, before.GlobalId);
+                if (mode == 1) accessible = false;
+                if (mode == 2) global = 95;
+                else if (mode != 3) global = 0;
+                if (mode == 4) token = new object();
+                if (mode == 5) replaceAtRead = true;
+                if (mode != 6) registry.ConfirmActorAfterOriginal(state, before, read);
+                registry.Complete(state, true, mode != 6, 123, mode == 6 ? new InvalidOperationException() : null);
+                registry.LeaveBatch(batch, mode != 6);
+            }
+            for (int mode = 0; mode < 7; mode++) Run(mode);
+            Assert.IsTrue(observer.Ends[0].TryGetRemovedActor(out var actor));
+            Assert.AreEqual(15, actor.ObjectId);
+            Assert.AreEqual(63u, actor.GlobalId);
+            Assert.AreEqual((ushort)7, actor.Owner);
+            Assert.AreEqual(153, actor.NativeType);
+            for (int index = 1; index < observer.Ends.Count; index++)
+            {
+                Assert.IsFalse(observer.Ends[index].TryGetRemovedActor(out var missing));
+                Assert.AreEqual(0u, missing.GlobalId);
+            }
+            Assert.AreEqual(12, readCount);
+        }
+
+        [TestMethod]
         public void SiblingAndNestedOriginalsHavePrivateReceiptsAndOneOuterCompletion()
         {
             var observer = new Observer(); var registry = Registry(observer);
