@@ -10,10 +10,13 @@ namespace APIShared.Audio
         internal readonly int[] Effects;
         internal SoundSource(int index, int returnRva, int type, int flag, string key, params int[] effects)
         { Index = index; ReturnRva = returnRva; UnitType = type; Flag = flag; Key = key; Effects = effects; }
+        // These audited origins identify the cue without attributing it to a unit.
+        internal bool IsMeleePain => UnitType == 0;
         internal bool Accepts(int effect) => Array.IndexOf(Effects, effect) >= 0;
         internal SoundSituation Situation(int effect)
         {
             if (ReturnRva == 0x15D2C6 || !Accepts(effect)) return SoundSituation.Unknown;
+            if (IsMeleePain) return SoundSituation.MeleePain;
             switch (effect)
             {
                 case 5: case 70: case 172: case 231: case 237: case 243: case 292: return SoundSituation.RangedWeaponFire;
@@ -39,6 +42,7 @@ namespace APIShared.Audio
             }
         }
         internal SituationEvidence Evidence(int effect) => Situation(effect) == SoundSituation.Unknown ? SituationEvidence.Unknown :
+            IsMeleePain ? SituationEvidence.NativeAudited :
             ReturnRva == 0x1700D2 && effect == 180 ? SituationEvidence.InGameConfirmed : SituationEvidence.Inferred;
     }
     internal static class SoundSources
@@ -136,6 +140,10 @@ namespace APIShared.Audio
             new SoundSource(88, 0x17E2A3, 85, 0, "Unit85.Source03", 69),
             new SoundSource(89, 0x17E449, 85, 0, "Unit85.Source04", 69),
             new SoundSource(90, 0x17F017, 85, 0, "Unit85.Source05", 145),
+            // 0x196D30 has separate tail jumps for wood and other contacts. These two CALLs
+            // are reached only by the ordinary eight voice choices after its health gate.
+            new SoundSource(91, 0x196E17, 0, 0, "MeleePain.Source01", 120, 155, 156),
+            new SoundSource(92, 0x196F68, 0, 0, "MeleePain.Source02", 157, 246, 247, 248, 249),
         };
         private static readonly Dictionary<int, SoundSource> returns = Build();
         private static Dictionary<int, SoundSource> Build()

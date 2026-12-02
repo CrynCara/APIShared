@@ -40,6 +40,13 @@ namespace APIShared.Audio
         internal static readonly byte[] MeleeAttackerSlotBytes = { 0x4C, 0x89, 0x54, 0x24, 0x70 };
         // Entry RSP + 8 is the routine's RSP after `sub rsp,0x30`; +0x70 is the spilled attacker offset.
         internal const int MeleeAttackerFrameOffset = 0x78;
+        // Unlike the damage frame, playback pain attribution trusts the entire audio-only
+        // producer. An occupied entry or altered branch leaves these two sources unavailable.
+        internal const int MeleePainRva = 0x196D30, MeleePainLength = 0x24D;
+        internal const string MeleePainHash = "C1995AE6B23909A308413DEA4967FD82D76D032D9E9BFA2825AED13D1BF64DF2";
+        internal static bool MatchesMeleePainProducer(ReadOnlySpan<byte> live)
+            => live.Length >= MeleePainRva + MeleePainLength &&
+                Sha256Hex.Of(live.Slice(MeleePainRva, MeleePainLength).ToArray()) == MeleePainHash;
 
         internal static string HashFile(string path)
         {

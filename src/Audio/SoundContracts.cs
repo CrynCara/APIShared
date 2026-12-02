@@ -49,7 +49,9 @@ namespace APIShared.Audio
         TunnelCollapse,
         /// <summary>Weapon cue chosen by the attacker type after a melee hit reduced the victim's health to zero.
         /// Reported by <see cref="SoundSourceEvents"/> only; Unity playback records of these calls stay Unknown.</summary>
-        MeleeKill
+        MeleeKill,
+        /// <summary>Ordinary nonfatal melee pain vocal. Available only on Unity playback when the two native cue sites are validated.</summary>
+        MeleePain
     }
     /// <summary>Evidence for this particular source and unit type, not every use of the situation enum.</summary>
     public enum SituationEvidence
@@ -128,7 +130,7 @@ namespace APIShared.Audio
         public int? TileX { get; }
         /// <summary>Source tile Y for spatial records; null for explicit/unknown records.</summary>
         public int? TileY { get; }
-        /// <summary>Snapshot type from validated native source attribution, otherwise null. Not a live unit ID.</summary>
+        /// <summary>Snapshot type for a source with a fixed unit type. Null for variable-type cues such as <see cref="SoundSituation.MeleePain"/>.</summary>
         public int? UnitType { get; }
     }
 

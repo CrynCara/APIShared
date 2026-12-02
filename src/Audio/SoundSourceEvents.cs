@@ -50,7 +50,8 @@ namespace APIShared.Audio
         /// Same contract as the overload without a selection, which equals <see cref="SoundSourceSelection.All"/>.</summary>
         /// <remarks>The callback receives only calls whose <see cref="SoundSourceArgs.SourceKey"/> is in
         /// <paramref name="sources"/>. While no enabled registration selects a source, its wrapper calls stay
-        /// native (no managed transition, no unit lookup). Order across registrations is unchanged.</remarks>
+        /// native (no managed transition, no unit lookup). An otherwise valid mixed selection ignores
+        /// playback-only pain. Order across registrations is unchanged.</remarks>
         /// <param name="ownerGuid">Owning plugin GUID.</param>
         /// <param name="registrationId">Stable ID, unique per owner.</param>
         /// <param name="pre">Callback receiving the call by reference.</param>
@@ -58,13 +59,15 @@ namespace APIShared.Audio
         /// <param name="registration">Rooted activation handle on success.</param>
         /// <param name="reason">Failure reason, empty on success.</param>
         /// <param name="order">Ascending callback order.</param>
-        /// <returns>False for missing arguments or a duplicate owner/ID pair.</returns>
+        /// <returns>False for missing arguments, a playback-only selection or a duplicate owner/ID pair.</returns>
         public static bool TryRegister(string ownerGuid, string registrationId, SoundSourceHandler pre, SoundSourceSelection sources,
             out SoundRegistration registration, out string reason, int order = 0)
         {
             registration = null;
             if (string.IsNullOrWhiteSpace(ownerGuid) || string.IsNullOrWhiteSpace(registrationId) || pre == null || sources == null)
             { reason = "Owner GUID, registration ID, a callback and a source selection are required."; return false; }
+            if (!sources.HasNativeSource())
+            { reason = "Select a native source. Melee pain attribution is available through SoundEvents."; return false; }
             var handle = new SoundRegistration(sources);
             lock (sync)
             {
