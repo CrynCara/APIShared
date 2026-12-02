@@ -225,9 +225,17 @@ namespace APIShared.Savegames
             written.Add(name, (byte[])data.Clone());
         }
 
-        // Internal captures may retain an older schema when the state still has its old meaning.
-        // A capture cannot promise readers older than the registration's compatibility floor.
-        internal void UseVersion(int recordVersion, int minimumReader)
+        /// <summary>Selects the record version and minimum reader for this capture.</summary>
+        /// <param name="recordVersion">A version from 1 through the registration's current version.</param>
+        /// <param name="minimumReader">The oldest compatible reader, from the registration's minimum reader through <paramref name="recordVersion"/>.</param>
+        /// <remarks>Call synchronously during this writer's capture and encode entries for the selected schema.
+        /// Every new capture starts with the registration's versions. An older schema selection with
+        /// retained unknown entries refuses replacement. Protected captures require a record version
+        /// at least as high as the enrolled reader floor and raise the encoded reader minimum to that
+        /// floor when needed.</remarks>
+        /// <exception cref="InvalidOperationException">The capture callback has returned.</exception>
+        /// <exception cref="ArgumentOutOfRangeException">A selected version is outside the applicable parameter range.</exception>
+        public void UseVersion(int recordVersion, int minimumReader)
         {
             if (closed) throw new InvalidOperationException("The save writer is only valid during capture.");
             if (recordVersion < 1 || recordVersion > currentVersion)

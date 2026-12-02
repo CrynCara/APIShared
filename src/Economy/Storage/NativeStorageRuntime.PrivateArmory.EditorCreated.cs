@@ -64,7 +64,7 @@ namespace APIShared.Economy
                     !TryGetPrivateRestoreClock(consumer.Session, out var clock) || clock.Context.StartKind != MissionStartKind.EditorCreated ||
                     !ReferenceEquals(clock.World, Volatile.Read(ref boundWorld)) || stagedSession != consumer.Session)
                 { reason = "Publish only in the matching managed-ready and bound editor-created world."; return false; }
-                if (!state.TryValidateRetiredTarget(owner.Retirement.Good, out reason)) return false;
+                if (!state.TryValidateRetiredTarget(owner.Retirement.Good, StoragePool.Armory, out reason)) return false;
 
                 var world = clock.World;
                 long epoch = WorkerProductionWorldSafety.Generation;

@@ -47,8 +47,10 @@ namespace APIShared.Economy
                 load.MissionSessionId != MissionLifecycleService.ExecutingSessionId ||
                 state == null || expectedNativeStorageFingerprint?.Length != 32)
             { reason = "The original associated Prepared record, detached state and SHA-256 fingerprint are required."; return false; }
+            // Explicit empty Armory claims have the same pool requirement as populated claims.
+            StoragePool? requiredPool = armoryClaims == null ? (StoragePool?)null : StoragePool.Armory;
             if (!source.Registry.TryStageNativeStoragePrivateRestore(participant, load, source, handle.Good,
-                    expectedNativeStorageFingerprint, out var origin, out byte[] nativeDigest, out reason)) return false;
+                    requiredPool, expectedNativeStorageFingerprint, out var origin, out byte[] nativeDigest, out reason)) return false;
             restore = new NativeStoragePrivateRestore<TState>(handle, state, origin, source, nativeDigest, load.MissionSessionId, armoryClaims);
             return true;
         }

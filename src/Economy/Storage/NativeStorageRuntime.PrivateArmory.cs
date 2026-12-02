@@ -51,7 +51,8 @@ namespace APIShared.Economy
             // Its changed rack totals must match changes, including zero removals.
             // The provider takes the reference on success and keeps state and claims
             // in one publication. The owner resolves the new selection for every
-            // operation and keeps old and proposed objects detached on refusal.
+            // operation. Leave selected and previously returned snapshots immutable.
+            // A retained prior snapshot no longer authorizes changes after replacement.
             internal bool TryReplaceCurrent<TState>(NativeStoragePrivateRestore<TState> restore, TState expectedState,
                 TState replacementState, ReadOnlySpan<NativeStoragePrivateArmoryOccupancy.Claim> changes,
                 out string reason) where TState : class =>
@@ -133,6 +134,7 @@ namespace APIShared.Economy
             { reason = "Elect an exact joined retirement participant before the first native world."; return false; }
             if (Volatile.Read(ref privateArmoryCapacityOwner) != null)
             { reason = "Private Armory capacity already has a process owner."; return false; }
+            if (!TryRequirePrivateArmoryCatalogSlot(out reason)) return false;
             owner = new PrivateArmoryCapacityOwner(retirement, participant, nativeSource);
             reason = string.Empty;
             return true;
@@ -140,6 +142,28 @@ namespace APIShared.Economy
 
         private static bool PrivateArmoryStartupWindowOpen =>
             MissionLifecycleService.NativeWorld == null && MissionLifecycleService.ActiveContext == null;
+
+        // These checks run under the engine monitor. The pending election reserves its
+        // dormant editor-checkpoint entry until setup either publishes or unwinds.
+        private bool TryRequirePrivateArmoryCatalogSlot(out string reason)
+        {
+            if (definitions.Count >= NativeStorageState.MaximumGoods)
+            { reason = "Private Armory requires one free storage catalog entry for editor checkpoints."; return false; }
+            reason = string.Empty;
+            return true;
+        }
+
+        private bool TryAdmitActiveStorageCatalogSlot(out string reason)
+        {
+            bool reserved = privateArmoryStartupInProgress || privateArmoryCapacityOwner != null;
+            if (definitions.Count >= NativeStorageState.MaximumGoods - (reserved ? 1 : 0))
+            {
+                reason = reserved ? "Private Armory reserves the final entry in the storage catalog." : "The storage catalog is full.";
+                return false;
+            }
+            reason = string.Empty;
+            return true;
+        }
 
         private bool TryPublishPrivateArmoryOwner(PrivateArmoryCapacityOwner candidate, bool promote,
             out PrivateArmoryCapacityOwner owner, out string reason)
@@ -153,6 +177,7 @@ namespace APIShared.Economy
             {
                 if (privateArmoryCapacityOwner != null)
                 { reason = "Private Armory capacity already has a process owner."; return false; }
+                if (!TryRequirePrivateArmoryCatalogSlot(out reason)) return false;
                 if (!candidate.NativeSource.Registry.TryAcquirePrivateArmoryElection(candidate.Participant, candidate.NativeSource,
                     out var lease, out reason)) return false;
                 using (lease)

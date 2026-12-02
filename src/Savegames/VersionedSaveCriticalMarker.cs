@@ -44,11 +44,11 @@ namespace APIShared.Savegames
 
         internal bool TryReadPreparedNativeStorageFingerprint(CriticalSaveParticipant participant,
             VersionedSaveLoad load, out byte[] fingerprint, out string reason) =>
-            TryReadPreparedNativeStorageCompanion(participant, load, null, default, null, out fingerprint,
+            TryReadPreparedNativeStorageCompanion(participant, load, null, default, null, null, out fingerprint,
                 out _, out _, out reason);
 
         internal bool TryStageNativeStoragePrivateRestore(CriticalSaveParticipant participant, VersionedSaveLoad load,
-            VersionedSavePreparedSource storageSource, CustomGoodId retiredGood, byte[] expectedFingerprint,
+            VersionedSavePreparedSource storageSource, CustomGoodId retiredGood, StoragePool? requiredPool, byte[] expectedFingerprint,
             out VersionedSavePreparedOrigin participantOrigin, out byte[] nativeRecordDigest, out string reason)
         {
             if (storageSource == null)
@@ -56,12 +56,12 @@ namespace APIShared.Savegames
                 participantOrigin = null; nativeRecordDigest = null;
                 reason = "The exact protected NativeStorage source is required."; return false;
             }
-            return TryReadPreparedNativeStorageCompanion(participant, load, storageSource, retiredGood, expectedFingerprint,
+            return TryReadPreparedNativeStorageCompanion(participant, load, storageSource, retiredGood, requiredPool, expectedFingerprint,
                 out _, out participantOrigin, out nativeRecordDigest, out reason);
         }
 
         private bool TryReadPreparedNativeStorageCompanion(CriticalSaveParticipant participant, VersionedSaveLoad load,
-            VersionedSavePreparedSource storageSource, CustomGoodId retiredGood, byte[] expectedFingerprint,
+            VersionedSavePreparedSource storageSource, CustomGoodId retiredGood, StoragePool? requiredPool, byte[] expectedFingerprint,
             out byte[] fingerprint, out VersionedSavePreparedOrigin participantOrigin, out byte[] nativeRecordDigest,
             out string reason)
         {
@@ -94,7 +94,7 @@ namespace APIShared.Savegames
 
             byte[] observed = NativeStorageCheckpointFingerprint.Compute(ledger, stores);
             byte[] envelopeDigest = null;
-            if (storageSource != null && !TryCertifyRetiredCompanion(retiredGood, nativeRecord, ledger, stores,
+            if (storageSource != null && !TryCertifyRetiredCompanion(retiredGood, requiredPool, nativeRecord, ledger, stores,
                 expectedFingerprint, observed, out envelopeDigest, out reason)) return false;
             lock (sync)
             {
@@ -109,14 +109,15 @@ namespace APIShared.Savegames
         // Only private staging needs this work. Decode the original pair independent of
         // current registrations and live balances: a same-world debit cannot turn its
         // original into a retired checkpoint. Keep only its protected envelope digest.
-        private static bool TryCertifyRetiredCompanion(CustomGoodId retiredGood, byte[] nativeRecord, byte[] ledger,
+        private static bool TryCertifyRetiredCompanion(CustomGoodId retiredGood, StoragePool? requiredPool,
+            byte[] nativeRecord, byte[] ledger,
             byte[] stores, byte[] expectedFingerprint, byte[] observed, out byte[] envelopeDigest, out string reason)
         {
             envelopeDigest = null;
             if (!VersionedSavePreparedOrigin.MatchesSha256(expectedFingerprint, observed))
             { reason = "The original NativeStorage pair does not match the private record's fingerprint."; return false; }
             if (!NativeStorageState.TryRestore(Array.Empty<NativeStorageGoodRegistration>(), ledger, stores,
-                    out var original, out reason) || !original.TryValidateRetiredTarget(retiredGood, out reason)) return false;
+                    out var original, out reason) || !original.TryValidateRetiredTarget(retiredGood, requiredPool, out reason)) return false;
             try
             {
                 using (var sha = SHA256.Create()) envelopeDigest = sha.ComputeHash(nativeRecord);

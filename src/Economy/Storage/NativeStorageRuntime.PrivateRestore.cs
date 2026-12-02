@@ -101,7 +101,8 @@ namespace APIShared.Economy
                 if (stagedSession != token.SessionId || !nativeOrigin.Completed ||
                     !TryGetPrivateRestoreClock(token.SessionId, out var clock) || !ReferenceEquals(clock.World, world))
                 { reason = "The exact managed-ready archive mission is required."; return false; }
-                if (!current.TryValidateRetiredTarget(token.Handle.Good, out reason)) return false;
+                StoragePool? requiredPool = token.ArmoryClaims == null ? (StoragePool?)null : StoragePool.Armory;
+                if (!current.TryValidateRetiredTarget(token.Handle.Good, requiredPool, out reason)) return false;
 
                 long nativeEpoch = WorkerProductionWorldSafety.Generation;
                 var selected = privateRestoreSet;
