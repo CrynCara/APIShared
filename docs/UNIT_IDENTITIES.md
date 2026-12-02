@@ -52,7 +52,9 @@ shared native-tick or authenticated-Chore mutation scope. Taking the monitor on 
 local UI thread is insufficient in multiplayer. Use identical deterministic
 callbacks/settings on every peer; the service does not synchronize arbitrary calls,
 validate purchases, grant player control or send Chores. Offline/editor callers
-may mark from a native/editor operation while holding the monitor.
+may mark from a native/editor operation while holding the monitor. `TryMark` also
+returns false if its native unit probe invalidates or replaces that admitted world,
+before publishing a new mark or a pending-state change.
 
 `TryGetLive` first applies staged data belonging to the current native world,
 then revalidates the native identity under the caller's engine monitor. It is the

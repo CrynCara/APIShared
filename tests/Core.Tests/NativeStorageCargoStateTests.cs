@@ -42,6 +42,31 @@ namespace Core.Tests
         { Assert.IsTrue(state.TryGetBalance(good, 1, out GoodsBalance balance)); Assert.AreEqual(quantity, balance.Quantity); Assert.AreEqual(0, balance.Reserved); }
 
         [TestMethod]
+        public void PrivateArmoryClaimsConstrainCargoDepositWithoutSpendingTheCargoReceipt()
+        {
+            var state = Setup(out var good, StoragePool.Armory);
+            var lot = Create(state, good);
+            var live = Store(pool: StoragePool.Armory, native: 46);
+            Assert.IsTrue(NativeStoragePrivateArmoryOccupancy.TryBuild(
+                new[] { new NativeStoragePrivateArmoryOccupancy.Claim(live.Slot, live.GlobalId, live.PlayerId, 3) },
+                out var index, out string reason), reason);
+            var before = Capture(state);
+
+            Assert.AreEqual(GoodsTransactionStatus.CapacityExceeded,
+                state.PrepareDepositCargo(lot, live, 2, out var refused, out _, out reason, index), reason);
+            Assert.IsNull(refused);
+            Unchanged(before, state);
+            Assert.AreEqual(GoodsTransactionStatus.Applied,
+                state.PrepareDepositCargo(lot, live, 1, out var accepted, out var partial, out reason, index), reason);
+            using (accepted) accepted.Publish();
+            Assert.AreEqual(7, partial.Remaining);
+            Assert.AreEqual(GoodsTransactionStatus.AlreadyApplied,
+                state.PrepareDepositCargo(lot, live, 1, out var replay, out var retained, out reason, index), reason);
+            Assert.IsNull(replay);
+            Assert.AreEqual(7, retained.Remaining);
+        }
+
+        [TestMethod]
         public void CargoCreationHasNoLedgerOrStorageEffectAndExactRetryReturnsCurrentRemainder()
         {
             var state = Setup(out var good); var lot = Create(state, good);

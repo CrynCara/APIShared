@@ -22,6 +22,12 @@ namespace APIShared.Economy
         private readonly NativeStorageExchangeEngine exchanges;
         private readonly NativeStorageDeliveryEngine deliveries;
         private readonly Action<bool> publishNativeCapacityDemand;
+        internal delegate bool NativeCapacitySetup(out string reason);
+        internal delegate bool CapacityTickRegistration(Action<int> callback, out string reason);
+        private readonly Func<bool> privateArmoryStartupReady;
+        private readonly NativeCapacitySetup ensureNativeCapacity;
+        private readonly CapacityTickRegistration registerCapacityTick;
+        private bool nativeCapacityInstalled, capacityTickRegistered;
         private object engine, boundWorld;
         private NativeStorageState state;
         private NativeStorageState staged;
@@ -38,7 +44,8 @@ namespace APIShared.Economy
         private VersionedSaveCriticalCreatedWorldOrigin preparedCreatedOrigin;
         private volatile bool unreadyArchiveSaveDemand;
         internal bool HasUnreadyArchiveSaveDemand => unreadyArchiveSaveDemand;
-        internal bool HasCriticalWriterEnrollment => ready && criticalPreparedSource != null;
+        internal bool HasCriticalWriterEnrollment => (ready ||
+            (RetirementPersistenceReady && retirementCriticalJoined)) && criticalPreparedSource != null;
 
         private NativeStorageRuntime() : this(NativeStorageNativeRuntime.UpdateDemand) { }
 
@@ -46,8 +53,23 @@ namespace APIShared.Economy
         // game callback or native helper call. A private constructor also lets the
         // actual runtime fixture observe this publication without installing hooks.
         private NativeStorageRuntime(Action<bool> publishNativeCapacityDemand)
+            : this(publishNativeCapacityDemand, () => WorkerProductionCriticalSaveRuntime.IsAvailable) { }
+
+        // Controlled runtime fixtures replace only trusted process leaves. Public callers
+        // cannot supply checkpoint authority; the process instance reads its real writer.
+        internal NativeStorageRuntime(Action<bool> publishNativeCapacityDemand, Func<bool> retirementCheckpointAvailable)
+            : this(publishNativeCapacityDemand, retirementCheckpointAvailable, IsPrivateArmoryStartupReady,
+                NativeStorageNativeRuntime.EnsureInstalled, RegisterCapacityTick) { }
+
+        internal NativeStorageRuntime(Action<bool> publishNativeCapacityDemand, Func<bool> retirementCheckpointAvailable,
+            Func<bool> privateArmoryStartupReady, NativeCapacitySetup ensureNativeCapacity,
+            CapacityTickRegistration registerCapacityTick)
         {
+            this.retirementCheckpointAvailable = retirementCheckpointAvailable ?? throw new ArgumentNullException(nameof(retirementCheckpointAvailable));
             this.publishNativeCapacityDemand = publishNativeCapacityDemand ?? throw new ArgumentNullException(nameof(publishNativeCapacityDemand));
+            this.privateArmoryStartupReady = privateArmoryStartupReady ?? throw new ArgumentNullException(nameof(privateArmoryStartupReady));
+            this.ensureNativeCapacity = ensureNativeCapacity ?? throw new ArgumentNullException(nameof(ensureNativeCapacity));
+            this.registerCapacityTick = registerCapacityTick ?? throw new ArgumentNullException(nameof(registerCapacityTick));
             readProbe = ReadProbe; exchanges = new NativeStorageExchangeEngine(GoodsWalletNative.Instance);
             deliveries = new NativeStorageDeliveryEngine(GoodsWalletNative.Instance);
         }
@@ -80,7 +102,7 @@ namespace APIShared.Economy
             if (!NativeStorageState.ValidKind(kind)) { reason = "Only audited Armory and Granary pools are supported."; return false; }
             if (MissionLifecycleService.NativeWorld != null || MissionLifecycleService.ActiveContext != null)
             { reason = "Storage goods must register before loading a world."; return false; }
-            if (registered.ContainsKey(key)) { reason = "This owner already registered the storage good."; return false; }
+            if (registered.ContainsKey(key) || retirements.ContainsKey(key)) { reason = "This owner already registered the active/retiring storage good."; return false; }
             if (registered.Count >= NativeStorageState.MaximumGoods) { reason = "The storage catalog is full."; return false; }
             if (!EnsureInitialized(out reason)) return false;
             lock (engine)
@@ -115,7 +137,7 @@ namespace APIShared.Economy
             if (!UnityMainThreadDispatch.IsMainThread || ApiSharedRuntime.ProcessInstance.State != NativeApiState.Ready)
             { reason = "Request protected storage during initialized Unity startup."; return false; }
             if (MissionLifecycleService.NativeWorld != null || MissionLifecycleService.ActiveContext != null ||
-                (!criticalEnrollmentRequested && (attempted || ready || registeredHandles.Length != 0)) ||
+                (!criticalEnrollmentRequested && (attempted || ready || persistenceReady || registeredHandles.Length != 0)) ||
                 (criticalEnrollmentRequested && attempted && !HasCriticalWriterEnrollment))
             { reason = "Request protection before the first storage registration or world."; return false; }
             if (!WorkerProductionCriticalSaveRuntime.IsAvailable)
@@ -136,31 +158,24 @@ namespace APIShared.Economy
         private bool EnsureInitialized(out string reason)
         {
             if (ready) { reason = string.Empty; return true; }
-            if (attempted) { reason = failure; return false; }
+            if (privateArmoryStartupInProgress) { reason = "Private Armory capacity startup is in progress."; return false; }
+            if (retirementStartupFailed) { reason = failure ?? "Retirement persistence startup failed; do not promote a partial source."; return false; }
+            if (attempted) { reason = failure ?? "Native storage capacity startup did not complete."; return false; }
+            // Keep established retirement persistence until active capacity and its tick complete.
             attempted = true;
             try
             {
                 engine = GoodsWalletNative.Instance.EngineMonitor ?? throw new InvalidOperationException("The wallet/engine boundary is unavailable.");
                 if (!GoodsWalletNative.Instance.IsReady) throw new InvalidOperationException("The checked native wallet is unavailable.");
-                NativeStorageState.WarmPublication();
-                if (!NativeStorageNativeRuntime.EnsureInstalled(out reason)) throw new InvalidOperationException(reason);
-                // Physical-stock callers keep their original default2/MP path.
-                // Only explicit protected startup selects the reserved marker/reader3.
-                if (criticalEnrollmentRequested && !WorkerProductionCriticalSaveRuntime.IsAvailable)
-                    throw new InvalidOperationException("Protected native storage requires the available qualified critical writer.");
-                var archive = CreateSaveRegistration(criticalEnrollmentRequested);
-                if (!VersionedSaveData.TryRegister(archive, out saveHandle, out reason)) throw new InvalidOperationException(reason);
-                if (criticalEnrollmentRequested && !VersionedSaveDataRuntime.TryTrackPreparedSource(APISharedPlugin.PluginGuid, saveHandle, out criticalPreparedSource, out reason))
-                    throw new InvalidOperationException(reason);
-                if (criticalEnrollmentRequested && !VersionedSaveDataRuntime.TryObserveGeneration(ImportGenerationChanged, out reason))
-                    throw new InvalidOperationException(reason);
-                if (!SimulationTickEvents.TryRegister(APISharedPlugin.PluginGuid, "native-storage/reconcile", Tick, out reason, -1000))
-                    throw new InvalidOperationException(reason);
+                if (!EnsureCapacityInstallation(out reason)) throw new InvalidOperationException(reason);
+                InitializePersistence();
+                if (!EnsureCapacityTick(out reason)) throw new InvalidOperationException(reason);
                 PublishCapacityDemand(false);
                 // Joining adds permanent demand: publish it only after every other
                 // fallible startup operation. Tick remains inert until ready=true.
-                if (criticalEnrollmentRequested && !VersionedSaveDataRuntime.TryJoinCriticalWriterCohort(criticalPreparedSource, NativeStorageProductionSave.CriticalMarkerEntry, 3, out reason))
+                if (criticalEnrollmentRequested && !retirementCriticalJoined && !VersionedSaveDataRuntime.TryJoinCriticalWriterCohort(criticalPreparedSource, NativeStorageProductionSave.CriticalMarkerEntry, 3, out reason))
                     throw new InvalidOperationException(reason);
+                retirementOnlyStartup = false;
                 ready = true; reason = string.Empty; return true;
             }
             catch (Exception error)
@@ -170,6 +185,26 @@ namespace APIShared.Economy
                     "Native storage unavailable; no stored-good registrations were published: " + error);
                 return false;
             }
+        }
+
+        private static bool RegisterCapacityTick(Action<int> callback, out string reason) =>
+            SimulationTickEvents.TryRegister(APISharedPlugin.PluginGuid, "native-storage/reconcile", callback, out reason, -1000);
+
+        private bool EnsureCapacityInstallation(out string reason)
+        {
+            if (nativeCapacityInstalled) { reason = string.Empty; return true; }
+            NativeStorageState.WarmPublication();
+            if (!ensureNativeCapacity(out reason)) return false;
+            nativeCapacityInstalled = true;
+            return true;
+        }
+
+        private bool EnsureCapacityTick(out string reason)
+        {
+            if (capacityTickRegistered) { reason = string.Empty; return true; }
+            if (!registerCapacityTick(Tick, out reason)) return false;
+            capacityTickRegistered = true;
+            return true;
         }
 
         private bool Context(bool mutation, out object world, out string reason)
@@ -288,11 +323,12 @@ namespace APIShared.Economy
         // load/unload barrier. The ordinary unenrolled path retains its exact input.
         private void PublishCapacityDemand(bool requested)
         {
+            if (retirementOnlyStartup) return;
             if (!criticalEnrollmentRequested && criticalPreparedSource == null)
             { publishNativeCapacityDemand(requested); return; }
             lock (importSync)
                 publishNativeCapacityDemand(requested || HasPendingImports || blocked ||
-                    Volatile.Read(ref boundWorld) == null);
+                    privateArmoryCapacityOwner != null || Volatile.Read(ref boundWorld) == null);
         }
 
         // No native occupancy is implied by cargo alone. Unbound protected state,
@@ -308,7 +344,8 @@ namespace APIShared.Economy
             if (!EnsureWorld(out object world, out reason)) return false;
             if (!NativeStorageNativeRuntime.TryRead(slot, out NativeStorageProbe probe) || !probe.IsLive)
             { reason = "The building is not an exact live supported storage."; return false; }
-            int occupied = state.GetOccupied(probe.Slot, probe.GlobalId, probe.PlayerId, probe.Kind);
+            if (!TryGetEffectiveOccupied(probe, world, out int occupied))
+            { reason = "The exact elected Armory capacity still awaits a supported world selection."; return false; }
             if (!ReferenceEquals(world, MissionLifecycleService.NativeWorld)) { reason = "The native world changed during observation."; return false; }
             snapshot = new NativeStorageSnapshot(world, probe, occupied); reason = string.Empty; return true;
         }
@@ -367,9 +404,8 @@ namespace APIShared.Economy
         internal bool TryGetNativeOccupied(NativeStorageProbe probe, out int occupied)
         {
             occupied = 0;
-            if (!EnsureWorld(out _, out _)) return false;
-            occupied = state.GetOccupied(probe.Slot, probe.GlobalId, probe.PlayerId, probe.Kind);
-            return true;
+            if (!EnsureWorld(out object world, out _)) return false;
+            return TryGetEffectiveOccupied(probe, world, out occupied);
         }
 
         internal bool TryExchange(NativeStoredGood good, NativeStorageSnapshot expected, long sequence, int quantityDelta, int goldDelta,
@@ -387,7 +423,9 @@ namespace APIShared.Economy
             { status = receipt; return status == GoodsTransactionStatus.AlreadyApplied; }
             if (!Reconcile(out reason)) return false;
             NativeStorageNativeRuntime.TryRead(expected.BuildingId, out NativeStorageProbe current);
-            bool applied = exchanges.TryExchange(state, good.Key, expected, current, sequence, quantityDelta, goldDelta, out status, out reason);
+            var armory = ArmoryTransaction.Capture(this, world, expected.Probe.Kind);
+            bool applied = exchanges.TryExchange(state, good.Key, expected, current, sequence, quantityDelta,
+                goldDelta, out status, out reason, armory);
             if (applied) PublishCapacityDemand(state.HasRows);
             return applied;
         }
@@ -413,9 +451,10 @@ namespace APIShared.Economy
 
         private bool Capture(VersionedSaveWriter writer)
         {
-            if (!ready) return false;
+            if (!ready && !RetirementPersistenceReady) return false;
             lock (engine)
             {
+                if (retirementOnlyStartup) return CaptureRetirementOnly(writer);
                 if (productionSave != null)
                 {
                     if (!productionSave.Matches(state, MissionLifecycleService.NativeWorld) || blocked) return false;
@@ -443,7 +482,7 @@ namespace APIShared.Economy
             lock (engine)
             {
                 long executingSession = MissionLifecycleService.ExecutingSessionId;
-                if (!ready)
+                if (!ready && !RetirementPersistenceReady)
                 {
                     bool protect = FailedInitializationRequiresProtection(load, executingSession);
                     // Same owned transition drives capacity protection and native
@@ -456,8 +495,9 @@ namespace APIShared.Economy
                 blocked = false; blockedWorld = null; failure = null; staged = null; preparedCreatedWorld = false;
                 preparedStorageOrigin = null; preparedCreatedOrigin = null;
                 Volatile.Write(ref boundWorld, null);
-                if (criticalPreparedSource != null &&
-                    !criticalPreparedSource.TryGetCurrent(load, out preparedStorageOrigin, out string originReason))
+                var originSource = RetirementSource;
+                if (originSource != null &&
+                    !originSource.TryGetCurrent(load, out preparedStorageOrigin, out string originReason))
                 {
                     Block(originReason);
                     throw new InvalidOperationException(originReason);

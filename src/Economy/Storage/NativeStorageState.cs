@@ -125,8 +125,9 @@ namespace APIShared.Economy
         }
 
         internal GoodsTransactionStatus PrepareExchange(CustomGoodId good, long ownerSequence, NativeStorageProbe building,
-            int quantityDelta, int goldDelta, out PreparedExchange prepared, out string reason)
-            => PreparePhysicalChange(good, ownerSequence, building, quantityDelta, ExchangeIntent(building, goldDelta), out prepared, out reason);
+            int quantityDelta, int goldDelta, out PreparedExchange prepared, out string reason,
+            NativeStoragePrivateArmoryOccupancy privateOccupancy = null)
+            => PreparePhysicalChange(good, ownerSequence, building, quantityDelta, ExchangeIntent(building, goldDelta), out prepared, out reason, privateOccupancy);
 
         internal bool ProbeExchangeReceipt(CustomGoodId good, long ownerSequence, NativeStorageProbe expected,
             int quantityDelta, int goldDelta, out GoodsTransactionStatus status, out string reason)
@@ -145,11 +146,13 @@ namespace APIShared.Economy
         // A trusted native producer supplies its closed, versioned actor intent. No consumer
         // callback, arbitrary ledger or external replay handle participates in this boundary.
         internal GoodsTransactionStatus PrepareDelivery(CustomGoodId good, long ownerSequence, NativeStorageProbe building,
-            byte[] canonicalIntent, out PreparedExchange prepared, out string reason)
-            => PreparePhysicalChange(good, ownerSequence, building, 1, canonicalIntent, out prepared, out reason);
+            byte[] canonicalIntent, out PreparedExchange prepared, out string reason,
+            NativeStoragePrivateArmoryOccupancy privateOccupancy = null)
+            => PreparePhysicalChange(good, ownerSequence, building, 1, canonicalIntent, out prepared, out reason, privateOccupancy);
 
         private GoodsTransactionStatus PreparePhysicalChange(CustomGoodId good, long ownerSequence, NativeStorageProbe building,
-            int quantityDelta, byte[] canonicalIntent, out PreparedExchange prepared, out string reason)
+            int quantityDelta, byte[] canonicalIntent, out PreparedExchange prepared, out string reason,
+            NativeStoragePrivateArmoryOccupancy privateOccupancy = null)
         {
             prepared = null; reason = string.Empty;
             if (activePlan != null || activeCargoPlan != null) return Reject(GoodsTransactionStatus.InvalidRequest, "An exchange is already prepared.", out reason);
@@ -186,8 +189,8 @@ namespace APIShared.Economy
                     return Reject(GoodsTransactionStatus.InsufficientStock, "This building does not contain enough of the good.", out reason);
                 if (nextQuantity > int.MaxValue)
                     return Reject(GoodsTransactionStatus.CapacityExceeded, "The building allocation exceeds its quantity limit.", out reason);
-                long nextOccupied = (long)occupied.Quantity + quantityDelta;
-                if (quantityDelta > 0 && (long)building.NativeUsed + nextOccupied > building.Capacity)
+                if (quantityDelta > 0 && !NativeStoragePrivateArmoryOccupancy.AllowsIncrease(
+                    building, occupied.Quantity, quantityDelta, privateOccupancy))
                     return Reject(GoodsTransactionStatus.CapacityExceeded, "Native stock and all virtual allocations fill the storage pool.", out reason);
                 int nextCount = before.Rows.Length + (position < 0 ? 1 : 0) - (nextQuantity == 0 ? 1 : 0);
                 if (nextCount > MaximumRows)

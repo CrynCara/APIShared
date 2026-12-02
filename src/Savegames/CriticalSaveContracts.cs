@@ -93,7 +93,7 @@ namespace APIShared.Savegames
     /// <summary>A process-lived enrollment for one exact owner-matching versioned record.</summary>
     /// <remarks>There is no unregistration or Dispose. This token exposes metadata and diagnostics, not native
     /// state, legacy-import permission, a live commit certificate or authority to retire a private ledger.</remarks>
-    public sealed class CriticalSaveParticipant
+    public sealed partial class CriticalSaveParticipant
     {
         internal CriticalSaveParticipant(VersionedSavePreparedSource preparedSource,
             VersionedSaveCriticalSource criticalSource, VersionedSaveDataHandle handle, bool requiresStorage)
@@ -129,6 +129,14 @@ namespace APIShared.Savegames
             if (!PreparedSource.TryValidateCompleted(origin, out reason)) return false;
             return Registry.TryValidateCriticalWorld(PreparedSource, world, session, out reason);
         }
+        /// <summary>Reads an owned 32-byte fingerprint of the original protected NativeStorage companion in this load window.</summary>
+        /// <remarks>Call synchronously in this participant's own Prepared callback with its exact receiver and
+        /// a joined NativeStorage enrollment. A failed request returns a null fingerprint and a reason.
+        /// The observation is available independent of peer callback order and does not certify their
+        /// eventual success, a completed load, a native world, or private publication authority.</remarks>
+        public bool TryReadPreparedNativeStorageFingerprint(VersionedSaveLoad load, out byte[] fingerprint, out string reason) =>
+            Registry.TryReadPreparedNativeStorageFingerprint(this, load, out fingerprint, out reason);
+
         /// <summary>Reads whether this exact active Prepared delivery has an original protected record.</summary>
         /// <param name="load">The receiver supplied to this record's current Prepared callback.</param>
         /// <param name="protectedRecord">True when the original envelope contains this participant's marker at its reader floor.</param>

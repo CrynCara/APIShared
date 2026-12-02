@@ -222,6 +222,8 @@ namespace APIShared.Economy
                     if (requirements.Faulted) throw new InvalidOperationException("The production world is faulted.");
                     if (requirements.CriticalCohort)
                         CriticalSaveRuntime.RequireCurrentSaveWorld(protectedWorld, protectedGeneration);
+                    var storage = requirements.Storage ? NativeStorageRuntime.Instance : null;
+                    bool storageFrozenEarly = storage?.TryFreezeOrdinaryRetirementBeforeCriticalFrame(requirements) == true;
                     if (requirements.CriticalCohort)
                     {
                         factoryFrame = VersionedSaveDataRuntime.BeginCriticalWriterFrame(logicalContext);
@@ -234,7 +236,7 @@ namespace APIShared.Economy
                         if (payload == null) throw new InvalidOperationException("The extended world has no production snapshot.");
                     }
                     if (requirements.Workshops) WeaponProductionRuntime.FreezeSave();
-                    if (requirements.Storage) NativeStorageRuntime.Instance.FreezeProductionSave(requirements.CriticalCohort);
+                    if (requirements.Storage && !storageFrozenEarly) storage.FreezeProductionSave(requirements.CriticalCohort);
                     if (requirements.CriticalCohort)
                     {
                         CriticalSaveRuntime.RequireCurrentSaveWorld(protectedWorld, protectedGeneration);

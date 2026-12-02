@@ -18,6 +18,15 @@ reader 3 before the first storage registration. Follow the
 [protected participant workflow](SAVE_DATA.md#opt-in-protected-save-participants).
 Legacy import and private-ledger retirement still require a verified consumer migration.
 
+To retire a saved shared good, declare `TryRegisterRetirement` during initialized
+startup instead of registering that exact good as active. Its handle returns an
+immutable per-building plan and commits the framework drain under the actual
+engine monitor in a matching known SP/editor load. Keep private stock passive
+until the verified save and restore path can publish it in the current source
+generation. For a verified reopened checkpoint, stage and publish the decoded
+state through the [retired private restore token](NATIVE_STORAGE.md#restore-private-ownership-from-a-retired-checkpoint).
+See the [retirement workflow and retained-history limits](NATIVE_STORAGE.md#retire-one-saved-good).
+
 For a per-building display or withdrawal plan, observe the exact store and call
 the registered good's `TryGetQuantity`; combined virtual occupancy is not that
 good's quantity. Follow the [protected read workflow](NATIVE_STORAGE.md#read-one-good-in-one-store),

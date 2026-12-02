@@ -104,8 +104,11 @@ namespace APIShared.Units
         internal bool Mark(UnitVariantDefinition definition, int slot, uint globalId, out string reason)
         {
             if (!Admit(out reason)) return false;
+            object current = boundWorld;
             if (slot <= 0 || !read(slot).Matches(globalId, definition.NativeType, peasant, out bool pending))
             { reason = "The exact live unit does not have this carrier or a matching pending peasant transformation."; return false; }
+            if (!ReferenceEquals(current, world()))
+            { reason = "The native world changed while verifying the unit."; return false; }
             if (marks.TryGetValue(slot, out var old))
             {
                 if (old.GlobalId == globalId)
