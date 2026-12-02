@@ -44,7 +44,8 @@ namespace APIShared.Audio
         /// <remarks>A situation selects each soldier source with at least one effect of that situation;
         /// <see cref="SoundSituation.MeleeKill"/> selects the four kill cues. Unity playback never carries
         /// kill context, so a <see cref="SoundEvents"/> registration ignores selected kill cues.
-        /// <see cref="SoundSituation.MeleePain"/> selects the two playback-only pain cues.</remarks>
+        /// <see cref="SoundSituation.MeleePain"/> and <see cref="SoundSituation.ProjectilePain"/>
+        /// select playback-only pain cues.</remarks>
         /// <returns>False with a reason, and no selection, for an unknown or unattributable key, for
         /// <see cref="SoundSituation.Unknown"/> or a situation no catalog source reports, and for an empty union.</returns>
         public static bool TryCreate(IEnumerable<string> sourceKeys, IEnumerable<SoundSituation> situations,
@@ -91,7 +92,7 @@ namespace APIShared.Audio
         internal bool HasNativeSource()
         {
             for (int i = 0; i < Count; i++)
-                if (members[i] && (i >= SoundSources.All.Length || !SoundSources.All[i].IsMeleePain)) return true;
+                if (members[i] && (i >= SoundSources.All.Length || !SoundSources.All[i].PlaybackOnly)) return true;
             return false;
         }
 

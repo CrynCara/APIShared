@@ -22,14 +22,14 @@ namespace ThirdPartyMod
 
         // Register during Unity startup with a consumer-owned policy.
         // After native initialization, check SupportedSituations for availability.
-        internal static bool RegisterMeleePainFilter(string ownerGuid, System.Func<bool> keepCue,
+        internal static bool RegisterPainFilter(string ownerGuid, System.Func<bool> keepCue,
             out SoundRegistration handle, out string reason)
         {
             handle = null;
             if (keepCue == null) { reason = "Supply a playback policy."; return false; }
-            return SoundSourceSelection.TryCreate(null, new[] { SoundSituation.MeleePain }, out var pain, out reason) &&
-                SoundEvents.TryRegister(ownerGuid, "MeleePain", args => {
-                    if (args.Context.Situation == SoundSituation.MeleePain && !keepCue())
+            return SoundSourceSelection.TryCreate(null, new[] { SoundSituation.MeleePain, SoundSituation.ProjectilePain }, out var pain, out reason) &&
+                SoundEvents.TryRegister(ownerGuid, "Pain", args => {
+                    if ((args.Context.Situation == SoundSituation.MeleePain || args.Context.Situation == SoundSituation.ProjectilePain) && !keepCue())
                         args.SkipOriginalFunction = true;
                 }, null, pain, out handle, out reason);
         }

@@ -5,7 +5,7 @@ Audio. Consumer settings remain outside APIShared.
 
 - [Public contracts](#public-audio-contracts): registration, context and custom clips.
 - [Native source events](#native-source-events): exact-unit attribution and sound replacement before the native record.
-- [Melee pain](#melee-pain-playback): filter ordinary nonfatal melee vocals during Unity playback.
+- [Melee pain](#melee-pain-playback) and [projectile pain](#projectile-pain-playback): filter nonfatal vocals during Unity playback.
 - [Source selections](#source-selections): limit a registration to the catalog sources it needs.
 - [Unit voices](#unit-voices): attributed troop/civilian speech, replacement resources and request gain.
 - [Lord messages](LORD_MESSAGES.md): a separate presentation API for message audio, video and subtitles.
@@ -186,7 +186,7 @@ Set `SkipOriginalFunction` in the existing playback Pre callback to suppress an
 eligible cue. The simulation has already produced its normal sound record.
 The rule changes the Unity submission only. Keep probability, RNG and settings
 in the consumer. Leave the legacy melee filter disabled when enabling the
-replacement policy. Projectile pain requires its own attribution.
+replacement policy.
 
 The existing spatial wrapper observes returns `0x196E17` and `0x196F68` from
 the audio-only routine at `0x196D30`. They carry the ordinary eight voice banks.
@@ -200,6 +200,22 @@ The keys `MeleePain.Source01` and `MeleePain.Source02` join the playback
 catalog, so broad playback registrations can see named context where these
 records previously arrived as Unknown. A native-source registration ignores
 these keys in a mixed selection and rejects a playback-only selection.
+
+### Projectile pain playback
+
+Select `SoundSituation.ProjectilePain` for ordinary pain from a projectile hit.
+It uses one playback key, `ProjectilePain`, across eight returns with exact
+effect IDs. A match also requires the caller's victim slot to resolve in the
+same manager, a nonzero global ID, positive health, a clear death marker and
+matching sound coordinates. The record carries the effect, tile, key and
+`NativeAudited` evidence. Victim identity stays in the native verification.
+
+The same return and effect can occur when the native death marker is already
+set. Those calls keep their usual playback. Wood and special reactions use
+separate origins. A changed frame or cue path disables this family independently.
+Check `SupportedSituations` after startup and retire the legacy projectile
+filter before enabling a shared playback policy. The native-source event
+ignores this key as it does the melee pain keys.
 
 `ContextRejections` counts known sources whose unit lookup/type/coordinate/state
 checks did not match. The first rejection logs bounded native diagnostics; that

@@ -67,7 +67,7 @@ namespace APIShared.Audio
             if (string.IsNullOrWhiteSpace(ownerGuid) || string.IsNullOrWhiteSpace(registrationId) || pre == null || sources == null)
             { reason = "Owner GUID, registration ID, a callback and a source selection are required."; return false; }
             if (!sources.HasNativeSource())
-            { reason = "Select a native source. Melee pain attribution is available through SoundEvents."; return false; }
+            { reason = "Select a native source. Pain attribution is available through SoundEvents."; return false; }
             var handle = new SoundRegistration(sources);
             lock (sync)
             {

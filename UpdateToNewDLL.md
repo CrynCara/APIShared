@@ -955,6 +955,17 @@ The live producer must match `NativeContract.MeleePainHash`. A foreign
 patch or changed branch disables pain attribution independently. Keep the
 direct wrapper targets and per-call effect sets in `SoundSources` exact.
 
+Projectile pain shares the positional wrapper. Recheck the victim spill
+at 0x192776 and the entry manager home at 0x192755. At the sound wrapper,
+read them at entry RSP+0x30 and +0x78, then verify the typed UnitAccess
+slot against manager+0x65C+slot*0x490. The source regions in
+`NativeContract.ProjectilePainRegions` pin that setup, the health/death branch
+at 0x1932DD, the cue tail from 0x19376C and its jump table at 0x193A30.
+Re-derive the eight return/effect pairs and preserve the positive-health
+and clear-death-marker check. The zero-health, already-marked branch can
+reach an identical return and effect. Keep the Extender entry trampoline
+and separate damage/death context hooks compatible with the frame.
+
 Audit all 91 source calls, allowed dynamic effect selections, type and coordinate
 origin, pre-emission state changes, incoming edges, pending copies, all six pools
 and slot reuse. Negative markers encode source/effect only; unknown sources stay

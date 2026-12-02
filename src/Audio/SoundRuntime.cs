@@ -37,7 +37,8 @@ namespace APIShared.Audio
         private bool publicationStarted;
         private int* currentUnit;
         private int confirmed, killConfirmed, error, rejectionLogged, killRejectionLogged;
-        private bool killReady, meleePainReady;
+        private bool killReady, meleePainReady, projectilePainReady;
+        private int projectilePainFaultLogged;
         private long rejections;
         internal static long ContextRejections => processContext == null ? 0 : Interlocked.Read(ref processContext.rejections);
         // DLL_RunTick receives short[14,700,000]. The pending native buffer is
@@ -60,6 +61,7 @@ namespace APIShared.Audio
         internal static string ContextStatus => Volatile.Read(ref contextStatus);
         internal static string KillStatus => Volatile.Read(ref killStatus);
         internal static bool MeleePainReady => processContext?.meleePainReady == true;
+        internal static bool ProjectilePainReady => processContext?.projectilePainReady == true;
 
         // Managed and native availability are independent. Roots precede publication; no retry
         // can repatch a partially installed chain. Native failure leaves generic events usable.
@@ -182,7 +184,7 @@ namespace APIShared.Audio
             ValidatePrologue(live, NativeContract.EmitRva, NativeContract.EmitBytes);
             foreach (var source in SoundSources.All)
             {
-                if (source.IsMeleePain) continue; // Optional producer proof below covers both CALLs.
+                if (source.PlaybackOnly) continue; // These families have independent producer proofs.
                 int call = source.ReturnRva - 5;
                 if (call < 0 || source.ReturnRva > live.Length || live[call] != 0xE8 ||
                     APIShared.Internal.NativePatternResolver.ResolveRelativeTarget(live, call + 1, source.ReturnRva) !=
@@ -192,6 +194,15 @@ namespace APIShared.Audio
             meleePainReady = NativeContract.MatchesMeleePainProducer(live);
             if (!meleePainReady)
                 Info(log, "Melee pain playback attribution unavailable: the native audio producer changed or is occupied.");
+            try
+            {
+                projectilePainReady = NativeContract.MatchesProjectilePainProducer(live) &&
+                    Marshal.OffsetOf(typeof(GameUnitManager), nameof(GameUnitManager.GameUnitArray)).ToInt32() == 0x65C &&
+                    Marshal.OffsetOf(typeof(GameUnit), nameof(GameUnit.r_IsKilledByProjectile)).ToInt32() == 0x29C;
+            }
+            catch (ArgumentException) { projectilePainReady = false; }
+            if (!projectilePainReady)
+                Info(log, "Projectile pain playback attribution unavailable: the frame, cue producer or victim layout changed.");
             // Melee kill cues are an independent optional part: a mismatch leaves the soldier catalog usable.
             try { ValidateKillSites(live); killReady = true; }
             catch (Exception ex) { Volatile.Write(ref killStatus, "Unavailable: " + ex.Message); Error(log, "AUDIO_KILL_CONTEXT_UNAVAILABLE: soldier sources remain available: " + ex.Message); }
@@ -239,7 +250,7 @@ namespace APIShared.Audio
             // The emitter enters managed code only while a matched soldier source has armed it.
             SoundReturnAddressBridge.ValidateScratchFree(NativeContract.WrapperBytes);
             SoundReturnAddressBridge.ValidateScratchFree(NativeContract.FlagWrapperBytes);
-            returnFilter = SoundReturnFilter.ForCatalog(moduleBase, meleePainReady);
+            returnFilter = SoundReturnFilter.ForCatalog(moduleBase, meleePainReady, projectilePainReady);
             wrapperBridge = new SoundReturnAddressBridge(wrapperCallback, SoundNativeDemand.Wrapper, returnFilter);
             flagWrapperBridge = new SoundReturnAddressBridge(flagWrapperCallback, SoundNativeDemand.Wrapper, returnFilter);
             emitCallback = OnEmit;
@@ -306,10 +317,11 @@ namespace APIShared.Audio
             int rva = (int)(origin - moduleBase);
             if (SoundSources.TryGet(rva, out var source))
             {
-                if (source.IsMeleePain)
+                if (source.PlaybackOnly)
                 {
-                    if (meleePainReady && playback && SoundNativeDemand.PlaybackWants(source.Index) &&
-                        !flagged && source.Accepts(sound))
+                    if (playback && !flagged && SoundNativeDemand.PlaybackWants(source.Index) &&
+                        source.Supported(meleePainReady, projectilePainReady) && source.AcceptsAt(rva, sound) &&
+                        (source.PlaybackSituation != SoundSituation.ProjectilePain || HasLiveProjectileVictim(frame, x, y)))
                         MarkSpatialCall(hook, source, unused, x, y, sound);
                     else hook.Original(unused, x, y, sound);
                     return;
@@ -370,6 +382,27 @@ namespace APIShared.Audio
             SoundNativeDemand.Arm();
             try { hook.Original(unused, x, y, sound); }
             finally { SoundNativeDemand.Disarm(); scope = saved; scopeSound = oldSound; scopeX = oldX; scopeY = oldY; scopeConsumed = oldConsumed; }
+        }
+
+        private bool HasLiveProjectileVictim(ulong frame, int x, int y)
+        {
+            try
+            {
+                long victim = *(long*)(frame + NativeContract.ProjectileVictimOffset);
+                ulong manager = *(ulong*)(frame + NativeContract.ProjectileManagerOffset);
+                return manager != 0 && victim > 0 && victim <= int.MaxValue &&
+                    APIShared.UnitAccess.TryGetById((int)victim, out GameUnit* unit, out _) &&
+                    SoundContextPolicy.ProjectileVictimAddressMatches(manager, (int)victim, (ulong)unit) &&
+                    SoundContextPolicy.ProjectileVictimCanCry(unchecked((int)unit->r_CurrentHealth), unit->r_GlobalId,
+                        unchecked((short)unit->r_IsKilledByProjectile), (short)unit->r_CurrentTilePositionX,
+                        (short)unit->r_CurrentTilePositionY, (short)x, (short)y);
+            }
+            catch (Exception ex)
+            {
+                if (Volatile.Read(ref projectilePainFaultLogged) == 0 && Interlocked.Exchange(ref projectilePainFaultLogged, 1) == 0)
+                    Error(log, "Projectile pain victim verification failed. Native playback forwarded: " + ex.Message);
+                return false;
+            }
         }
         // The melee damage routine's own arguments: victim = RBP (movsxd rbp,r8d at 0x199124),
         // attacker = [frame+0x78]/0x490 (spilled at 0x1991D5). Not the current-unit global.

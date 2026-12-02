@@ -21,18 +21,18 @@ namespace APIShared.Audio
         /// <summary>Currently supported catalog situations, including inferred interpretations. Unknown is always represented; native failure removes named contexts.</summary>
         public static System.Collections.Generic.IReadOnlyList<SoundSituation> SupportedSituations =>
             !ArabianIdleContextAvailable ? UnknownSituations :
-            SoundRuntime.MeleePainReady ? KnownSituationsWithPain : KnownSituations;
-        private static readonly System.Collections.Generic.IReadOnlyList<SoundSituation> KnownSituations =
-            Array.AsReadOnly(BuildSituations(false));
-        private static readonly System.Collections.Generic.IReadOnlyList<SoundSituation> KnownSituationsWithPain =
-            Array.AsReadOnly(BuildSituations(true));
-        private static SoundSituation[] BuildSituations(bool includePain)
+            KnownSituations[(SoundRuntime.MeleePainReady ? 1 : 0) | (SoundRuntime.ProjectilePainReady ? 2 : 0)];
+        private static readonly System.Collections.Generic.IReadOnlyList<SoundSituation>[] KnownSituations = {
+            BuildSituations(false, false), BuildSituations(true, false),
+            BuildSituations(false, true), BuildSituations(true, true)
+        };
+        private static System.Collections.Generic.IReadOnlyList<SoundSituation> BuildSituations(bool melee, bool projectile)
         {
             var values = new System.Collections.Generic.SortedSet<SoundSituation> { SoundSituation.Unknown };
             foreach (var source in SoundSources.All)
-                if (includePain || !source.IsMeleePain)
+                if (source.Supported(melee, projectile))
                     foreach (int effect in source.Effects) values.Add(source.Situation(effect));
-            var result = new SoundSituation[values.Count]; values.CopyTo(result); return result;
+            var result = new SoundSituation[values.Count]; values.CopyTo(result); return Array.AsReadOnly(result);
         }
         private static readonly System.Collections.Generic.IReadOnlyList<SoundSituation> UnknownSituations =
             Array.AsReadOnly(new[] { SoundSituation.Unknown });

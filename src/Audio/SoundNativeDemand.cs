@@ -65,7 +65,7 @@ namespace APIShared.Audio
             lock (gate) {
                 int limit = playback ? SoundSources.All.Length : SoundSourceSelection.Count;
                 for (int i = 0; i < limit; i++)
-                    if (sources.Has(i) && (playback || i >= SoundSources.All.Length || !SoundSources.All[i].IsMeleePain))
+                    if (sources.Has(i) && (playback || i >= SoundSources.All.Length || !SoundSources.All[i].PlaybackOnly))
                         Volatile.Write(ref counts[i], counts[i] + delta);
                 RefreshLocked();
             }

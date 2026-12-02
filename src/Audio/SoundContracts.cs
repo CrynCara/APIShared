@@ -51,7 +51,9 @@ namespace APIShared.Audio
         /// Reported by <see cref="SoundSourceEvents"/> only; Unity playback records of these calls stay Unknown.</summary>
         MeleeKill,
         /// <summary>Ordinary nonfatal melee pain vocal. Available only on Unity playback when the two native cue sites are validated.</summary>
-        MeleePain
+        MeleePain,
+        /// <summary>Ordinary projectile pain vocal for a verified living victim. Playback attribution only.</summary>
+        ProjectilePain
     }
     /// <summary>Evidence for this particular source and unit type, not every use of the situation enum.</summary>
     public enum SituationEvidence
@@ -130,7 +132,7 @@ namespace APIShared.Audio
         public int? TileX { get; }
         /// <summary>Source tile Y for spatial records; null for explicit/unknown records.</summary>
         public int? TileY { get; }
-        /// <summary>Snapshot type for a source with a fixed unit type. Null for variable-type cues such as <see cref="SoundSituation.MeleePain"/>.</summary>
+        /// <summary>Snapshot type for a source with a fixed unit type. Null for variable-type pain cues.</summary>
         public int? UnitType { get; }
     }
 

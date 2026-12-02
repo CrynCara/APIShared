@@ -145,6 +145,7 @@ APIShared.Audio.SoundSituation | MoatDigging = 8
 APIShared.Audio.SoundSituation | MountedDeath = 13
 APIShared.Audio.SoundSituation | MountedFall = 14
 APIShared.Audio.SoundSituation | OilPouring = 17
+APIShared.Audio.SoundSituation | ProjectilePain = 22
 APIShared.Audio.SoundSituation | RangedWeaponFire = 2
 APIShared.Audio.SoundSituation | RangedWeaponReload = 3
 APIShared.Audio.SoundSituation | TunnelCollapse = 19

@@ -1085,13 +1085,17 @@ carries the acting unit's game ID, GlobalId and type, the killed victim for kill
 `TryReplaceSound`. Use it for exact-unit cue changes instead of detouring 0x2960.
 See [native source events](AUDIO.md#native-source-events).
 
-### Melee pain playback
+### Pain playback
 
 Select `SoundSituation.MeleePain` to observe ordinary nonfatal melee vocals
 before the Unity playback call. Availability depends on validation of the
 original native producer. The normal playback veto supports a consumer's
 volume or rate policy without changing simulation or adding a hook.
 See [the playback contract](AUDIO.md#melee-pain-playback).
+
+`SoundSituation.ProjectilePain` selects ordinary projectile vocals from a
+verified living victim. It preserves fatal reactions and has its own
+[availability and attribution contract](AUDIO.md#projectile-pain-playback).
 
 ### Audio source selections
 
