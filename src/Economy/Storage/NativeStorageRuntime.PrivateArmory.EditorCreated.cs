@@ -24,6 +24,14 @@ namespace APIShared.Economy
 
             internal bool TryReadCurrent(out TState state, out string reason) =>
                 Owner.Retirement.Runtime.TryReadPrivateArmoryEditorCreated(this, out state, out reason);
+
+            // Use a detached replacement and its exact changed rack totals while
+            // holding the engine monitor. This token retains its created provenance
+            // through publication and may subsequently supply the first checkpoint.
+            internal bool TryReplaceCurrent(TState expectedState, TState replacementState,
+                ReadOnlySpan<NativeStoragePrivateArmoryOccupancy.Claim> changes, out string reason) =>
+                Owner.Retirement.Runtime.TryReplacePrivateArmoryEditorCreated(this, expectedState, replacementState,
+                    changes, out reason);
         }
 
         private bool TryPreparePrivateArmoryEditorCreated<TState>(PrivateArmoryCapacityOwner owner, MissionContext context,
@@ -92,20 +100,37 @@ namespace APIShared.Economy
             out TState current, out string reason) where TState : class
         {
             current = null;
+            if (!TryReadPrivateArmoryEditorCreatedSelection(token, out _, out var selection, out reason)) return false;
+            current = (TState)selection.State;
+            return true;
+        }
+
+        private bool TryReplacePrivateArmoryEditorCreated<TState>(PrivateArmoryEditorCreated<TState> token,
+            TState expectedState, TState replacementState, ReadOnlySpan<NativeStoragePrivateArmoryOccupancy.Claim> changes,
+            out string reason) where TState : class
+        {
+            if (!TryReadPrivateArmoryEditorCreatedSelection(token, out var selected, out var current, out reason) ||
+                !CanPreparePrivateArmoryReplacement(expectedState, replacementState, changes.Length, out reason)) return false;
+            return TryReplaceSelectedPrivateArmoryState(token.Owner, selected, current, expectedState, replacementState,
+                changes, out reason);
+        }
+
+        private bool TryReadPrivateArmoryEditorCreatedSelection<TState>(PrivateArmoryEditorCreated<TState> token,
+            out PrivateRestoreSet selected, out PrivateRestoreSelection selection, out string reason) where TState : class
+        {
+            selected = null; selection = null;
             var owner = token.Owner;
             if (!ReferenceEquals(owner, Volatile.Read(ref privateArmoryCapacityOwner)) || !OwnsRetirement(owner.Retirement) ||
                 !token.Origin.TryGetTarget(out var origin) || !origin.IsCurrent)
             { reason = "The exact elected Armory owner, engine and created-world acknowledgment are required."; return false; }
 
-            var selected = Volatile.Read(ref privateRestoreSet);
+            selected = Volatile.Read(ref privateRestoreSet);
             if (selected == null || selected.Generation != origin.Generation ||
                 !selected.Selections.TryGetValue(owner.Retirement, out var entry) || !ReferenceEquals(entry.Token, token) ||
                 !ReferenceEquals(entry.ConsumerCreatedOrigin, origin) ||
                 !IsCurrentPrivateRestoreSelection(selected, entry, owner.NativeSource, origin.Session, null))
             { reason = "This editor-created Armory state is no longer selected."; return false; }
-            current = (TState)entry.State;
-            reason = string.Empty;
-            return true;
+            selection = entry; reason = string.Empty; return true;
         }
     }
 }

@@ -651,7 +651,11 @@ consumer created origins to publish detached empty Armory state. Its first
 protected checkpoint records the selected retired good as a zero-stock
 dormant catalog identity. On a later load the paired archive follows the
 same identity and fingerprint rules as other protected restores.
-Public enrollment and edits to the initial created state are future work.
+Before the first save, an owner can update detached state and rack claims
+using the same capacity checks as a paired archive. Publication requires
+the exact selected state and both current created origins. Repeating the
+initial publication preserves the accepted replacement.
+Public enrollment remains future work.
 
 Core fixtures execute the production state and codec. After warm-up, 1,000
 unchanged reconciliations with two marked-index reads each allocate zero bytes;
