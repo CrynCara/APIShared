@@ -26,6 +26,16 @@ namespace APIShared.Lobby
 
         internal const int MaximumMessageLength = 280;
 
+        internal static string FormatSummary(string prefix, IEnumerable<string> texts)
+        {
+            string line = LobbyLaunchStatus.Marker + prefix + ": " + string.Join(" · ", texts
+                .Where(text => !string.IsNullOrWhiteSpace(text))
+                .Select(text => text.Replace('\r', ' ').Replace('\n', ' ').Trim())
+                .Distinct(StringComparer.Ordinal));
+            if (line.Length <= MaximumMessageLength) return line;
+            return Split(line, MaximumMessageLength - 1)[0] + "…";
+        }
+
         // Numbered parts keep every text; a part never ends inside a surrogate pair.
         internal static string[] Format(string prefix, IEnumerable<string> texts)
         {

@@ -1017,6 +1017,13 @@ for observable row state, and supply `SetPreview(contexts, multiplayer)` or
 `SetMission(snapshot)` on the Unity UI thread. Consumers own policy and localization;
 the built-in compact legend has English and German fallbacks.
 
+## Observing a group building attack
+
+Use [`MeleeAttackPointEvents`](AI_MILITARY.md#observing-melee-building-orders)
+when observing whether an executed group order found a melee point around a
+building. Register during native startup and check the return value. The
+observer is shared with other mods and leaves the executed order intact.
+
 ## Agreeing on simulation features
 
 Register with `SimulationAgreement.Register` once on the Unity thread at plug-in
@@ -1108,8 +1115,9 @@ sends the combined manifest at the completion gate.
 
 ## Multiplayer actions and messages
 
-These networking APIs require APIShared 0.7.0 or later; neither SerpsModsHost nor
-ExtendedData is required. Follow the [package requirements](#example-package-requirements)
+Stable channels require APIShared 0.79.4 or later. The legacy typed Chore and message
+APIs require 0.7.0 or later, and the legacy authenticated Chore API requires 0.23.0 or later.
+Neither SerpsModsHost nor ExtendedData is required. Follow the [package requirements](#example-package-requirements)
 for dependency declarations, the complete central installation and `Private=false`
 references; never bundle your own APIShared DLL with the mod.
 
@@ -1117,9 +1125,9 @@ references; never bundle your own APIShared DLL with the mod.
 
 1. Define a packet with an explicit MessagePack formatter, stable global object IDs
    and a desired state, such as `BuildingGlobalId` and `DesiredEnabled`.
-2. Obtain `ApiShared.ForMod(yourPluginGuid).Network` and register a Chore channel once
+2. Obtain `ApiShared.ForMod(yourPluginGuid).Network` and call `RegisterStableChore<T>` once
    from the Unity-thread `LibraryLoaded` entry after Extender built-in registration.
-   Retain it in your process-owned runtime; register in the same order on every peer.
+   Wait for APIShared initialization and retain the channel in your process-owned runtime.
 3. Supply deterministic validation and execution callbacks. Check current session,
    protocol and ownership; use synchronized state for `IsEnabled` and `Validate`.
 4. At the button/key action, call `channel.Send(packet)` and inspect its result.
@@ -1134,24 +1142,13 @@ session/ownership checks and gameplay callback, and route your button to `OnButt
 
 ### Registration and Chore execution
 
-Use `ApiShared.ForMod(yourPluginGuid).Network` to register a typed channel once from
-the validated Unity-thread `LibraryLoaded` entry, after Extender built-in packet
-registration. Registration must be unconditional and in identical order on every
-peer. Extender packet IDs depend on registration order; GUIDs do not negotiate IDs
-or guarantee compatibility. Every peer needs compatible mods, packet schemas and
-explicit `[MessagePackFormatter]` implementations. Duplicate owner-local IDs or
-two channels of the same transport kind for one packet type are rejected. One
-Chore channel and one message channel may deliberately share a mixed-protocol type.
-Channels and subscriptions stay rooted until process exit; use logical activation,
-never component teardown.
+Register once on the validated Unity thread after Extender built-in registration
+and APIShared initialization. Every peer needs compatible mods, packet schemas and
+explicit `[MessagePackFormatter]` implementations. Keep registrations unconditional
+and use logical feature activation. Channels and subscriptions live until process exit.
 
-`RegisterChore<T>(id, execute, options)` is for gameplay-changing button/key actions.
-Options support a smaller maximum payload, logical activation, deterministic
-validation and Unity-thread diagnostics. `channel.Send(packet)` preflights receiver
-registration, serialization, the native manager and body plus two-byte packet-ID
-size (at most 1200). Keep the packet, nested values and formatter output unchanged
-through submission: the Extender serializes the same object again. The common
-`ChoreTransport.TrySend` adapts already registered Extender packet hooks.
+Use a Chore channel for gameplay-changing button/key actions. Options support a
+payload limit, logical activation, deterministic validation and Unity-thread diagnostics.
 Never apply the effect immediately at the button: Chore receipt executes the same
 handler synchronously on every peer, including the sender. Use global IDs and
 desired states, not local selection or a blind toggle. The consumer owns current
@@ -1177,13 +1174,58 @@ without submitting.
 
 ### Submission limits and results
 
-`NetworkSendResult.Submitted` means local preflight and a normal return from the
-underlying send, not native execution or peer acknowledgement. The Extender public
-API returns void and retains its internal Steam fallback. APIShared blocks its
-known missing-manager/oversize triggers before calling it, but does not claim an
-atomic native queue contract. There is no automatic retry, split, rollback or local
-fallback; acknowledgements and large synchronized batches require a consumer
-protocol. Pause does not justify replacing a Chore with a Steam packet.
+`NetworkSendResult.Submitted` reports local submission. Consumers that require
+execution or confirmation from every peer need their own acknowledgements. Larger
+synchronized batches need a consumer protocol for splitting and reassembly.
+
+### Stable network channels
+
+Use stable channels for new custom multiplayer protocols. Choose the method by
+what the receiver does.
+
+| Method | Use when |
+| --- | --- |
+| `RegisterStableMessage<T>` | You send lobby, session or presentation data over Steam. The receiver runs on Unity and gets the verified Steam sender. |
+| `RegisterStableChore<T>` | You need a tick-synchronized gameplay action and the action does not rely on identifying the issuing player. |
+| `RegisterStableAuthenticatedChore<T>` | You need a tick-synchronized gameplay action and ownership or permissions depend on who issued it. Verify the native issuer against your gameplay rules. |
+
+For example, `api.Network.RegisterStableMessage<MyPacket>("settings/request", 1, Receive)`
+uses the GUID passed to `ApiShared.ForMod`. Each route is identified by its case-sensitive
+owner and name, transport and nonzero protocol version. Owner and name each fit in
+96 UTF-8 bytes. Give the route a persistent name and increase its version when its
+wire format or semantics change incompatibly. Register the same routes on every peer
+before entering a lobby, regardless of local settings or whether a feature is enabled.
+Registration order can vary across peers. Unknown routes or versions are discarded
+before the payload reaches its typed formatter. Stable routes are required for every
+peer in the lobby, even when `IsEnabled` is false. Declare the mod as `NetworkMode=1`
+in its Extender manifest. Use local APIs for features that can be installed on only
+one player's machine.
+
+Send on Unity. Both stable Chore variants require the audited native backend and a
+valid local player identity. They execute synchronously in simulation, including on
+the sender. The route header consumes part of the 1,200-byte Chore limit. Check
+`MaximumBodyBytes` with your largest supported packet before migrating. Steam limits
+the complete message, including its headers, to 512 KiB. Split larger messages in your
+protocol. Apply the same session, authorization and deterministic validation rules as
+for other channels.
+
+**Migrating an existing protocol.** Update the sender and receiver together and
+deploy the updated mod and APIShared on every peer. The newer API uses a different
+wire format. Keep an existing protocol on its legacy API while its wire format
+must remain compatible or it needs to access the numerical `PacketId`, send from simulation/native
+callbacks or use a payload that has yet to be adapted to the smaller Chore body.
+Moving a send to Unity can change its simulation tick. Read and verify the send
+context before making that change. `DrainParkedStableMessages` is for a coordinated
+multiplayer load owner while the normal receive path is parked between lobbies.
+
+**For legacy routes**, call `ReservePacketTypes(typeof(A), typeof(B))` once on Unity
+before registering the legacy handlers or loading settings. Use the same list and
+order on every peer. Reservations retain Extender numbering, which still depends on
+order across mods. APIShared compares the legacy mappings, required stable routes
+and transport readiness before multiplayer launch. Legacy `RegisterChore<T>` and `ChoreTransport.TrySend`
+preflight the Extender's 1,200-byte limit including its two-byte ID. Keep the packet
+and formatter output unchanged through submission because the Extender serializes
+it again.
 
 ### Authenticated Chore channel
 
@@ -1215,7 +1257,7 @@ reader/dispatcher/adapter readiness on the initialized Unity thread, not peer ag
 or control rights. Other threads receive false without game-state reads; off-thread
 `Send` rejects before consumer activation, validation or serialization. Submitted still
 means local submission only; no acknowledgement, retry or immediate gameplay
-effect is implied. These rules apply only to authenticated channels.
+effect is implied. Both stable Chore variants also use this submission path.
 
 The adapter is deliberately tied to audited native layout and loaded SE method
 contracts; see [native update requirements](../UpdateToNewDLL.md#authenticated-chore-context-and-submission).
@@ -1234,10 +1276,11 @@ world-token issuance, replay checks and execution receipts.
 
 ### Control-plane messages
 
-`RegisterMessage<T>(id, receive, options)` is for control-plane data and presentation,
-never simulation mutation. The raw callback deep-copies only the payload and
-verified transport sender. An optional pure `Snapshot` callback replaces the default
-MessagePack round trip; mutable descendants must also be copied. Enabled checks,
+Use `RegisterStableMessage<T>` for new control-plane data and presentation protocols.
+The stable receiver starts with a privately deserialized payload. The legacy
+`RegisterMessage<T>` receiver snapshots the payload with a MessagePack round trip.
+Both support an optional pure `Snapshot` callback that must also copy any shared
+mutable descendants. Enabled checks,
 validation and receipt run after FIFO Unity dispatch. Revalidate session/generation,
 roster and host authority using `message.SenderSteamId` then. Missing identity or
 dispatcher causes a drop; no foreign-thread execution or inline fallback occurs.
@@ -1300,8 +1343,10 @@ Framework implementation work should follow the
 
 ## Steam game dependencies
 
-A client-side asset mod can add `SteamAppDependencies` to its `info.json`.
-This example uses Stronghold: Definitive Edition as the required Steam app:
+### Loader-based registration on Script Extender 2.15
+
+Declare `SteamAppDependencies` in a client-side asset mod's `info.json`.
+The following example requires access to Stronghold: Definitive Edition.
 
 ```json
 {
@@ -1314,21 +1359,64 @@ This example uses Stronghold: Definitive Edition as the required Steam app:
 }
 ```
 
-Keep the usual asset-mod layout, for example `Override/Atlas/tile_buildings1/`
-with the atlas texture and `atlas.json`. The same manifest works inside an
-asset-only `.semod`. Install both the APIShared plugin and its matching
-preloader from version 0.75.0 or later. With the gate active, the
-Extender registers the package only when Steam reports access to every listed
-app. An absent field or empty list leaves ordinary registration in place.
-Use an array of positive integer Steam app IDs.
+Prepare the loose Workshop package with APIShared's
+[packaging tools](WORKSHOP.md). They place a gated loose asset mod inside its
+own neutral wrapper. The author only adds `SteamAppDependencies` to the
+asset manifest. A nonempty array of positive integer Steam App IDs activates
+this preparation. Missing or empty declarations keep ordinary asset packaging.
 
-**An older, missing or incompatible APIShared preloader can leave the mod
-active.** The stock Extender can load the usual mod layout and ignore this
-field. The gate controls in-game registration. Files already distributed with
-the package remain accessible. Ordinary mod-dependency checks may still see
-the installed manifest, so avoid hard dependencies on gated asset packages.
-Older lobby compatibility checks that compare the entire mod hash can also
-reject different active mod lists.
+For a manual distribution, create the same layout in `BepInEx/plugins`.
+
+```text
+BepInEx/plugins/
+  ExampleGraphics/
+    info.json
+    SteamAssets/
+      Example_SH1Graphics/
+        info.json
+        Override/
+```
+
+Use the existing asset GUID inside the payload. The wrapper's `info.json`
+uses a separate GUID and declares the relative path explicitly.
+
+```json
+{
+  "GUID": "Example_SH1Graphics.APISharedSteamAssets",
+  "Name": "Stronghold graphics loader",
+  "Version": "1.0.0",
+  "Manifest": 0,
+  "NetworkMode": 0,
+  "Dependencies": [{ "GUID": "APIShared_Serp", "MinimumVersion": "0.84.0" }],
+  "APISharedSteamAssets": "SteamAssets/Example_SH1Graphics"
+}
+```
+
+A manual package can use `SteamAssets/Example_SH1Graphics.semod` with
+`info.json` at the archive root. The wrapper contains a single payload and
+passive metadata. Keep all overrides, patches, localization files and
+`Scripts/init.lua` in the payload. Both layers must be client-side asset
+manifests and contain no DLLs. Declare any ordinary dependencies required by
+the payload on the wrapper so SE can check them before launch. The wrapper
+represents installation, and its presence gives no guarantee that Steam
+authorized the payload. A directly discovered mod cannot declare a hard
+dependency on the nested payload GUID.
+
+APIShared checks every declared app on the Unity main thread and registers the
+payload through SE only if every check succeeds. On startup it queries an
+already available Steam session or retries unavailable results at Steam's
+initialization event. A denied or unavailable payload stays inactive for the
+rest of the process. Validate that registration occurs before your resources
+are first loaded. Overrides already cached before the loader runs may require
+moving the assets to a later-loading surface. Steam access may be temporary.
+The gate covers in-game registration, and the delivered files remain on disk.
+
+When updating an existing installation, remove its old directly discoverable
+folder or `.semod` through the normal update or uninstall process. A top-level
+asset carrying the old declaration can still load through stock SE. The
+wrapped payload stays inactive without a compatible APIShared installation.
+
+### Features loaded directly by DLL mods
 
 For a DLL mod, retain its ordinary manifest and apply the result to local
 features in code, for example on the Unity thread after Steam initializes:
@@ -1350,7 +1438,7 @@ can be retried by restarting the game with Steam available. Access reported by
 Steam may be temporary and says nothing about local installation. Keep local
 Steam access decisions out of synchronized gameplay.
 
-See [preloader diagnostics](DEPENDENCY_BOOTSTRAP.md#steam-app-dependencies)
+See [startup diagnostics](DEPENDENCY_BOOTSTRAP.md#steam-app-dependencies)
 for startup troubleshooting.
 
 ## Workshop package cleanup
@@ -2106,6 +2194,20 @@ and Unity-thread-only. The [tooltip guide](TOOLTIPS.md) defines targets, semanti
 placements, ordering, inactive contexts, lifetime and migration. The
 [standalone example](../examples/ThirdPartyMod/TooltipExample.cs) demonstrates both paths.
 
+## Reading effective placement arguments
+
+Script Extender placement and adjacency Post notifications carry the original inputs.
+To observe the arguments that Pre subscribers actually supplied, read
+`APIShared.Buildings.PlacementValidation.TryGetPlacement` or `TryGetAdjacency` inside
+the corresponding Extender Post callback, passing the event argument received there.
+During the original placement validator, a nested adjacency callback can also use
+`TryGetActivePlacement` to read the innermost placement call's effective arguments.
+
+The methods return a value copy scoped to that call and thread. Treat a false
+return as unavailable, including for a changed Extender implementation. Extender
+event arguments may be reused after delivery, so keep the snapshot if you need to
+record the values. The effective inputs do not establish that a building spawned.
+
 ## Building tooltip text
 
 APIShared 0.9.0 provides `APIShared.Presentation.BuildingTooltipPresentation`.
@@ -2250,36 +2352,23 @@ that require action; use `Waiting` for an obvious open-ended wait, such as a mis
 second player, which is never announced but suppresses the "ready" message while it
 lasts. Call `RequestRefresh()` from any thread when a provider input
 changes, and `ReportAttempt(owner, operation, item)` right after rejecting a
-Ready/Start command (calls from other threads are marshalled to the Unity thread). The service never blocks a command itself.
+Ready/Start command on Unity. The service explains the status. The consumer owns enforcement.
 
-The host is the only sender of automatic announcements for the whole lobby, so its
-provider should report every player's state (for example, which players still load).
-On a lobby member, `LobbyLaunchStatusScope.Local` entries (the default) are only shown
-in the member's own lobby chat as Vanilla system hints, without network traffic and
-also in muted chat. Mark an entry `LobbyLaunchStatusScope.Lobby` when it describes a
-local condition the host cannot detect, such as a missing file or a required restart;
-it is then sent to everyone. A line another player sent within the last five seconds
-is not sent or shown again, so several members with the same problem in the same
-language produce one line. In a Coop lobby, whose chat Vanilla keeps collapsed, a
-received or locally shown announcement opens the chat like Vanilla's chat button;
-ordinary chat messages keep Vanilla's behavior.
+The host sends the shared summary. On a lobby member, use `LobbyLaunchStatusScope.Lobby`
+for a condition only that member can detect, such as a missing file. APIShared relays
+the short reason to the host. `Local` reasons remain private, with local chat hints
+available outside Coop. Use the shared provider for new start phases and issues.
+Return the current phase, refresh when it changes and supply the full diagnostic in
+`Detail`. Keep the provider free of start commands and checks that mutate game state.
 
 Providers run synchronously on the Unity thread in ordinal owner/ID order, only in
 an active Steam multiplayer lobby outside a mission; failures are isolated and
-logged. A loading phase is announced once as a neutral wait hint after it has lasted
-1.5 seconds, so short synchronizations such as browsing missions stay silent;
-each loading entry that persists for 20 seconds is announced once as blocking. Blocking entries are announced when they first appear;
-an unchanged or shrinking set sends nothing, a reappearing entry is announced again.
-After any host announcement, one "ready" message follows once no entry has remained
-for 1.5 seconds; lobby members never announce "ready". Every rejected command is sent
-to the lobby by the rejecting player immediately, so a click that did nothing is
-always explained; it is not repeated by the next refresh (neither as block nor as
-wait hint) and does not arm "ready" by itself. Messages are split into numbered parts of at most
-280 characters at word boundaries, start with a fixed marker recognized by
-`IsAnnouncement`, and are classified as lobby system hints on every receiver with
-APIShared. Logs record loading as info, automatic blocks as warnings and rejected
-commands as errors, each with the complete detail. Text is sent in the sender's
-language and conveys no gameplay authority.
+logged. The host combines loading reasons into one chat line after 1.5 seconds.
+Changes to the reasons during an ongoing wait stay in the log. An actionable block
+can produce one additional summary, such as when a consumer's timeout expires.
+The shared line is at most 280 characters. Coop opens the normal system chat for the
+summary and skips the follow-up "ready" line. `IsAnnouncement` recognizes the shared
+system marker. Status text conveys no gameplay authority.
 
 ## End-screen presentation
 
@@ -2544,14 +2633,26 @@ no implicit replay. Callbacks and registration handles remain process-lived; dea
 `SetActive`, and use `RefreshMetadata` for changed localized metadata. Do not remove persistent
 registrations during SHCDE's early plugin destruction.
 
-Only visible, selected columns should be read, using the current positive APIShared mission session
-and the authorized subset of player IDs. Treat custom columns as extended information by default.
-Pass no restricted IDs; never expose restricted values through tooltips or sorting. An empty roster,
-inactive provider, invalid session or recursive read does not call the provider. Callbacks execute
-on Unity's main thread outside registry locks, not under the renderer's engine lock. Providers acquire
-their appropriate native read lock and return a fresh snapshot, without mutating the game or HUD.
-The renderer revalidates session/activation after each callback. Retain missing selections as
-removable unknown entries; reconnect when the same key is available again.
+Only visible, selected columns should be read in the current positive APIShared mission session.
+With APIShared 0.79.3 or later, renderers can use `ReadForView` to evaluate each column's rule
+against the local viewer and candidate lords. The standard rule covers the viewer's own lord,
+allies, spectators, eliminated participants, the editor and confirmed host permission.
+A column can supply a custom predicate such as `view => view.IsOwn`. A column can also opt in
+to sorting hidden values using `sortHiddenValues`. That option discloses relative rank.
+Only use `DisplayValue` for cells, formatting, icons and tooltips. Use `SortValue` for ordering.
+The legacy `Read` method still uses the subset explicitly authorized by its caller for columns
+using the standard rule. A column with a custom predicate provides its values through
+`ReadForView` only, because applying that predicate requires viewer context.
+
+The value provider gets one batch containing the IDs permitted for display or sorting.
+A failed visibility predicate excludes the affected lord. An empty authorized roster, inactive
+provider, invalid session or recursive read skips the provider. Callbacks execute on Unity's
+main thread outside registry locks and the renderer's engine lock. Visibility predicates
+must be read-only and non-blocking. Value providers acquire their appropriate native read lock
+and return a fresh snapshot without mutating the game or HUD.
+Renderers revalidate the session, viewer rights and each sampled column's `Revision` before publishing.
+Use `RefreshMetadata` to notify the renderer when a column's visibility rule changes outside
+the regular sampling cycle. Missing selections remain removable and reconnect by stable key.
 
 ### Source-relative popup sizing
 
@@ -2800,6 +2901,63 @@ Vanilla has no corresponding visual row. -1 is a consumer setting sentinel, not 
 remain operation-time checks. Braziers have only a human-extra-cost identity. Never fall
 back to unchecked SE cost methods when the service rejects a target. Unknown native
 hashes disable this service independently until its table/layout contract is re-audited.
+
+### Registered construction base costs
+
+Mods that maintain fixed construction costs register once with
+`ConstructionCostModifiers.TryRegister(ownerGuid, registrationId, out handle, out reason)`.
+Call on the Unity thread after native readiness. The process-lifetime handle starts
+disabled. `TrySetCosts` copies and replaces the entire configuration, keyed by
+`ConstructionCostTarget` and material. Omit an unchanged material. Zero is a valid
+fixed cost. Enable with `TrySetEnabled(true)` after setting the desired costs.
+
+For each material, the last matching registration wins in ascending order, ordinal
+owner GUID and ordinal registration ID. When a contribution ends, the next active
+contribution becomes effective. When the last contribution ends, APIShared restores
+each native or visual entry only while it still contains the value APIShared wrote.
+The service tracks the two entries independently. A distinguishable direct write
+becomes the restore value for that entry if the service reconciles an active rule
+over it. A direct writer can change either table between reconciliations.
+
+Use the same configuration on every peer at synchronized settings or mission
+boundaries. APIShared updates the current native and visual tables, reapplies active
+rules after a completed mission start and releases its writes at mission end.
+For settings that are scoped to one mission, clear the handle's configuration when
+that mission ends. Existing save settings decide the policy after a load; the service
+adds no save record. Use `HumanConstructionCosts` for separate human-only charges.
+
+### AI building access exemptions
+
+Register once on the Unity thread using your mod GUID and a stable local ID:
+
+```csharp
+if (AiBuildingAccessExemptions.TryRegister(ownerGuid, "ai-stable-access", out var handle, out var reason))
+    handle.TrySetTypes(new[] { eStructs.STRUCT_STABLES }, out reason);
+```
+
+Keep the handle for the life of your mod. Publish your synchronized selection before
+world admission. `TrySetTypes` replaces your selection and an empty collection
+withdraws it. Invalid selections leave the old contribution intact. The effective
+selection is the union of all contributions for the admitted world. A change to a
+contribution is considered for the next world. A direct multiplayer restart
+reuses the selection that the peers agreed to for the source world.
+
+Use the native structure enum, for example `STRUCT_STABLES`. Stables, wells,
+inns and healers have audited single-record construction paths. Supported native
+types already exempt in Vanilla, including hovels and trade posts, are no-ops.
+Compound candidates and menu aliases are rejected. The exemption covers AI
+construction access and inaccessible-building demolition. Worker movement and
+other building rules still apply. In particular, allowing a building that needs
+workers to be placed does not make it operational without those workers.
+
+`IsAvailable` and `UnavailableReason` describe local native readiness independently
+of successful registration. In multiplayer, configuration is validated with the
+existing simulation agreement before AI castles are constructed. Supply the same
+list on all peers, including during save admission. If peers report different
+native readiness before confirming the same list, they agree on the Vanilla
+policy for that world. If a peer can no longer apply the confirmed rules at
+native admission, APIShared rejects the affected load and reports the failure
+to the other peers in that preparation.
 
 ### Construction material stock and quarry piles
 

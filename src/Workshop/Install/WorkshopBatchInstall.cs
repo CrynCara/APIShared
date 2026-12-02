@@ -358,6 +358,52 @@ namespace APIShared.Workshop.Install
         {
             var plan = snapshot.Plan;
             string container = paths.Container(plan.WorkshopId);
+            var moves = plan.NestedRoots.ToDictionary(move => move.Target, StringComparer.OrdinalIgnoreCase);
+            var sourceFingerprints = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+            var migrationSources = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+            foreach (var move in plan.NestedRoots)
+            {
+                string source = paths.Target(move.Source), target = paths.Target(move.Target);
+                string parent = paths.Target(move.ParentRoot);
+                if (!sourceFingerprints.ContainsKey(parent)) sourceFingerprints.Add(parent, Fingerprint(parent));
+                InstallTree.CheckUnlinked(source);
+                if (File.Exists(target) || Directory.Exists(target))
+                    throw new IOException("An independent folder appeared at " + move.Target + ". Confirm a new installation plan.");
+                if (move.SourceInfoHash == Missing)
+                {
+                    if (File.Exists(source) || Directory.Exists(source))
+                        throw new IOException("An old plugin folder appeared at " + move.Source + ". Confirm a new installation plan.");
+                    // Uninstall parks persist entries under the old root. They still
+                    // belong to this package, and the same transaction retires that parking.
+                    string parkedParent = paths.Park(plan.PackageId, move.ParentRoot);
+                    string parkedSource = Path.Combine(parkedParent, InstallTree.Native(move.SourcePrefix));
+                    InstallTree.CheckUnlinked(parkedSource);
+                    if (File.Exists(parkedSource))
+                        throw new IOException("A file occupies the parked migration folder: " + move.Source);
+                    if (Directory.Exists(parkedSource))
+                    {
+                        if (!sourceFingerprints.ContainsKey(parkedParent))
+                            sourceFingerprints.Add(parkedParent, Fingerprint(parkedParent));
+                        migrationSources.Add(move.Target, parkedParent);
+                    }
+                }
+                else
+                {
+                    if (InstallTree.FileHash(Path.Combine(source, "info.json")) != move.SourceInfoHash)
+                        throw new IOException("The old plugin folder changed: " + move.Source);
+                    migrationSources.Add(move.Target, parent);
+                }
+            }
+            foreach (var parent in plan.NestedRoots.Where(move => move.ParentEvidenceHash.Length != 0)
+                .GroupBy(move => move.ParentRoot, StringComparer.OrdinalIgnoreCase))
+            {
+                string Candidate(string root) => Path.Combine(container, Number(plan.Targets.IndexOf(root)));
+                var children = plan.NestedRoots.Where(move => move.ParentRoot == parent.Key)
+                    .ToDictionary(move => move.SourcePrefix + "/", move => Candidate(move.Target), StringComparer.OrdinalIgnoreCase);
+                string current = InstallNestedRoot.ParentEvidence(paths.Target(parent.Key), Candidate(parent.Key), children);
+                if (parent.Any(move => move.ParentEvidenceHash != current))
+                    throw new IOException("The audited older delivery changed before installation: " + parent.Key);
+            }
             for (int index = 0; index < plan.Targets.Count + plan.Dropped.Count; index++)
             {
                 bool install = plan.Action == "install" && index < plan.Targets.Count;
@@ -365,7 +411,14 @@ namespace APIShared.Workshop.Install
                 string target = paths.Target(relative);
                 string park = paths.Park(plan.PackageId, relative);
                 var root = AddChange(paths, draft, changes, target);
+                if (sourceFingerprints.TryGetValue(target, out string original) && original != root.Before)
+                    throw new IOException("The old plugin folder changed during migration: " + relative);
                 var parking = AddChange(paths, draft, changes, park);
+                if (sourceFingerprints.TryGetValue(park, out string originalPark) && originalPark != parking.Before)
+                    throw new IOException("The parked plugin folder changed during migration: " + relative);
+                bool migrate = migrationSources.TryGetValue(relative, out string migrationSource);
+                if (moves.ContainsKey(relative) && (root.Before != Missing || migrate && parking.Before != Missing))
+                    throw new IOException("A competing folder appeared during migration: " + relative);
                 if (File.Exists(target) || File.Exists(park)) throw new IOException("Expected an installation folder at " + relative + ".");
                 if (install)
                 {
@@ -376,8 +429,9 @@ namespace APIShared.Workshop.Install
                     InstallInventory.VerifyRoot(root.Candidate, relative, plan.TransactionId, files);
                     if (File.Exists(Path.Combine(root.Candidate, InstallKeep.StateName)) || File.Exists(Path.Combine(root.Candidate, InstallTree.CompleteName)))
                         throw new InvalidDataException("Unexpected installer metadata in " + relative + ".");
-                    string source = Directory.Exists(target) ? target : Directory.Exists(park) ? park : null;
-                    InstallKeep.CarryOver(source, root.Candidate, null, file => files[file.Path] = file);
+                    string source = migrate ? migrationSource : Directory.Exists(target) ? target : Directory.Exists(park) ? park : null;
+                    InstallKeep.CarryOver(source, root.Candidate, null, file => files[file.Path] = file,
+                        sourcePrefix: migrate ? moves[relative].SourcePrefix + "/" : "");
                     root.After = Fingerprint(root.Candidate);
                     InstallInventory.VerifyRoot(root.Candidate, relative, plan.TransactionId, files);
                 }

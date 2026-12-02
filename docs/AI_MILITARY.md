@@ -50,7 +50,7 @@ roles rather than a numeric native tribe picker.
 | None | `None` | Military units receive a private unmanaged group and role `65535`. Civilian and human-owned placement keeps its ordinary behavior. |
 | Defense | `CastleDefense`, `DefensePatrol`, `EconomyProtection`, `Intervention` | Combat types; patrol count must be 1–10. Castle defense uses the existing native/Fixes guarding-position resolver. |
 | Defense | `HomeMoat` | A native digging-capable type. |
-| Harassment | `Harassment` | Combat types or supported fully crewed mobile machines. |
+| Harassment | `Harassment` | Combat types, supported fully crewed mobile machines, or types enabled by an audited raid registration. |
 | Harassment | `HarassmentEngineers` | Engineers; the physical pool/build guard must retain space for the missing regular two-engineer quota. |
 | Siege | `SiegeEngineers` | Engineers in the native construction pool. |
 | Siege | `SiegeMoat` | Digging-capable type matching the AIC moat troop. |
@@ -67,6 +67,29 @@ machines cannot select an AI role. No crew is created by this API.
 Building-bound oil, defensive-machine and outpost roles, worker roles, automatic
 role zero and the construction-product role are not manual admission targets.
 The independent StartConditions isolation implementation remains unchanged.
+
+## Raid type registration
+
+During plug-in startup on the Unity thread, a consumer can register
+`AiRaidAdmission.TryRegister(PluginGuid, "raid-tunnelers", eChimps.CHIMP_TYPE_TUNNELER,
+AiRaidProfile.Melee, IsEnabled, out var reason)`. Use a side-effect-free predicate
+that is safe to evaluate during lobby negotiation and mission initialization.
+The predicate can read a synchronized setting. Exceptions suppress that
+contribution. Registration can succeed before the native backend is available.
+
+The melee profile admits tunnelers to the ordinary swordsman raid slot when the
+native type table would reject them. The lord's AIC still chooses recruitment.
+Existing AI military admission recognizes the profile while it is active.
+Several consumers can request the same audited combination. Any enabled
+contribution is sufficient locally, and all peers must have an enabled
+contribution and the native backend for multiplayer admission. A multiplayer
+restart retains the agreed rules while revalidating native readiness.
+
+`TryUnregister(PluginGuid, "raid-tunnelers")` withdraws that consumer's rule
+for subsequent admissions. A mission holds its effective rule across gameplay.
+Saved group membership is restored by the game. Older units that are already
+stranded in a recruitment group are left there. The normal building attack and
+above-ground damage still come from the game, including the tunneler's values.
 
 ## Current orders and failure
 
@@ -130,6 +153,30 @@ unit; failed existing-unit admission restores its owned pre-admission state.
 exception-isolated observations at shared process-owned boundaries. Their before/
 after pair has an invocation ID and completion state; observers cannot cancel,
 rewrite or replay native work. Consumers must not hook the same native entries.
+
+### Observing melee building orders
+
+Register with `MeleeAttackPointEvents.TryRegister` during `LibraryLoaded` after
+APIShared initialization. Use a side-effect-free demand predicate that selects
+the group IDs the mod cares about. The result is captured at the audited
+decision used by the original, after Script Extender Pre processing. It reports
+the original order arguments and immutable group and building identities. A
+skipped original produces no observation.
+
+`NoAttackPoint` means one matching native search completed and supplied no
+usable first melee approach. A command that did not reach the observed search,
+an incomplete match and contradictory evidence report `Unknown`. A usable
+approach is not a guarantee of route assignment, movement or damage. Chore
+metadata describes the current native execution context and alone does not
+prove a command's origin.
+
+The observer runs on the engine caller thread. Do not touch UI, start another
+engine run or issue follow-up commands from the callbacks. Schedule any change
+at the consumer's own simulation boundary. Availability is established at
+registration. Once BepInEx identifies the selected BugfixesAndQoL DLL, legacy
+ownership is checked against that DLL. An unsupported game or a legacy
+BugfixesAndQoL owner at the native
+site leaves this API unavailable. No observation owns target selection.
 
 ## Additional troops
 

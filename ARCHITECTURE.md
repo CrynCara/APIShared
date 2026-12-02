@@ -4,6 +4,29 @@ APIShared is one process-wide BepInEx service library. Assembly identity `APISha
 and plugin GUID `APIShared_Serp` are stable. Its public entry point binds a caller's
 GUID without installing hooks or reserving a capability.
 
+## Purpose
+
+APIShared is a shared foundation for independently developed mods. It gives mods
+reusable access to the game and coordinates changes at places where several mods
+may interact. It builds on the Script Extender's existing APIs and events.
+
+- **General game APIs** expose typed facts and relationships, such as a
+  building's type and owner or the object occupying a tile. A consumer that
+  needs to identify hovels compares the returned building type with the
+  corresponding enum value.
+- **Shared helpers** combine queries or calculations when multiple mods would
+  otherwise repeat substantial or error-prone logic. A helper could resolve a
+  stockpile connection tile to its registered structure or find the distinct
+  buildings within a distance of a tile. Each result can serve different features.
+- **Shared hooks and coordination** give overlapping integrations one hook
+  owner and documented rules for callback order, conflicting writes and failure
+  handling. Shared registration, ownership and compatibility mechanisms help
+  independently developed mods work together across game and dependency updates.
+
+Consumers decide which objects qualify for their feature, when it is active and
+what happens with the result. A helper that needs a policy can offer a documented
+default for common cases and let the caller supply a different rule.
+
 ## Responsibilities
 
 `Economy/Storage` owns registered virtual stock in exact native Armory/Granary
@@ -64,12 +87,12 @@ retains Lord selection/transport authority and supplies the current verified sou
 its legacy facade adapts results. See [mod data access](docs/MOD_DATA.md).
 
 The separate `bootstrap` project implements the
-[early dependency correction](docs/DEPENDENCY_BOOTSTRAP.md) and runs the Workshop installation pass
+[early plugin activation boundary](docs/DEPENDENCY_BOOTSTRAP.md) and runs the Workshop installation pass
 ([safe installation](docs/WORKSHOP.md)) before the chainloader. It does not reference
 the main APIShared assembly; it binds the selected runtime by a validated package
 pair and owns its hooks for process lifetime. It is outside the runtime source glob. Its `src/EarlyEntry` contains the minimal
-listener entry, `src/DependencyCorrection` keeps provider policy and its hook owner
-together, `src/Package` owns pair validation, and `src/Diagnostics` owns tracing.
+listener entry, `src/DependencyCorrection/HookRuntime.cs` owns the BepInEx
+observer, `src/Package` owns pair validation, and `src/Diagnostics` owns tracing.
 `src/Workshop` runs the [Workshop installation pass](docs/WORKSHOP.md#installation-preloader-swap)
 from Finish with the source-linked `src/Workshop/Install/WorkshopSafeInstall.cs`.
 Package/build tools remain under `tools`; isolated tests live under
@@ -373,6 +396,12 @@ contracts. `ChoreTransport` adapts existing packet registrations without changin
 wire IDs or registering an additional envelope type. It preflights the public
 Extender send; its void return and internal Steam fallback are not upgraded into
 an atomic delivery guarantee. No competing native transport hook is installed.
+
+Stable channels share a single explicitly registered Extender carrier. Their
+managed receiver selects the typed deserializer by the exact owner, route,
+transport and protocol version. The existing native Chore dispatcher verifies
+the complete carrier frame before senderless routes run. Lobby compatibility is
+exchanged through Steam member data, independently of the packet allocator.
 
 The authenticated Chore channel validates the native pending-slot issuer and the loaded
 raw-submission adapter. A process-owned managed dispatcher scope binds the native blob

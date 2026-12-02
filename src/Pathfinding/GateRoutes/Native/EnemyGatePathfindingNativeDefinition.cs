@@ -180,6 +180,8 @@ namespace APIShared.GateRouting.Native
         public const string AuditedScriptExtenderSha256 =
             "E5D78FDF2EA9701336C398F7D29410F206D141FC01AA8099F30C824E6AB8A0B3";
         public const string AuditedRedBirdVersion = "1.5.0.0";
+        // The 2.15 compatibility audit reran the machine contracts against RedBird 1.6.
+        public const string AuditedRedBird215Version = "1.6.0.0";
 
         internal static bool PclGraphCaptureCompareIsEqual(ushort nativeCapturedByPlayerId) =>
             nativeCapturedByPlayerId == 0;

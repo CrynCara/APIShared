@@ -168,7 +168,7 @@ namespace APIShared.Lobby
             }
             var decision = Registry.Evaluate(new LobbyLaunchGuardContext(self, command, operation, agreement));
             if (decision.Blocked)
-            { Report(decision.Owner, operation, decision.Reason, decision.Detail); return; }
+            { Report(decision.Owner, operation, decision.Reason, decision.Detail, decision.Waiting); return; }
             invoking?.Invoke(); Hook.Original(self, command);
         }
 
@@ -178,11 +178,12 @@ namespace APIShared.Lobby
         internal static LobbyLaunchGuardDecision EvaluatePreparedMultiplayerLoad(int humanCount) =>
             Registry.Evaluate(LobbyLaunchGuardRegistry.PreparedMultiplayerLoadContext(humanCount));
 
-        private static void Report(string owner, LobbyLaunchOperation operation, string reason, string detail)
+        private static void Report(string owner, LobbyLaunchOperation operation, string reason, string detail, bool waiting = false)
         {
             // A chat/log reporting failure must never reopen a rejected gameplay start.
             try { LobbyLaunchStatus.ReportAttempt(owner, operation, new LobbyLaunchStatusItem(reason,
-                LobbyLaunchStatusKind.Blocking, detail, LobbyLaunchStatusScope.Lobby)); }
+                waiting && operation == LobbyLaunchOperation.Start ? LobbyLaunchStatusKind.Loading : LobbyLaunchStatusKind.Blocking,
+                detail, LobbyLaunchStatusScope.Lobby)); }
             catch (Exception error) { NativeApiLog.Error(Log, "Lobby launch rejected: " + reason + "; " + detail + "; reporting: " + error); }
         }
     }

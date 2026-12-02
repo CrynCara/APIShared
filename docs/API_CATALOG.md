@@ -91,7 +91,11 @@ authored maps use confirmed deterministic load data. See the
 [roles, order, ownership and persistence contracts](AI_MILITARY.md).
 
 `AiStrategicOrderEvents` and `AiGlobalTaskEvents` share process-owned native
-observations with diagnostic consumers without competing hooks.
+observations with diagnostic consumers without competing hooks. `MeleeAttackPointEvents`
+observes the native melee approach result of executed group building orders.
+See [AI military observations](AI_MILITARY.md#observing-melee-building-orders).
+`AiRaidAdmission` lets several mods enable the same audited additional raid
+classification through one native resolver. See [raid type registration](AI_MILITARY.md#raid-type-registration).
 
 ## Staged values and maximum health
 
@@ -400,14 +404,19 @@ may not yet be present in published downloads.
 
 ## Multiplayer packets
 
-Requires APIShared 0.7.0 or later; register through `ApiShared.ForMod(ownerGuid).Network`; no SerpsModsHost
-dependency is required. `RegisterChore<T>` retains synchronous simulation execution.
-`RegisterMessage<T>` snapshots payload and Steam identity before FIFO Unity dispatch.
-`RegisterAuthenticatedChore<T>` (0.23.0 or later) provides a native-verified issuer and
-Chore-only single-serialization submission; it grants no foreign-control permission.
-See the [sender, thread and native prerequisites](THIRD_PARTY_GUIDE.md#authenticated-chore-channel).
-Register unconditionally on Unity after the Extender's built-in packet registration,
-in the same order on all peers. Explicit MessagePack formatters are required.
+Register through `ApiShared.ForMod(ownerGuid).Network`. For new multiplayer
+protocols use APIShared 0.79.4 or later and choose `RegisterStableMessage<T>`,
+`RegisterStableChore<T>` or
+`RegisterStableAuthenticatedChore<T>`. These channels address a route by the
+owner GUID, registration name, transport and protocol version. Every peer must
+register the same routes. Registration order can vary across peers.
+See the [selection and migration guide](THIRD_PARTY_GUIDE.md#stable-network-channels).
+
+Existing `RegisterChore<T>` and `RegisterMessage<T>` channels (0.7.0 or later)
+and `RegisterAuthenticatedChore<T>` channels (0.23.0 or later) use Extender IDs
+assigned in registration order. `ReservePacketTypes` reserves legacy types early.
+All channels require explicit MessagePack formatters. No SerpsModsHost dependency
+is required.
 
 `NativeReadinessProof` (0.61.0) evaluates whether the expected peers confirmed the
 same authenticated native command and tick. [Integration guide](THIRD_PARTY_GUIDE.md#native-readiness-proofs)
@@ -502,6 +511,7 @@ Member-level documentation is also shipped as `APIShared.xml` beside the DLL.
 | Per-building state | [Contracts](../src/Buildings/State/BuildingStateContracts.cs), [registration](../src/Buildings/State/BuildingStates.cs) | [Native table](../src/Buildings/State/BuildingStateMemory.cs), [request Chore](../src/Buildings/State/BuildingStatePacket.cs) | [Guide](BUILDING_STATE.md) |
 | Host repair of private gameplay state | [Per-building state](BUILDING_STATE.md#usage), [butchered Hunter prey](HUNTING.md#missions-and-multiplayer) | [Resync contract](THIRD_PARTY_GUIDE.md#host-authoritative-mod-data-during-repair) | Optional, since 0.69.0 |
 | Build-menu availability | [Rules](../src/Buildings/BuildMenu/BuildMenuAvailability.cs) | [Native wrapper owner](../src/Buildings/BuildMenu/BuildMenuAvailabilityRuntime.cs) | [Guide](BUILD_MENU.md) |
+| Effective placement validation | [PlacementValidation](../src/Buildings/PlacementValidation/PlacementValidation.cs) | Final Pre values scoped to the current Extender call | [Guide](THIRD_PARTY_GUIDE.md#reading-effective-placement-arguments) |
 | Chicken population | [Modifiers](../src/Wildlife/ChickenPopulation.cs) | [Native bridge owner](../src/Wildlife/ChickenPopulationRuntime.cs) | [Guide](CHICKENS.md) |
 | Advanced path integration | [Assassin API](../src/Pathfinding/Assassin/AssassinPathAPI.cs), [attack control](../src/Pathfinding/Assassin/AssassinAttackControlAPI.cs), [gate policies](../src/Pathfinding/GateRoutes/EnemyGatePathPolicyBridge.cs), [bridge diagnostics](../src/Pathfinding/GateRoutes/EnemyBridgeDiagnosticBridge.cs), [temporary routes](../src/Pathfinding/GateRoutes/TemporaryGateRouteAcceptanceBridge.cs), [elevated moat state](../src/Pathfinding/Moat/ElevatedMoatAiState.cs) | Named native contracts and implementations beside each entry | â€” |
 | AIV build observation | [Contracts](../src/Diagnostics/AivBuildStepContracts.cs) | [Capability](../src/Diagnostics/AivBuildStepCapability.cs) | â€” |
@@ -1050,8 +1060,8 @@ has a separate binding and supplies no public pre-capture or enrollment API.
 `ApiShared.ForMod(guid).Steam.GetAppAccess(appId)` reads the current local
 Steam user's access to a related app on the Unity main thread. It distinguishes
 available access, no access and an unavailable Steam session. See
-[Steam game dependencies](THIRD_PARTY_GUIDE.md#steam-game-dependencies) for the
-C# and asset-manifest examples.
+[Steam game dependencies](THIRD_PARTY_GUIDE.md#steam-game-dependencies) for
+the C# example and the asset manifest that delegates startup registration to APIShared.
 
 ## Workshop inventory
 
@@ -1210,7 +1220,8 @@ informational line for the local player in the active Steam lobby. See the
 [`APIShared.Statistics.LordStatistics`](../src/Statistics/LordStatistics.cs) is a renderer-independent,
 process-lived catalog of third-party numeric columns. It performs no game reads or polling.
 The [contracts](../src/Statistics/LordStatisticColumns.cs) include immutable authorized-player requests,
-nullable decimal batches, logical activation, localized metadata and numeric formatting.
+per-column visibility, optional sorting of hidden values, nullable decimal batches, logical activation,
+localized metadata and numeric formatting.
 See the [integration guide](THIRD_PARTY_GUIDE.md#lord-statistic-columns) and
 [example provider](../examples/ThirdPartyMod/StatisticsExample.cs).
 
@@ -1386,6 +1397,11 @@ default/current snapshots, per-material global mutations and Unity-thread displa
 Native and managed table bounds are independent; decorations without a native row are never
 indexed into either table. No existing SE cost method is patched. See
 [typed cost access](THIRD_PARTY_GUIDE.md#typed-construction-costs).
+
+Use `ConstructionCostModifiers` for [registered fixed base costs](THIRD_PARTY_GUIDE.md#registered-construction-base-costs), with ordered contributions and ownership-aware restoration.
+
+Use [`AiBuildingAccessExemptions`](THIRD_PARTY_GUIDE.md#ai-building-access-exemptions)
+to contribute standalone building types that AI lords may build and keep without access from their keep.
 
 Human-only extras, saved payments and exact refunds: [HumanConstructionCosts](HUMAN_CONSTRUCTION_COSTS.md). ConstructionRefundPolicies shares action percentages with optional mods. ConstructionDemolition attributes authenticated custom demolition.
 

@@ -3,13 +3,62 @@
   "Author": "Serpens66",
   "Name": "APIShared",
   "Description": "Shared typed native infrastructure and extensible lobby ModSettings preset API for Serps and third-party mods.",
-  "Version": "0.79.2",
+  "Version": "0.84.0",
   "Website": "https://github.com/SHCDE-APIShared/APIShared",
   "MinimumScriptExtenderVersion": "2.14.0",
   "MaximumScriptExtenderVersion": "",
   "Manifest": 1,
   "NetworkMode": 1,
   "SerpChangelog": [
+    {
+      "Version": "0.84.0",
+      "Changes": [
+        "Prepare explicitly selected nested Workshop mods as ordinary plugin roots and migrate retained player files when updating an owned package.",
+        "Load Steam-dependent client asset packages through the public Script Extender registration API.",
+        "Use normal Script Extender compatibility checks for delivered plugin roots."
+      ]
+    },
+    {
+      "Version": "0.83.0",
+      "Changes": [
+        "Support Script Extender 2.15's reused event arguments while keeping interpolation data available to observers that retain it.",
+        "Expose the final placement and adjacency arguments after all Pre callbacks have run.",
+        "Keep editor terrain and deletion events available after Script Extender 2.15 moves brush operations into helpers.",
+        "Keep construction cost transactions available for projectile-based decorations under Script Extender 2.15."
+      ]
+    },
+    {
+      "Version": "0.82.0",
+      "Changes": [
+        "Let mods declare which AI buildings can be built, rebuilt, and kept without a route to the keep, including in completed starting castles.",
+        "Agree on AI building access rules across multiplayer peers before native map initialization.",
+        "Notify multiplayer peers when a confirmed AI building access rule cannot be activated during loading, so they can end the same load attempt."
+      ]
+    },
+    {
+      "Version": "0.81.0",
+      "Changes": [
+        "Let mods observe whether an executed AI group attack on a building found a melee attack point, with the order and target identities."
+      ]
+    },
+    {
+      "Version": "0.79.5",
+      "Changes": [
+        "Let mods opt in to admitting AI raid tunnelers as melee troops."
+      ]
+    },
+    {
+      "Version": "0.79.4",
+      "Changes": [
+        "Add order-independent network channels and check multiplayer packet compatibility before the game starts."
+      ]
+    },
+    {
+      "Version": "0.79.3",
+      "Changes": [
+        "Let mods define visibility per Lord Overview column and opt in to using hidden values for ranking."
+      ]
+    },
     {
       "Version": "0.79.2",
       "Changes": [

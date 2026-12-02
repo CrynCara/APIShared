@@ -124,17 +124,64 @@ namespace APIShared.Buildings
             {
                 var sites = il.Body.Instructions.Where(i => i.Operand is MethodReference m && m.Name == "get_Original" &&
                     m.DeclaringType.FullName.Contains("DetourHandle")).ToArray();
-                if (sites.Length != 1) throw new InvalidOperationException("Expected one final Original getter in " + il.Method.FullName);
-                var cursor = new ILCursor(il); cursor.Goto(sites[0], MoveType.After);
-                cursor.EmitDelegate<Func<Delegate, Delegate>>(Wrap);
-                cursor.Emit(OpCodes.Castclass, type);
+                bool pooledDecoration = operation == Operation.SpawnDecoration && sites.Length == 2;
+                if (pooledDecoration)
+                    ValidatePooledDecoration(il, sites);
+                else if (sites.Length != 1)
+                    throw new InvalidOperationException("Expected one final Original getter in " + il.Method.FullName);
+                var cursor = new ILCursor(il);
+                foreach (Instruction site in sites)
+                {
+                    cursor.Goto(site, MoveType.After);
+                    cursor.EmitDelegate<Func<Delegate, Delegate>>(Wrap);
+                    cursor.Emit(OpCodes.Castclass, type);
+                }
                 if (operation == Operation.SpawnUnit)
                     ApplyMethodScope(il, c => { c.Emit(OpCodes.Ldarg,il.Method.Parameters[6]); c.EmitDelegate<Func<eChimps,int>>(EnterUnitScope); }, previous => LeaveMethodScope(operation, previous));
                 else if (operation == Operation.SpawnDecoration)
-                    ApplyMethodScope(il, c => { c.Emit(OpCodes.Ldarg,il.Method.Parameters[10]); c.EmitDelegate<Func<ProjectileType,int>>(EnterDecorationScope); }, previous => LeaveMethodScope(operation, previous));
+                    ApplyMethodScope(il, c => { c.Emit(OpCodes.Ldarg,il.Method.Parameters[10]); c.EmitDelegate<Func<ProjectileType,int>>(EnterDecorationScope); },
+                        previous => LeaveMethodScope(operation, previous), pooledDecoration);
                 else if (operation == Operation.SpawnBuilding || operation == Operation.AddResource)
                     ApplyMethodScope(il, () => EnterMethodScope(operation), previous => LeaveMethodScope(operation, previous));
             }
+            private void ValidatePooledDecoration(ILContext il, Instruction[] sites)
+            {
+                var instructions = il.Body.Instructions;
+                var handlers = il.Body.ExceptionHandlers;
+                var subscriberChecks = instructions.Where(i => IsCall(i, "get_HasSubscribers",
+                    "SHCDESE.EventAPI.R3EventHook`1<SHCDESE.EventAPI.Projectiles.ProjectileSpawnEventArgs>")).ToArray();
+                var invokes = instructions.Where(i => IsCall(i, "Invoke", type.FullName.Replace('+', '/'))).ToArray();
+                var returns = instructions.Where(i => i.OpCode == OpCodes.Ret).ToArray();
+                bool LaterThan(Instruction later, Instruction earlier) => instructions.IndexOf(later) > instructions.IndexOf(earlier);
+                if (handlers.Count != 1 || handlers[0].HandlerType != ExceptionHandlerType.Finally ||
+                    subscriberChecks.Length != 1 || invokes.Length != 2 || returns.Length != 2 ||
+                    sites[0].Previous?.OpCode != OpCodes.Ldsfld || sites[1].Previous?.OpCode != OpCodes.Ldsfld ||
+                    !(sites[0].Previous.Operand is FieldReference first) || !(sites[1].Previous.Operand is FieldReference second) ||
+                    first.FullName != second.FullName || first.Name != "c_game_projectile_spawn_hook" ||
+                    invokes[0].Next != returns[0] || !LaterThan(invokes[0], sites[0]) ||
+                    !LaterThan(sites[1], invokes[0]) || !LaterThan(invokes[1], sites[1]))
+                    throw new InvalidOperationException("Pooled decoration Original sites differ in " + il.Method.FullName);
+
+                var branch = subscriberChecks[0].Next;
+                var handler = handlers[0];
+                // The no-subscriber path returns before the existing event lifetime.
+                // The subscriber path has one Original in the protected block and returns
+                // the cached args before the outer construction scope is released.
+                if ((branch?.OpCode != OpCodes.Brtrue && branch?.OpCode != OpCodes.Brtrue_S) ||
+                    branch.Next != sites[0].Previous ||
+                    (branch.Operand is ILLabel label ? label.Target : branch.Operand as Instruction) != returns[0].Next ||
+                    !LaterThan(handler.TryStart, returns[0]) || !LaterThan(sites[1], handler.TryStart) ||
+                    !LaterThan(handler.TryEnd, invokes[1]) || handler.TryEnd != handler.HandlerStart ||
+                    !LaterThan(handler.HandlerEnd, handler.HandlerStart) || !LaterThan(returns[1], handler.HandlerEnd) ||
+                    handler.HandlerEnd.Previous?.OpCode != OpCodes.Endfinally ||
+                    !IsCall(handler.HandlerEnd.Previous.Previous, "ReturnArgs", ((MethodReference)subscriberChecks[0].Operand).DeclaringType.FullName))
+                    throw new InvalidOperationException("Pooled decoration event lifetime differs in " + il.Method.FullName);
+            }
+
+            private static bool IsCall(Instruction instruction, string name, string declaringType) =>
+                instruction != null && (instruction.OpCode == OpCodes.Call || instruction.OpCode == OpCodes.Callvirt) &&
+                instruction.Operand is MethodReference method && method.Name == name && method.DeclaringType.FullName == declaringType;
+
             private Delegate Wrap(Delegate original)
             {
                 if (ReferenceEquals(original, prior)) return replacement;

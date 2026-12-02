@@ -148,7 +148,8 @@ namespace APIShared.Workshop
             return () => {
             string manifest = WorkshopPaths.Inside(folder, WorkshopPackage.ManifestFileName);
             if (File.Exists(manifest)) {
-                var package = WorkshopPackageCodec.Read(File.ReadAllText(manifest)); WorkshopPaths.Verify(package, folder);
+                var package = WorkshopPackageCodec.Read(File.ReadAllText(manifest));
+                WorkshopPaths.VerifyPublishedInventory(package, folder);
                 if (package.PackageId != upload.Plan.PackageId || WorkshopPackageCodec.Version(upload.Plan.Version) <= WorkshopPackageCodec.Version(package.Version))
                     throw new InvalidOperationException("Existing package identity/version could not be verified through Steam metadata.");
                 upload.PreviousDependencies = package.Dependencies.Where(d => d.WorkshopId.Length > 0).Select(d => WorkshopPackageCodec.Id(d.WorkshopId)).Distinct().ToArray();

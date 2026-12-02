@@ -51,6 +51,23 @@ namespace APISharedTests
             kind == MissionStartKind.EditorCreated ? null : "same.map", "same map", false, 160, 1, 1);
 
         [TestMethod]
+        public void DeferredFailureCanRecoverAnEndedAttemptButNeverItsReplacement()
+        {
+            var state = new MissionLifecycleState(error => Assert.Fail(error.ToString()));
+            Assert.IsFalse(state.IsLatestAttempt(0));
+            long failed = state.Begin(Seed(MissionStartKind.LoadedSave));
+            state.End(MissionEndReason.Failed, failed);
+            Assert.IsNull(state.Context);
+            Assert.IsTrue(state.IsLatestAttempt(failed));
+
+            long replacement = state.Begin(Seed(MissionStartKind.NewGame));
+            Assert.IsFalse(state.IsLatestAttempt(failed));
+            state.End(MissionEndReason.Failed, replacement);
+            Assert.IsFalse(state.IsLatestAttempt(failed));
+            Assert.IsTrue(state.IsLatestAttempt(replacement));
+        }
+
+        [TestMethod]
         public void ReplacementPreservesSessionIdentityAndTransitionOrder()
         {
             foreach (MissionStartKind first in Enum.GetValues(typeof(MissionStartKind)))

@@ -8,6 +8,6 @@
   "NetworkMode": 1,
   "MinimumScriptExtenderVersion": "2.14.0",
   "Dependencies": [
-    { "GUID": "APIShared_Serp", "MinimumVersion": "0.47.0" }
+    { "GUID": "APIShared_Serp", "MinimumVersion": "0.79.4" }
   ]
 }

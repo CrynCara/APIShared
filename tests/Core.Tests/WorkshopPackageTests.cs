@@ -1,6 +1,7 @@
 using APIShared.Workshop;
 using APIShared.Workshop.Install;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
+using System.IO.Compression;
 
 namespace APIShared.Core.Tests;
 
@@ -40,6 +41,57 @@ public sealed class WorkshopPackageTests
         return InstallSwap.Apply(paths, plan.WorkshopId, _ => { });
     }
     private WorkshopInstallPlan Plan(WorkshopAction action, ulong id = 123) => WorkshopInstallation.Prepare("owner", Game, id, action == WorkshopAction.Remove ? null! : Source, action);
+
+    [TestMethod]
+    public void PublishingRejectsSteamWrappersThatTheRuntimeCannotLoad()
+    {
+        Write(Source, "Payload/" + Root + "/info.json",
+            "{\"GUID\":\"Wrapper\",\"Version\":\"1.0.0\",\"APISharedSteamAssets\":\"SteamAssets/Asset\"}");
+        Write(Source, "Payload/" + Root + "/SteamAssets/Asset/info.json",
+            "{\"GUID\":\"Asset\",\"Version\":\"1.0.0\",\"SteamAppDependencies\":[3024040]}");
+        Write(Source, "Payload/" + Root + "/Override/Asset.txt", "outside the gate");
+        var draft = new WorkshopPackageDraft("Pack", "1.0.0", "0.84.0");
+        Assert.ThrowsExactly<InvalidDataException>(() => WorkshopPackageBuilder.Manifest(Source, draft));
+        Directory.Delete(WorkshopPaths.Inside(Source, "Payload/" + Root + "/Override"), true);
+        Write(Source, "Payload/" + Root + "/SteamAssets/Asset/Asset.dll", "outside the asset-only contract");
+        Assert.ThrowsExactly<InvalidDataException>(() => WorkshopPackageBuilder.Manifest(Source, draft));
+    }
+
+    [TestMethod]
+    public void PreviouslyPublishedSteamLayoutStillProvidesAnOwnershipClaim()
+    {
+        string infoPath = "Payload/" + Root + "/info.json";
+        Write(Source, infoPath, "{\"GUID\":\"LegacyAsset\",\"Version\":\"1.0.0\",\"SteamAppDependencies\":[3024040]}");
+        string file = WorkshopPaths.Inside(Source, infoPath);
+        var package = WorkshopPackageCodec.Read(WorkshopPackageCodec.Write(new {
+            SchemaVersion = 1, PackageId = "LegacyAsset", Version = "1.0.0", MinimumAPISharedVersion = "0.83.0",
+            Roots = new[] { Root }, Files = new[] { new WorkshopFile(Root + "/info.json", new FileInfo(file).Length, WorkshopInventory.Hash(file)) }
+        }));
+        WorkshopPaths.VerifyPublishedInventory(package, Source);
+        CollectionAssert.AreEqual(new[] { "LegacyAsset" }, package.ModGuids.ToArray());
+        Assert.ThrowsExactly<InvalidDataException>(() => WorkshopPaths.Verify(package, Source));
+    }
+
+    [TestMethod]
+    public void PackedSteamPayloadIdentityIsInventoryAndOwnershipEvidence()
+    {
+        Write(Source, "Payload/" + Root + "/info.json",
+            "{\"GUID\":\"Wrapper\",\"Version\":\"1.0.0\",\"APISharedSteamAssets\":\"SteamAssets/Asset.semod\"}");
+        string archivePath = WorkshopPaths.Inside(Source, "Payload/" + Root + "/SteamAssets/Asset.semod");
+        Directory.CreateDirectory(Path.GetDirectoryName(archivePath)!);
+        using (var zip = ZipFile.Open(archivePath, ZipArchiveMode.Create))
+        using (var writer = new StreamWriter(zip.CreateEntry("info.json").Open()))
+            writer.Write("{\"GUID\":\"Asset\",\"Version\":\"2.1.0\",\"SteamAppDependencies\":[3024040]}");
+        var draft = new WorkshopPackageDraft("Pack", "1.0.0", "0.84.0");
+        var package = WorkshopPackageCodec.Read(WorkshopPackageBuilder.Manifest(Source, draft));
+        WorkshopPaths.Verify(package, Source);
+        CollectionAssert.AreEqual(new[] { "Asset", "Wrapper" }, package.ModGuids.ToArray());
+        Assert.AreEqual(new Version(2, 1, 0, 0), package.ModVersions["Asset"]);
+        CollectionAssert.AreEqual(new[] { "Asset", "Wrapper" }, WorkshopPaths.ReadDeclaredGuids(package, Source).ToArray());
+
+        Write(Source, "Payload/BepInEx/plugins/Other/info.json", "{\"GUID\":\"Asset\",\"Version\":\"2.0.0\"}");
+        Assert.ThrowsExactly<InvalidDataException>(() => WorkshopPackageBuilder.Manifest(Source, draft));
+    }
 
     [TestMethod]
     public void StartupStagingRejectsANewerLocalVersionAfterTheOffer()
@@ -96,6 +148,163 @@ public sealed class WorkshopPackageTests
         Assert.AreEqual("1.0.0", WorkshopInstallation.ReadReceipt(Game, 123).Version);
         Assert.IsFalse(InstallStaging.Pending(paths, 123));
         Assert.IsFalse(Directory.Exists(paths.Container(123)));
+    }
+
+    private const string OldChild = Root + "/Mods/Child";
+    private const string ChildRoot = "BepInEx/plugins/Child";
+
+    private WorkshopPackage NestedPackage()
+    {
+        Write(Source, "Payload/" + OldChild + "/info.json", """{"GUID":"Child","Version":"1.0.0"}""");
+        Write(Source, "Payload/" + OldChild + "/Child.dll", "old code");
+        return Package();
+    }
+
+    private void SplitPackage(WorkshopPackage previous, bool includeLegacyInventory = false, string minimumAPISharedVersion = "0.84.0")
+    {
+        Drop("Mods/Child/info.json");
+        Drop("Mods/Child/Child.dll");
+        Write(Source, "Payload/" + Root + "/info.json", """{"GUID":"ExampleGuid","Version":"2.0.0"}""");
+        Write(Source, "Payload/" + ChildRoot + "/info.json", """{"GUID":"Child","Version":"2.0.0"}""");
+        Write(Source, "Payload/" + ChildRoot + "/Child.dll", "new code");
+        Write(Source, "Payload/" + ChildRoot + "/apishared-keep.txt", "LobbyModSettings/\nRuntimeData/\n");
+        string payload = Path.Combine(Source, "Payload");
+        var files = WorkshopPaths.Enumerate(payload).Select(path => new WorkshopFile(
+            path.Substring(payload.Length + 1).Replace('\\', '/'), new FileInfo(path).Length, WorkshopInventory.Hash(path))).ToArray();
+        var historical = includeLegacyInventory ? new[] { new WorkshopLegacyRelease { Version = previous.Version, Files = previous.Files } }
+            : Array.Empty<WorkshopLegacyRelease>();
+        Write(Source, WorkshopPackage.ManifestFileName, WorkshopPackageCodec.Write(new
+        {
+            SchemaVersion = 1, PackageId = previous.PackageId, Version = "2.0.0", MinimumAPISharedVersion = minimumAPISharedVersion,
+            Roots = new[] { Root, ChildRoot }, Files = files, LegacyReleases = historical,
+            NestedRootMigrations = new[] { new { Source = OldChild, Target = ChildRoot } }
+        }));
+    }
+
+    [TestMethod]
+    public void SplitRootsRequireAnInstallerThatUnderstandsTheMigration()
+    {
+        var old = NestedPackage();
+        SplitPackage(old, minimumAPISharedVersion: "0.83.0");
+        var error = Assert.ThrowsExactly<InvalidDataException>(() => Plan(WorkshopAction.Install));
+        StringAssert.Contains(error.Message, "0.84.0");
+    }
+
+    [TestMethod]
+    [DataRow(true)]
+    [DataRow(false)]
+    public void SplitRootsRetainCurrentPlayerFilesAndReplaceTheOldLayout(bool hasReceipt)
+    {
+        var old = NestedPackage();
+        if (hasReceipt) Install(Plan(WorkshopAction.Install));
+        else foreach (var file in old.Files)
+            Write(Game, file.Path, File.ReadAllText(WorkshopPaths.Inside(Source, "Payload/" + file.Path)));
+        SplitPackage(old, includeLegacyInventory: !hasReceipt);
+        Write(Game, OldChild + "/LobbyModSettings/user.json", "before confirmation");
+        var paths = new InstallPaths(Game);
+        WorkshopStaging.StagePlan(paths, Plan(hasReceipt ? WorkshopAction.Update : WorkshopAction.Install), _ => { });
+        Write(Game, OldChild + "/LobbyModSettings/user.json", "updated after staging");
+        Write(Game, OldChild + "/RuntimeData/new.json", "created after staging");
+        Assert.AreEqual("old code", Read(OldChild + "/Child.dll"));
+        Assert.AreEqual("<missing>", Read(ChildRoot + "/Child.dll"));
+        Assert.IsTrue(InstallRunner.Run(Game, _ => { }, message => Assert.Fail(message)));
+        Assert.IsFalse(Directory.Exists(WorkshopPaths.Inside(Game, OldChild)));
+        Assert.AreEqual("new code", Read(ChildRoot + "/Child.dll"));
+        Assert.AreEqual("updated after staging", Read(ChildRoot + "/LobbyModSettings/user.json"));
+        Assert.AreEqual("created after staging", Read(ChildRoot + "/RuntimeData/new.json"));
+        Assert.AreEqual("2.0.0", WorkshopInstallation.ReadReceipt(Game, 123).Version);
+        Assert.AreEqual(0, Plan(WorkshopAction.Reinstall).NestedRootEvidence.Count, "the current receipt owns the separate root");
+    }
+
+    [TestMethod]
+    public void SplitRootsKeepBothLayoutsIntactWhenAnIndependentTargetAppears()
+    {
+        var old = NestedPackage();
+        Install(Plan(WorkshopAction.Install));
+        SplitPackage(old);
+        var paths = new InstallPaths(Game);
+        WorkshopStaging.StagePlan(paths, Plan(WorkshopAction.Update), _ => { });
+        Write(Game, ChildRoot + "/Child.dll", "independent code");
+        var errors = new List<string>();
+        Assert.IsTrue(InstallRunner.Run(Game, _ => { }, errors.Add));
+        Assert.HasCount(1, errors);
+        Assert.AreEqual("old code", Read(OldChild + "/Child.dll"));
+        Assert.AreEqual("independent code", Read(ChildRoot + "/Child.dll"));
+        Assert.AreEqual("1.0.0", WorkshopInstallation.ReadReceipt(Game, 123).Version);
+        Assert.ThrowsExactly<InvalidOperationException>(() => Plan(WorkshopAction.Update));
+    }
+
+    [TestMethod]
+    public void SplitRootsDoNotAdoptUnreceiptedLegacyFoldersThatChangeAfterConfirmation()
+    {
+        var old = NestedPackage();
+        foreach (var file in old.Files)
+            Write(Game, file.Path, File.ReadAllText(WorkshopPaths.Inside(Source, "Payload/" + file.Path)));
+        SplitPackage(old, includeLegacyInventory: true);
+        WorkshopStaging.StagePlan(new InstallPaths(Game), Plan(WorkshopAction.Install), _ => { });
+        Write(Game, OldChild + "/Child.dll", "unverified replacement");
+        var errors = new List<string>();
+        Assert.IsTrue(InstallRunner.Run(Game, _ => { }, errors.Add));
+        Assert.HasCount(1, errors);
+        Assert.AreEqual("unverified replacement", Read(OldChild + "/Child.dll"));
+        Assert.AreEqual("<missing>", Read(ChildRoot + "/Child.dll"));
+        Assert.IsNull(WorkshopInstallation.ReadReceipt(Game, 123));
+    }
+
+    [TestMethod]
+    [DataRow(false)]
+    [DataRow(true)]
+    public void SplitRootsRecoverPersistedPlayerFilesFromAnUninstalledNestedPackage(bool interrupt)
+    {
+        Write(Source, "Payload/" + Root + "/apishared-keep.txt", "Mods/Child/LobbyModSettings/ persist\n");
+        var old = NestedPackage();
+        Install(Plan(WorkshopAction.Install));
+        Write(Game, OldChild + "/LobbyModSettings/user.json", "persisted player data");
+        Install(Plan(WorkshopAction.Remove));
+        var paths = new InstallPaths(Game);
+        Assert.IsNull(WorkshopInstallation.ReadReceipt(Game, 123));
+        Assert.IsFalse(Directory.Exists(WorkshopPaths.Inside(Game, OldChild)));
+        Assert.IsTrue(File.Exists(Path.Combine(paths.Park(old.PackageId, Root), "Mods", "Child", "LobbyModSettings", "user.json")));
+
+        Drop("apishared-keep.txt");
+        SplitPackage(old);
+        WorkshopStaging.StagePlan(paths, Plan(WorkshopAction.Install), _ => { });
+        if (interrupt)
+        {
+            InstallBatch.Fault = step => { if (step == "new-moved") throw new InstallCrashSimulation(step); };
+            try { Assert.ThrowsExactly<InstallCrashSimulation>(() => InstallRunner.Run(Game, _ => { }, _ => { })); }
+            finally { InstallBatch.Fault = null; }
+            var recovery = new List<string>();
+            Assert.IsTrue(InstallRunner.Run(Game, _ => { }, recovery.Add));
+            Assert.HasCount(1, recovery);
+            Assert.IsTrue(File.Exists(Path.Combine(paths.Park(old.PackageId, Root), "Mods", "Child", "LobbyModSettings", "user.json")));
+            Assert.AreEqual("<missing>", Read(ChildRoot + "/Child.dll"));
+            WorkshopStaging.StagePlan(paths, Plan(WorkshopAction.Install), _ => { });
+        }
+        Assert.IsTrue(InstallRunner.Run(Game, _ => { }, message => Assert.Fail(message)));
+        Assert.AreEqual("new code", Read(ChildRoot + "/Child.dll"));
+        Assert.AreEqual("persisted player data", Read(ChildRoot + "/LobbyModSettings/user.json"));
+        Assert.IsFalse(Directory.Exists(paths.Park(old.PackageId, Root)), "migration consumes the parked old host");
+    }
+
+    [TestMethod]
+    public void InterruptedSplitRestoresOldNestedFilesAndReceipt()
+    {
+        var old = NestedPackage();
+        Install(Plan(WorkshopAction.Install));
+        SplitPackage(old);
+        Write(Game, OldChild + "/LobbyModSettings/user.json", "original player data");
+        WorkshopStaging.StagePlan(new InstallPaths(Game), Plan(WorkshopAction.Update), _ => { });
+        InstallBatch.Fault = step => { if (step == "new-moved") throw new InstallCrashSimulation(step); };
+        try { Assert.ThrowsExactly<InstallCrashSimulation>(() => InstallRunner.Run(Game, _ => { }, _ => { })); }
+        finally { InstallBatch.Fault = null; }
+        var recovery = new List<string>();
+        Assert.IsTrue(InstallRunner.Run(Game, _ => { }, recovery.Add));
+        Assert.HasCount(1, recovery);
+        Assert.AreEqual("old code", Read(OldChild + "/Child.dll"));
+        Assert.AreEqual("original player data", Read(OldChild + "/LobbyModSettings/user.json"));
+        Assert.AreEqual("<missing>", Read(ChildRoot + "/Child.dll"));
+        Assert.AreEqual("1.0.0", WorkshopInstallation.ReadReceipt(Game, 123).Version);
     }
 
     [TestMethod] public void ReceiptControlsUpdatesDespiteChangedOrMissingDll()

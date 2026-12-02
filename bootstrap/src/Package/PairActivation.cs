@@ -12,7 +12,7 @@ namespace APIShared.DependencyBootstrap
     {
         private readonly PairContract pair;
         private readonly Action verifyOwner;
-        private ShadowPlugin selected;
+        private EarlyPluginIdentity selected;
         internal PairActivation(PairContract pair, Action verifyOwner)
         {
             this.pair = pair ?? throw new ArgumentNullException(nameof(pair));
@@ -87,7 +87,7 @@ namespace APIShared.DependencyBootstrap
                 return rva != 0;
             }
         }
-        internal bool Bind(IEnumerable<ShadowPlugin> winners)
+        internal bool Bind(IEnumerable<EarlyPluginIdentity> winners)
         {
             selected = null;
             try
@@ -95,19 +95,19 @@ namespace APIShared.DependencyBootstrap
                 var owners = winners.Where(p => p.Guid == "APIShared_Serp").ToArray();
                 if (owners.Length != 1) throw new InvalidDataException("No unique selected owner");
                 // Retain identity values, not mutable loader/test metadata.
-                selected = new ShadowPlugin { Guid = owners[0].Guid, Version = owners[0].Version, Path = owners[0].Path };
-                if (!CanCorrect()) return false;
+                selected = owners[0];
+                if (!IsAccepted()) return false;
                 return true;
             }
             catch (Exception ex) { Reject(ex); return false; }
         }
-        internal bool CanCorrect()
+        internal bool IsAccepted()
         {
             if (selected == null) return false;
             try
             {
                 verifyOwner();
-                if (!pair.MatchesSelected(selected.Guid, selected.Version, selected.Path))
+                if (!pair.MatchesSelected(selected.Guid, selected.Version, selected.AssemblyPath))
                     throw new InvalidDataException("Selected owner or prepared package changed");
                 return true;
             }
@@ -116,7 +116,7 @@ namespace APIShared.DependencyBootstrap
         private void Reject(Exception ex)
         {
             selected = null;
-            ProbeTrace.Warning(ex.Message + "; original check retained");
+            ProbeTrace.Warning(ex.Message + "; early plugin activation unavailable");
         }
         private static IEnumerable<string> PatcherFiles(string directory)
         {

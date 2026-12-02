@@ -13,6 +13,7 @@
 - [Synchronized-save archive context](#synchronized-save-archive-context)
 - [Native field knowledge](#native-field-knowledge)
 - [AI market sell policies](#ai-market-sell-policies)
+- [AI building access exemptions](#ai-building-access-exemptions)
 - [Fixes wheat-sale startup correction](#fixes-wheat-sale-startup-correction)
 - [Pathfinding table replacements](#pathfinding-table-replacements)
 - [Group-move exclusion mark](#group-move-exclusion-mark)
@@ -2537,7 +2538,7 @@ the 1-based actor lookup, and snapshot consistency under the engine monitor.
 ## Human construction transaction adapters (2026-11-15)
 
 Reference native SHA256: FBCB93195FC7EFCA9BDAC5204852EFDD76F9818F59A6711750D77C9CEF2831E2.
-Permanent SafeIlHooks wrap final SE DetourHandle Original delegates after all Pre modifications. Exactly one getter is required per managed method, including the MirrorTool closure. Existing native SE hooks are untouched. Delegate/signature mismatch disables Human extras.
+Permanent SafeIlHooks wrap final SE DetourHandle Original delegates after all Pre modifications. Managed wrappers require one getter, including the MirrorTool closure. The SE 2.15 decoration projectile wrapper has two getters on the same detour handle, one on the direct path and one inside the pooled event path. Both receivers are wrapped and the outer construction scope covers Pre through Post while preserving the inner argument-return finally. Existing native SE hooks are untouched. Delegate/signature mismatch disables Human extras.
 
 Free decision: RVA0xB9710, (manager, playerId, canonicalCostRow) -> int; pristine16 bytes8B0512C85A0383F806744D833D6EB44B. It reads free woodcutter/granary state and marketplace exceptions; game6 bypasses them. Only validated rows are passed.
 
@@ -2940,6 +2941,26 @@ staging/live/staging split with repeated selectors. Verify identical
 selectors through tutorial reset, full queue rejection, native presentation
 without a custom subtitle, and original pass-through when a hook is invalid.
 
+## Additional AI raid classification
+
+The raid feature is tied to CrusaderDE.dll SHA-256
+`FBCB93195FC7EFCA9BDAC5204852EFDD76F9818F59A6711750D77C9CEF2831E2`.
+The two spans publish together. An unsupported image or foreign patch leaves the
+feature unavailable. There is no pattern fallback for the coupled code and layouts.
+
+| Span (half open) | Native contract |
+| --- | --- |
+| `[0x2B813, 0x2B821)` | Instruction lengths 3/6/5. After the type scan, EAX=28 is the miss; R9D is the current type and R10 points to the pending signed word. For a registered tunneler use EBX=184 and resume at 0x2B821. The stock last class uses EBX=185. An unresolved miss resumes at 0x2B8C0. |
+| `[0x199D2A, 0x199D3D)` | Instruction lengths 5/7/7 after the structural-exit predicate. RBX is the native unit row. Skip the two 0x6E setup writes only for a registered raid tunneler whose nonzero group identity matches its owner’s slot 184 and the live group record. Resume at the original epilogue. |
+
+Recheck the typed recruitment caller (0x292F0), both classifier operands, table
+length, slot ID/global ranges and stride, group allocator and membership path.
+Confirm the normal command-9 type dispatch and building damage (0x11E960,
+0x12E400), the structural exit reached from 0x196280 and the separate siege
+tunnel path (0x2B340). Decode the two full functions to exclude inbound branches
+inside our displaced spans. Run the native AI military fixture, including the full
+resolver with its controlled allocation boundary, before any gameplay acceptance.
+
 ## Shared unit relocation (0.79.0)
 
 The hash-bound native helper is19BA40, full281bytes through19BB59. One APIShared inline hook displaces the exact16-byte/six-instruction prologue and resumes at19BA50. Native source classification additionally validates the five-byte CALL at18300F and its target19BA40, identifying the original return183014 before any callback wrapper. Entry,265-byte continuation, generated stub, mapping and caller anchor are rechecked independently of diagnostic deduplication; loss permanently disables explicit requests. No executable code is restored. The native-site group claims the entry and observes continuation/caller.
@@ -2949,3 +2970,58 @@ The callback bridge preserves incoming flags, volatile GP registers and full XMM
 Unit manager67E8400,10000 slots/IDs1..9999, stride490 and GameUnit bias65C remain hash-bound. Typed identity/life/controller/Current/Next/fineXY/height/substep offsets are checked. Occupancy heads4C559B0 contain signed16 IDs; native unit8FA is next. Actor Current packed/XY must agree; source/destination lists are jointly bounded/disjoint and actor membership is exact.19BA40 clears740 before186AD0 unlink, so the actor must occur in its Current list; neighbors' mid-step caches are not a universal membership predicate. Reject mounting9B0, portal8EC, transport8F6, hidden708 and unclassified DWORD auxiliary6B8. Destination height comes from4DDD350. Recheck all producers/consumers and occupancy186AD0/186AF0/180230/1802A0 before accepting a layout update. Native187110 is a different prepared-next/two-argument helper and is not this API's target. The helper does not normalize AI/job or resume orders.
 
 Cold installation occurs only by explicit consumer startup acquisition before native mission initialization; metadata binding alone installs no hook. Unknown existing owners are refused, including older private consumers that have not migrated. The service's generic policy contract contains no Lord or rescue rule. Existing public APIs are unchanged; the new entry points/types are additive.
+
+## Melee building attack point observation
+
+`MeleeAttackPointEvents` owns the inline span `[0x11FFA7, 0x11FFB8)` on the
+reference DLL. The effective target-order wrapper in Script Extender supplies
+the actual order arguments and return value. It already has one APIShared
+owner in the AI military order broker. A native order that bypasses the wrapped
+original has no confirmed observation frame.
+
+The inline stub calls the live filter at `0x123090` once, preserves Win64
+volatile registers and reruns the displaced first-building-field comparison
+against `0x60C89A8`. The failed branch continues at `0x121B20`. The fallthrough
+is `0x11FFB8`. EDI and R14D carry one-based group and building IDs. The
+500-record scratch list uses stride 12 at `0x60AD660 + 0x1B344`. The list
+terminator clears only the approach field. An empty list with a nonzero first
+building field remains unknown because the native comparison did not reject it.
+
+Validate both continuations, exact 17 displaced bytes, incoming edges, live
+ownership and the emitted stub. Validate the real installed RedBird backend
+before publishing; do not probe copied memory in the game. The production
+site remains hash-bound because a code signature cannot establish the
+scratch layout or caller contracts. A changed image or foreign writer leaves
+the observer unavailable and the original path intact. Keep legacy
+BugfixesAndQoL hook ownership during the consumer transition.
+
+The optional Chore metadata uses the shared native reader and the verified
+executed opcode-36 context. It is not an origin tag for the producer. Re-audit
+this dispatch context alongside command 9 before using it after a DLL change.
+
+## AI building access exemptions
+
+Canonical SHA-256 `FBCB93195FC7EFCA9BDAC5204852EFDD76F9818F59A6711750D77C9CEF2831E2`.
+APIShared owns both hook spans under `Buildings.AiBuildingAccessExemptions`.
+
+| Site | Original bytes | Behavior and continuation |
+|---|---|---|
+| `0xC3BF0` | `4883EC384963C04C8D1502C4F3FF` | Native signed structure type in R8D. For a registered type return EAX=1 before the original prologue. Otherwise replay the stack adjustment, sign extension and image-base load, then resume at `0xC3BFE`. |
+| `0xC8FB6` | `480FBF430241833C84000F857E000000` | RBX already points to the owner-matched record's alive word. The type is at +2 and the group DWORD is at +0x1D8. For a registered ungrouped record continue at the next-record branch `0xC9044`. Otherwise replay the table test and continue at `0xC8FC6` or `0xC9044` as selected by Vanilla. |
+
+`0xC3BF0` has five AI construction callers, including the AIV executor
+`0x51790`. Both normal construction and the free completed-castle pass
+`0x55F50` reach that executor. The sweep `0xC8F50` is called by the AI
+scheduler at `0x57330`. A failing accessibility result can mark linked group
+records, so the new exemption covers audited standalone types. The Vanilla
+type-exemption table at `0x2E4FE0` also feeds general entrance consumers and is
+read-only for this service. The existing narrower BugfixesAndQoL hook at
+`0xC8FD7` owns the later sweep result decision.
+
+Recheck the enumerated native type catalog against the installed Extender.
+Audit complete caller sets and group writers, compare both spans and their
+continuations with the canonical executable and live image, and replay both
+accepted and original native branches against the real RedBird backend.
+Publish the pair transactionally. A changed image or a conflicting patch leaves
+the feature unavailable. There is no pattern fallback because the type catalog,
+group layout and caller scope are all hash-bound.

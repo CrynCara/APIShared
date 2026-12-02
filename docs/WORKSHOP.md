@@ -164,11 +164,40 @@ Payload/BepInEx/plugins/YourMod/info.json
 Payload/BepInEx/plugins/YourMod/YourMod.dll
 ```
 
-Schema 1 contains `SchemaVersion: 1`, stable `PackageId`, numeric `Version`, `MinimumAPISharedVersion`, optional `MinimumScriptExtenderVersion`/`MaximumScriptExtenderVersion`, nonempty `Roots` (full `BepInEx/plugins/<folder>` paths), and complete `Files` records `{Path, Size, Sha256}` relative to the game root. `Dependencies` records use `Guid`, optional inclusive `MinimumVersion`/`MaximumVersion`, and optional decimal-string `WorkshopId`. `Bootstrap` uses `MapFile`, `Guid`, `Version`, `PluginFolder`; it is optional. `LegacyReleases` contains `{Version, Files}` records of historical deliveries; they are still validated for compatibility, but the installation no longer uses them because it replaces whole plugin folders. No Workshop identity is taken from a folder name.
+Schema 1 contains `SchemaVersion: 1`, stable `PackageId`, numeric `Version`, `MinimumAPISharedVersion`, optional `MinimumScriptExtenderVersion`/`MaximumScriptExtenderVersion`, nonempty `Roots` (full `BepInEx/plugins/<folder>` paths), and complete `Files` records `{Path, Size, Sha256}` relative to the game root. `Dependencies` records use `Guid`, optional inclusive `MinimumVersion`/`MaximumVersion`, and optional decimal-string `WorkshopId`. `Bootstrap` uses `MapFile`, `Guid`, `Version`, `PluginFolder`; it is optional. `LegacyReleases` contains `{Version, Files}` inventories of audited historical deliveries. A nested migration can use these inventories to identify an older installation that predates receipts. APIShared obtains Workshop identities from Steam.
 
 Generate the complete inventory using [Prepare-WorkshopPackage.ps1](../tools/Prepare-WorkshopPackage.ps1). Keep mutable settings and runtime output outside Payload; player files that must live inside a plugin root need a [keep list](#keep-list-apishared-keeptxt). Links, traversal, duplicate paths/GUIDs, protected infrastructure and overlapping ownership are rejected. All delivered info.json identities, including nested mods, are checked. A bootstrap map must contain only its own reserved plugin folder and root info.json. Its root/plugin metadata must agree with the declared GUID/version and BepInEx manifest. Package replacement preserves the loose host identity and GUIDs.
 
-For authors without an existing manifest, `WorkshopPackageDraft` supplies identity, version, prerequisites and optional dependencies/bootstrap/history. `CreateManifestAsync` generates inventory text without changing source files. Passing the draft as `WorkshopUploadOptions.Draft` generates the manifest directly in the prepared immutable snapshot. The external wizard supports a new plain package using ID/version/minimum fields and dependency prompts; prepared manifests retain their dependency/bootstrap declarations. No registered mod or source-code compilation is required for plain publishing.
+### Preparing nested plugin roots
+
+Set `APISharedExtractMods` on a top-level pack's staged `info.json` to an array of
+relative directories, for example `["Mods/ExampleA","Mods/ExampleB"]`. Each
+directory must have its own `info.json`. The preparation script moves each
+listed directory next to the host under its own GUID before hashing the
+payload. The script consumes the declaration from the staged manifest. Missing
+or empty lists leave child directories in place. Use a disposable staging
+copy of the release sources so preparation can write the final layout in
+place. Upload the resulting folder as a single Workshop item.
+
+The Script Extender can find each moved plugin during its normal compatibility
+check. For one in-game pack icon, ship the GUID-named icon only in the pack
+host. Each moved plugin retains its own identity, version and dependency
+declarations.
+
+Updates that relocate player data use explicit `NestedRootMigrations` source
+and target pairs and declare APIShared 0.84.0 or later as the minimum.
+The old source must belong to this item and the new target
+must be a delivered sibling root. The installer verifies ownership against
+the previous receipt for the same Workshop item or an audited historical
+delivery. Move the old host's keep declarations for the relocated files to
+the new child's keep list. The preloader copies the selected files from
+their last on-disk state in the same transaction that installs the separate
+roots and replaces the old host. Reinstalling after an uninstall also
+carries over selected `persist` files parked for the old host. Keep the migration declarations in later
+releases while players can update directly from the old layout. An independently installed child at the
+target blocks the update until the conflicting installation is resolved.
+
+For authors without an existing manifest, `WorkshopPackageDraft` supplies identity, version, prerequisites and optional dependencies/bootstrap/history. `CreateManifestAsync` generates inventory text without changing source files. Passing the draft as `WorkshopUploadOptions.Draft` generates the manifest directly in the prepared immutable snapshot. Use the preparation script for layout directives or Steam-gated assets first. The external wizard supports a new plain package using ID/version/minimum fields and dependency prompts. Prepared manifests retain their dependency and bootstrap declarations.
 
 [New-WorkshopBootstrap.ps1](../tools/New-WorkshopBootstrap.ps1) generates independent bootstrap sources and a build.bat. Supply a unique GUID/folder, retained map filename, version newer than the legacy Extender receipt, APIShared minimum and its separate Workshop ID. Compile through that build.bat with SHCDE_GAME_DIR set, then stage only `info.json` at the root and the bootstrap DLL/matching `info.json` under its plugin folder. Run the Extender's existing map packager, then dot-source `tools/WorkshopPackage.ps1` and call `Set-ApiBootstrapMapPayload -MapPath <map> -Stage <stage>`: the packager's map template otherwise retains preview/config entries. This helper retains the native map prefix and creates/verifies exactly the staged ZIP inventory. There is no APIShared assembly reference. Missing/old APIShared shows a bilingual notice with its Workshop link; no files are installed, repaired or deleted by the bootstrap.
 
@@ -219,7 +248,7 @@ The preloader holds a lease for the running game. A second start of the same ins
 
 Limits:
 
-- New installations require the matching dependency bootstrap. A disabled companion defers staged work and still recovers an interrupted installation before mod discovery. See [Early dependency-index correction](DEPENDENCY_BOOTSTRAP.md#initialization-and-diagnostics).
+- New installations require the matching dependency bootstrap. A disabled companion defers staged work and still recovers an interrupted installation before mod discovery. See [Dependency bootstrap](DEPENDENCY_BOOTSTRAP.md#initialization-and-diagnostics).
 - Staging needs free disk space for one complete copy of the affected packages below `_APIShared/I`, on the same volume as `BepInEx/plugins`.
 - Proton automatic restart uses a user systemd service outside the Steam game process tree. If that service is unavailable, the game stays open and the pending installation can be applied by restarting manually.
 - External managed launches and pending Script Extender deployment defer new APIShared installations.

@@ -34,6 +34,7 @@
     <Compile Include="../../src/Presentation/UiWork/UiWorkScheduler.cs" Link="Production/UiWorkScheduler.cs" />
     <Compile Include="../../src/ModSettings/UI/SharedToolTipSizing.cs" Link="Production/SharedToolTipSizing.cs" />
     <Compile Include="../../src/Statistics/LordStatisticColumns.cs" Link="Production/LordStatisticColumns.cs" />
+    <Compile Include="../../src/GameModes/GameModeKinds.cs" Link="Production/GameModeKinds.cs" />
     <Compile Include="../../src/Presentation/Tooltips/PopupPixelScale.cs" Link="Production/PopupPixelScale.cs" />
     <Compile Include="../../src/Presentation/IngameMenu/IngameMenuContracts.cs" Link="Production/IngameMenuContracts.cs" />
     <Compile Include="../../src/Presentation/IngameMenu/IngameMenuRegistry.cs" Link="Production/IngameMenuRegistry.cs" />
@@ -69,6 +70,8 @@
     <Compile Include="../../src/Workshop/WorkshopContracts.cs" Link="Production/WorkshopContracts.cs" />
     <Compile Include="../../src/Workshop/WorkshopPackageCodec.cs" Link="Production/WorkshopPackageCodec.cs" />
     <Compile Include="../../src/Workshop/WorkshopPaths.cs" Link="Production/WorkshopPaths.cs" />
+    <Compile Include="../../src/Steam/SteamAssetPackage.cs" Link="Production/SteamAssetPackage.cs" />
+    <Compile Include="../../src/Steam/SteamAppAccess.cs" Link="Production/SteamAppAccess.cs" />
     <Compile Include="../../src/Workshop/WorkshopInstallation.cs" Link="Production/WorkshopInstallation.cs" />
     <Compile Include="../../src/Workshop/WorkshopStaging.cs" Link="Production/WorkshopStaging.cs" />
     <Compile Include="../../src/Workshop/Install/WorkshopSafeInstall.cs" Link="Production/WorkshopSafeInstall.cs" />

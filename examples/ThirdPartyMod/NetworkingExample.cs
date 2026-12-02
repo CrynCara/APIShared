@@ -11,13 +11,13 @@ namespace ThirdPartyMod
     // channel in your static runtime. It never depends on a plugin Update/OnDestroy.
     internal static class NetworkingExample
     {
-        internal static ChoreChannel<BuildingModePacket> Register(ModApiClient api,
+        internal static StableChoreChannel<BuildingModePacket> Register(ModApiClient api,
             Func<BuildingModePacket, bool> validateOwnedBuilding,
             Action<BuildingModePacket> applyDesiredState,
             Func<bool> featureEnabled,
             Action<string> log)
         {
-            return api.Network.RegisterChore("building-mode", applyDesiredState,
+            return api.Network.RegisterStableChore("building-mode", 1, applyDesiredState,
                 new ChoreChannelOptions<BuildingModePacket>
                 {
                     MaximumPayloadBytes = 1200,
@@ -33,7 +33,7 @@ namespace ThirdPartyMod
                 });
         }
 
-        internal static bool OnButton(ChoreChannel<BuildingModePacket> channel,
+        internal static bool OnButton(StableChoreChannel<BuildingModePacket> channel,
             int playerId, int globalId, bool desiredEnabled, out string reason)
         {
             var packet = new BuildingModePacket
@@ -46,13 +46,13 @@ namespace ThirdPartyMod
         }
 
         // A normal message uses a different channel. Supply a pure deep-copy callback
-        // or use the default MessagePack round trip. The validator and receiver run
+        // or use the private deserialized payload supplied by the channel. The validator and receiver run
         // on Unity after dispatch, so session/generation/authority are checked there.
-        internal static MessageChannel<BuildingModePacket> RegisterStatus(ModApiClient api,
+        internal static StableMessageChannel<BuildingModePacket> RegisterStatus(ModApiClient api,
             Func<NetworkMessage<BuildingModePacket>, bool> isCurrentHostMessage,
             Action<NetworkMessage<BuildingModePacket>> updatePresentation)
         {
-            return api.Network.RegisterMessage("building-status", updatePresentation,
+            return api.Network.RegisterStableMessage("building-status", 1, updatePresentation,
                 new MessageChannelOptions<BuildingModePacket>
                 {
                     Validate = isCurrentHostMessage,
