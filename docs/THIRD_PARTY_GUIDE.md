@@ -23,7 +23,9 @@ startup instead of registering that exact good as active. Its handle returns an
 immutable per-building plan and commits the framework drain under the actual
 engine monitor in a matching known SP/editor load. Keep private stock passive
 until the verified save and restore path can publish it in the current source
-generation. Follow the [retirement workflow and retained-history limits](NATIVE_STORAGE.md#retire-one-saved-good).
+generation. For a verified reopened checkpoint, stage and publish the decoded
+state through the [retired private restore token](NATIVE_STORAGE.md#restore-private-ownership-from-a-retired-checkpoint).
+See the [retirement workflow and retained-history limits](NATIVE_STORAGE.md#retire-one-saved-good).
 
 For a per-building display or withdrawal plan, observe the exact store and call
 the registered good's `TryGetQuantity`; combined virtual occupancy is not that

@@ -32,6 +32,7 @@ namespace APIShared.Economy
             {
                 if (generation <= importGeneration) return;
                 importGeneration = generation;
+                ReleasePrivateRestoresBefore(generation);
                 // Publish protection before revoking binding or releasing pending
                 // metadata. Every delayed empty-stock writer uses this same gate.
                 PublishCapacityDemand(true);

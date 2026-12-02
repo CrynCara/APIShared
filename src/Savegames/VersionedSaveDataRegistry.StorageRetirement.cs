@@ -21,6 +21,18 @@ namespace APIShared.Savegames
             }
         }
 
+        // The existing protected retirement lease already holds sync and fixes
+        // the finalized cohort. Confirm the exact enrolled consumer and the
+        // original native envelope selected before its Prepared delivery.
+        internal bool ValidatePrivateRetirementRestore(VersionedSavePreparedOrigin consumer,
+            VersionedSavePreparedOrigin native, byte[] expectedNativeRecordDigest, object world, long sessionId, out string reason)
+        {
+            if (!Monitor.IsEntered(sync) || consumer == null || !consumer.HasRecord || native == null ||
+                !native.MatchesOriginalRecordDigest(expectedNativeRecordDigest))
+            { reason = "The exact retained protected consumer and storage originals are required."; return false; }
+            return ValidateCriticalWorldPublicationLocked(consumer.Source, consumer, null, world, sessionId, out reason);
+        }
+
         // Closed storage publication gate, not a callback scope or a world-access grant.
         // The caller holds engine -> import metadata, validates its retained actual world,
         // and prebuilds every replacement/receipt before entering. The returned lease

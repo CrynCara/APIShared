@@ -9,6 +9,27 @@ namespace APIShared.Economy
     {
         internal bool HasPreparedPublication => activePlan != null || activeCargoPlan != null;
 
+        // Private activation must prove an existing saved identity with no target stock
+        // remaining. Both the decoded original and the current owner use this check.
+        internal bool TryValidateRetiredTarget(CustomGoodId good, out string reason)
+        {
+            if (!TryValidateRetirementGood(good, out reason)) return false;
+            foreach (Row row in published.Rows)
+                if (row.Good.Equals(good))
+                { reason = "The storage good still has physical stock."; return false; }
+            return true;
+        }
+
+        private bool TryValidateRetirementGood(CustomGoodId good, out string reason)
+        {
+            if (!ValidGood(good) || !catalog.ContainsKey(good))
+            { reason = "The saved storage good is unknown or invalid."; return false; }
+            foreach (CargoLot lot in cargo.Lots.Values)
+                if (lot.Good.Equals(good) && lot.Remaining > 0)
+                { reason = "The storage good still has undelivered cargo."; return false; }
+            reason = string.Empty; return true;
+        }
+
         // Cold preparation only. The runtime owns source/world admission and publishes the
         // returned candidate after its final checks. Neither this owner nor native stock changes.
         // Keep catalog identities and replay/cargo history: deleting them can invalidate the
@@ -18,11 +39,7 @@ namespace APIShared.Economy
             candidate = null; retired = Array.Empty<Row>(); reason = string.Empty;
             if (HasPreparedPublication)
             { reason = "A storage/cargo publication is already prepared."; return false; }
-            if (!ValidGood(good) || !catalog.ContainsKey(good))
-            { reason = "The saved storage good is unknown or invalid."; return false; }
-            foreach (CargoLot lot in cargo.Lots.Values)
-                if (lot.Good.Equals(good) && lot.Remaining > 0)
-                { reason = "The storage good still has undelivered cargo."; return false; }
+            if (!TryValidateRetirementGood(good, out reason)) return false;
 
             Row[] before = published.Rows;
             int count = 0;

@@ -43,6 +43,54 @@ namespace APIShared.Economy
         /// cargo and replay watermarks remain; ordinary bounded terminal receipt eviction can occur.</remarks>
         public bool TryCommit(NativeStorageRetirementPlan plan, out GoodsTransactionStatus status, out string reason) =>
             Runtime.TryCommitRetirement(this, plan, out status, out reason);
+
+        /// <summary>Stages a detached private state from this owner's exact protected archive pair.</summary>
+        /// <remarks>Call synchronously on the delivering Prepared thread using the exact receiver and
+        /// joined participant. Supply the 32-byte companion fingerprint saved with a complete decoded
+        /// state. The original storage record must contain the cataloged target with no physical stock
+        /// or outstanding cargo. Staging is independent of participant order. The returned token is
+        /// inert until the complete matching archive load finishes and publication succeeds.</remarks>
+        public bool TryPreparePrivateRestore<TState>(CriticalSaveParticipant participant, VersionedSaveLoad load,
+            byte[] expectedNativeStorageFingerprint, TState state, out NativeStoragePrivateRestore<TState> restore,
+            out string reason) where TState : class =>
+            Runtime.TryStagePrivateRestore(this, participant, load, expectedNativeStorageFingerprint, state, out restore, out reason);
+    }
+
+    /// <summary>One prepared private state for a specific retirement handle and archive generation.</summary>
+    /// <remarks>Abandon an unselected token by dropping it. The token retains its own managed state
+    /// and carries no native world reference or authority for a later generation.</remarks>
+    public sealed class NativeStoragePrivateRestore<TState> where TState : class
+    {
+        internal readonly NativeStorageRetirement Handle;
+        internal readonly TState State;
+        internal readonly VersionedSavePreparedOrigin ConsumerOrigin;
+        internal readonly VersionedSavePreparedSource NativeSource;
+        internal readonly byte[] NativeRecordDigest;
+        internal readonly long SessionId;
+
+        internal NativeStoragePrivateRestore(NativeStorageRetirement handle, TState state,
+            VersionedSavePreparedOrigin consumerOrigin, VersionedSavePreparedSource nativeSource,
+            byte[] nativeRecordDigest, long sessionId)
+        {
+            Handle = handle; State = state; ConsumerOrigin = consumerOrigin; NativeSource = nativeSource;
+            NativeRecordDigest = nativeRecordDigest; SessionId = sessionId;
+        }
+
+        /// <summary>Selects this exact state for its current completed single-player or editor archive.</summary>
+        /// <remarks>The caller holds the actual engine monitor. Only one token per retirement handle
+        /// can publish in this generation. A current retry returns AlreadyApplied after the same idle
+        /// source checks. Frozen saves, stale or competing tokens, and remaining shared stock refuse.
+        /// Publication runs no consumer callbacks and makes no stock or archive changes.</remarks>
+        public bool TryPublish(out GoodsTransactionStatus status, out string reason) =>
+            Handle.Runtime.TryPublishPrivateRestore(this, out status, out reason);
+
+        /// <summary>Reads the exact selected managed state at this instant while holding the actual engine monitor.</summary>
+        /// <remarks>Returns false with a null state when the token is unselected or its source, generation
+        /// or native world has been revoked. A current protected capture can read the state. Resolve the
+        /// selected state for each operation and use its normal native authority guards for side effects.
+        /// A retained state reference can become detached as soon as the caller reads it.</remarks>
+        public bool TryReadCurrent(out TState state, out string reason) =>
+            Handle.Runtime.TryReadPrivateRestore(this, out state, out reason);
     }
 
     /// <summary>Owned value copy of one retired physical allocation. It carries no native pointer.</summary>
