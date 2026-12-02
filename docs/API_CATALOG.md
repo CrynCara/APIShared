@@ -1010,7 +1010,8 @@ migration steps upgrade older records, entries the current version does not know
 back unchanged, and too-new, unrecognized or unmigratable data is kept byte for byte. The load
 callback runs once per archive load with a documented status, including `NoRecord`. Records
 declared `SimulationRelevant` are compared across players before a multiplayer save loads.
-Usage, the record-version migration policy, the comparison boundary, limits and
+`VersionedSaveWriter.UseVersion` selects a compatible envelope version and reader floor
+for one capture. Usage, the record-version migration policy, the comparison boundary, limits and
 implementation are in [Save data](SAVE_DATA.md).
 The readonly `VersionedSaveLoad.MissionSessionId` associates synchronous archive
 callbacks with queued lifecycle notifications; see the [association contract](SAVE_DATA.md#associating-archive-callbacks-with-a-mission-attempt).
