@@ -20,31 +20,27 @@ namespace APIShared.Lobby
     /// permanent owner/ID registrations that run synchronously on the Unity thread in ordinal owner/ID order whenever
     /// a coalesced refresh runs, and only while the local player is in an active Steam multiplayer lobby outside a
     /// mission. Provider exceptions are isolated and logged.
-    /// <para>Audience: the host is the only sender of automatic announcements for the whole lobby. On a lobby member,
-    /// <see cref="LobbyLaunchStatusScope.Local"/> entries are only shown in the local lobby chat as Vanilla system
-    /// hints (no network traffic, visible in muted chat), and <see cref="LobbyLaunchStatusScope.Lobby"/> entries are
-    /// sent to everyone. Lobby members never announce "ready". A line that another player sent within the last five
-    /// seconds is not sent or shown again. In a Coop lobby, a received or locally shown announcement opens the
-    /// collapsed Coop chat the way Vanilla's chat button does; other chat messages keep Vanilla's behavior.</para>
-    /// <para>Timing: a loading phase is announced once as a wait hint when it has lasted 1.5 seconds, so short
-    /// synchronizations (for example browsing missions) stay silent; each loading entry is announced once more as
-    /// blocking after 20 seconds; blocking entries are announced when they first appear; waiting entries are never
-    /// announced. On the host, a single "ready" announcement follows once every communicated entry has disappeared,
-    /// no waiting entry remains and that state has lasted 1.5 seconds. Every command rejected through
-    /// <see cref="ReportAttempt"/> is announced; a rejected command alone does not arm "ready". Identical automatic
-    /// texts are announced once per lobby until they disappear. Each refresh sends at most one message per category; long messages are split into numbered
-    /// parts of at most 280 characters at word boundaries. Received announcements are classified as lobby system
-    /// hints. There is no replay or teardown.</para>
+    /// <para>The host publishes the shared summary. Members relay Lobby-scope reasons to the host. Local-scope
+    /// reasons remain private and are displayed outside Coop. The existing Coop system hint opens the collapsed
+    /// chat. Ordinary player chat keeps its normal behavior.</para>
+    /// <para>Shared loading receives one summary after 1.5 seconds. A blocking result can replace the waiting
+    /// phase with one actionable summary. Player messages fit within 280 characters and diagnostic reasons stay
+    /// in the logs. Outside Coop, the host announces readiness after a stable empty phase.</para>
     /// </remarks>
     public static class LobbyLaunchStatus
     {
         internal const string Marker = "[Mods] ";
         private static readonly OwnedCallbacks<Func<LobbyLaunchStatusQuery, IEnumerable<LobbyLaunchStatusItem>>> Providers =
             new OwnedCallbacks<Func<LobbyLaunchStatusQuery, IEnumerable<LobbyLaunchStatusItem>>>();
-        // Broadcast: host entries, or a member's Lobby-scope entries. LocalOnly: a member's Local-scope entries.
+        // Only the host publishes the combined automatic launch status.
         private static readonly LobbyLaunchAnnouncementState Broadcast = new LobbyLaunchAnnouncementState();
         private static readonly LobbyLaunchAnnouncementState LocalOnly = new LobbyLaunchAnnouncementState();
         private static readonly LobbyLaunchReceivedLines Received = new LobbyLaunchReceivedLines();
+        private static readonly Dictionary<string, (LobbyLaunchStatusItem Item, DateTime? Until)> Notices =
+            new Dictionary<string, (LobbyLaunchStatusItem, DateTime? Until)>(StringComparer.Ordinal);
+        private static readonly HashSet<string> LoggedProviders = new HashSet<string>(StringComparer.Ordinal);
+        private static string noticeScope;
+        private static DateTime? preparationWaitingSince;
         private static readonly object TimerGate = new object();
         private static readonly Lazy<ManualLogSource> EarlyAttemptLog =
             new Lazy<ManualLogSource>(() => Logger.CreateLogSource("APIShared.LobbyLaunch"));
@@ -103,24 +99,25 @@ namespace APIShared.Lobby
         }
 
         /// <summary>Reports a Ready/Start command the owner has just rejected.</summary>
-        /// <remarks>Call it where the command was rejected, normally the Unity thread; other threads are marshalled.
-        /// The entry is always logged as an error. In an active lobby the rejecting player sends it to the whole lobby
-        /// without waiting for a refresh, for every rejected click (players must always learn why a command did
-        /// nothing); the item's scope is ignored. It counts as already announced for later automatic refreshes but
-        /// does not arm "ready".</remarks>
+        /// <remarks>Call on Unity while the command still belongs to the active lobby. Start rejections and Coop
+        /// Ready rejections are collected with active launch statuses. Outside Coop, Ready still reports immediately.
+        /// Calls from other threads can log a Start rejection, but need a current Unity lobby to include it in chat.</remarks>
         public static void ReportAttempt(string ownerGuid, LobbyLaunchOperation operation, LobbyLaunchStatusItem item)
         {
             if (item == null || item.Text.Length == 0) return;
-            WriteAttemptError(log, "LOBBY_LAUNCH_BLOCKED owner=" + ownerGuid + ", operation=" + operation + ": " + item.Text,
-                item.Detail);
+            string text = " owner=" + ownerGuid + ", operation=" + operation + ": " + item.Text;
+            if (item.Kind == LobbyLaunchStatusKind.Loading)
+                NativeApiLog.Info(log ?? EarlyAttemptLog.Value, "LOBBY_LAUNCH_LOADING" + text + " " + item.Detail);
+            else WriteAttemptError(log, "LOBBY_LAUNCH_BLOCKED" + text, item.Detail);
             if (!IsAvailable) return;
             // Lobby and chat state belong to the Unity thread; other callers are marshalled without blocking.
             if (!UnityMainThreadDispatch.IsMainThread)
             {
-                UnityMainThreadDispatch.TryEnqueue(() => AnnounceAttempt(operation, item));
+                if (operation == LobbyLaunchOperation.Ready)
+                    UnityMainThreadDispatch.TryEnqueue(() => AnnounceAttempt(operation, item, ownerGuid));
                 return;
             }
-            AnnounceAttempt(operation, item);
+            AnnounceAttempt(operation, item, ownerGuid);
         }
 
         // Coordinators own timing, attempt identity and repeat suppression. UI delivery
@@ -160,13 +157,51 @@ namespace APIShared.Lobby
                 if (item.Text.Length == 0) return;
                 string reason = kind == LobbyLaunchAnnouncementKind.Blocked
                     ? item.Text + " " + UiText.Get("LobbyLaunch.TryAgain") : item.Text;
-                var lines = LobbyLaunchChat.Format(Prefix(kind) + " (" +
-                    OperationText(LobbyLaunchOperation.Start) + ")", new[] { reason });
-                DateTime now = DateTime.UtcNow;
-                if (broadcast && isHost) SendExplicit(lobbyId, lines, now);
-                else ShowLocal(view, lines, now, deduplicate: false);
+                if (!broadcast || !isHost)
+                {
+                    // Local preparation errors can contain machine-specific paths. Keep them out of
+                    // the relay. Coop already has the existing local error popup and detailed log.
+                    if (!FRONT_Multiplayer.coopGame)
+                        ShowLocal(view, new[] { LobbyLaunchChat.FormatSummary(Prefix(kind), new[] { reason }) }, DateTime.UtcNow);
+                    return;
+                }
+                RecordNotice(lobbyId, isHost, "preparation", new LobbyLaunchStatusItem(reason,
+                    kind == LobbyLaunchAnnouncementKind.Loading ? LobbyLaunchStatusKind.Loading : LobbyLaunchStatusKind.Blocking,
+                    null, LobbyLaunchStatusScope.Lobby), kind == LobbyLaunchAnnouncementKind.Loading);
             }
             catch (Exception error) { Report(false, "LOBBY_LAUNCH_ATTEMPT_FAILED: " + error, null); }
+        }
+
+        private static void SetNoticeScope(string scope)
+        {
+            if (noticeScope == scope) return;
+            noticeScope = scope;
+            Notices.Clear();
+            LoggedProviders.Clear();
+            preparationWaitingSince = null;
+        }
+
+        private static void RecordNotice(ulong lobbyId, bool isHost, string source, LobbyLaunchStatusItem item, bool persistent = false)
+        {
+            SetNoticeScope(Scope(lobbyId, isHost));
+            DateTime now = DateTime.UtcNow;
+            Notices[source] = (item, persistent ? (DateTime?)null : now.AddSeconds(4));
+            if (source == "preparation") preparationWaitingSince = persistent
+                ? preparationWaitingSince ?? now - LobbyLaunchAnnouncementState.LoadingGrace : (DateTime?)null;
+            RequestRefresh();
+        }
+
+        // Map and save preparation share the same slot because they are mutually exclusive. A terminal
+        // report can already have replaced the wait and must remain visible to the next refresh.
+        internal static void ClearPreparationWaiting()
+        {
+            if (!UnityMainThreadDispatch.IsMainThread) return;
+            if (Notices.TryGetValue("preparation", out var notice) && notice.Item.Kind == LobbyLaunchStatusKind.Loading)
+            {
+                Notices.Remove("preparation");
+                preparationWaitingSince = null;
+                RequestRefresh();
+            }
         }
 
         internal static void WriteAttemptError(ManualLogSource target, string text, string detail)
@@ -181,13 +216,18 @@ namespace APIShared.Lobby
             catch { /* Reporting must not interrupt the rejection. */ }
         }
 
-        private static void AnnounceAttempt(LobbyLaunchOperation operation, LobbyLaunchStatusItem item)
+        private static void AnnounceAttempt(LobbyLaunchOperation operation, LobbyLaunchStatusItem item, string owner)
         {
             try
             {
                 DateTime now = DateTime.UtcNow;
                 if (TryGetLobby(out ulong lobbyId, out bool isHost, out _))
                 {
+                    if (operation == LobbyLaunchOperation.Start || FRONT_Multiplayer.coopGame)
+                    {
+                        RecordNotice(lobbyId, isHost, "attempt/" + owner, item);
+                        return;
+                    }
                     Broadcast.MarkAnnounced(Scope(lobbyId, isHost), item.Text);
                     LocalOnly.MarkAnnounced(Scope(lobbyId, isHost), item.Text);
                     // A rejected click is always answered, even if another player has just sent the same line.
@@ -238,37 +278,74 @@ namespace APIShared.Lobby
                     Broadcast.Reset();
                     LocalOnly.Reset();
                     Received.Clear();
+                    SetNoticeScope(null);
+                    LobbyLaunchStatusRelay.Reset();
                     Schedule(null);
                     return;
                 }
                 var query = new LobbyLaunchStatusQuery(lobbyId, isHost, view);
+                string scope = Scope(lobbyId, isHost);
+                SetNoticeScope(scope);
+                var currentProviderLogs = new HashSet<string>(StringComparer.Ordinal);
                 var items = new List<LobbyLaunchStatusItem>();
                 foreach (var entry in Providers.Snapshot)
                 {
                     try
                     {
                         IEnumerable<LobbyLaunchStatusItem> provided = entry.Callback(query);
-                        if (provided != null) items.AddRange(provided.Where(item => item != null && item.Text.Length != 0));
+                        if (provided == null) continue;
+                        foreach (var item in provided)
+                        {
+                            if (item == null || item.Text.Length == 0) continue;
+                            items.Add(item);
+                            string detail = "lobby=" + lobbyId + " owner=" + entry.Owner + "/" + entry.Id +
+                                " state=" + item.Kind + " " + item.Text + " " + item.Detail;
+                            if (currentProviderLogs.Add(detail) && !LoggedProviders.Contains(detail))
+                                NativeApiLog.Info(log, "LOBBY_LAUNCH_STATUS " + detail);
+                        }
                     }
                     catch (Exception error) { Report(true, "LOBBY_LAUNCH_PROVIDER_FAILED " + entry.Owner + "/" + entry.Id + ": " + error, null); }
                 }
-                string scope = Scope(lobbyId, isHost);
+                LoggedProviders.Clear();
+                LoggedProviders.UnionWith(currentProviderLogs);
                 string context = "lobby=" + lobbyId + ", role=" + (isHost ? "host" : "client");
                 DateTime now = DateTime.UtcNow;
-                // The host reports every player's state; members only send what the host cannot detect.
-                List<LobbyLaunchStatusItem> shared = isHost ? items : items.Where(item => item.Scope == LobbyLaunchStatusScope.Lobby).ToList();
-                List<LobbyLaunchStatusItem> local = isHost ? new List<LobbyLaunchStatusItem>() :
-                    items.Where(item => item.Scope == LobbyLaunchStatusScope.Local).ToList();
-                Publish(Broadcast.Observe(scope, shared, now, isHost, out DateTime? sharedDue), items, context, null, now);
-                Publish(LocalOnly.Observe(scope, local, now, false, out DateTime? localDue), items, context + ", audience=local", view, now);
-                Schedule(!sharedDue.HasValue || localDue.HasValue && localDue.Value < sharedDue.Value ? localDue : sharedDue);
+                foreach (string key in Notices.Where(entry => entry.Value.Until <= now).Select(entry => entry.Key).ToArray())
+                    Notices.Remove(key);
+                items.AddRange(Notices.Values.Select(entry => entry.Item));
+                DateTime? due = Notices.Values.Min(entry => entry.Until);
+                var lobby = Platform_Multiplayer.Instance?.activeLobby;
+                if (lobby == null || lobby.id.m_SteamID != lobbyId) return;
+                if (isHost)
+                {
+                    try { items.AddRange(LobbyLaunchStatusRelay.ReadHostItems(lobby)); }
+                    catch (Exception error) { Report(true, "LOBBY_LAUNCH_RELAY_READ_FAILED: " + error, null); }
+                    // An attempted command is not a continuous readiness observation. In particular,
+                    // expiry of the notification must not imply that a rejected start is now possible.
+                    bool announceReady = !FRONT_Multiplayer.coopGame && Notices.Count == 0;
+                    Publish(Broadcast.Observe(scope, items, now, announceReady,
+                        out DateTime? stateDue, compact: true, knownLoadingSince: preparationWaitingSince), items, context, lobbyId, null, now);
+                    if (stateDue.HasValue && (!due.HasValue || stateDue.Value < due.Value)) due = stateDue;
+                }
+                else
+                {
+                    try { LobbyLaunchStatusRelay.PublishClientItems(lobby, items.Where(item => item.Scope == LobbyLaunchStatusScope.Lobby)); }
+                    catch (Exception error) { Report(true, "LOBBY_LAUNCH_RELAY_WRITE_FAILED: " + error, null); }
+                    if (!FRONT_Multiplayer.coopGame)
+                    {
+                        Publish(LocalOnly.Observe(scope, items.Where(item => item.Scope == LobbyLaunchStatusScope.Local), now, false,
+                            out DateTime? localDue), items, context, lobbyId, view, now);
+                        if (localDue.HasValue && (!due.HasValue || localDue.Value < due.Value)) due = localDue;
+                    }
+                }
+                Schedule(due);
             }
             catch (Exception error) { Report(true, "LOBBY_LAUNCH_REFRESH_FAILED: " + error, null); }
         }
 
         // localView == null sends to the lobby; otherwise the lines are shown only in the local lobby chat.
         private static void Publish(IReadOnlyList<LobbyLaunchAnnouncement> announcements, List<LobbyLaunchStatusItem> items,
-            string context, FRONT_Multiplayer localView, DateTime now)
+            string context, ulong lobbyId, FRONT_Multiplayer localView, DateTime now)
         {
             foreach (LobbyLaunchAnnouncement announcement in announcements)
             {
@@ -285,8 +362,8 @@ namespace APIShared.Lobby
                     }
                 string[] lines = announcement.Kind == LobbyLaunchAnnouncementKind.Ready
                     ? new[] { Marker + UiText.Get("LobbyLaunch.Ready") }
-                    : LobbyLaunchChat.Format(Prefix(announcement.Kind), announcement.Texts);
-                if (ReferenceEquals(localView, null)) Send(lines, now);
+                    : new[] { LobbyLaunchChat.FormatSummary(Prefix(announcement.Kind), announcement.Texts) };
+                if (ReferenceEquals(localView, null)) SendExplicit(lobbyId, lines.Where(line => !Received.Contains(line, now)), now, hostOnly: true);
                 else ShowLocal(localView, lines, now);
             }
         }
@@ -337,22 +414,22 @@ namespace APIShared.Lobby
             }
         }
 
-        private static void SendExplicit(ulong lobbyId, IEnumerable<string> messages, DateTime now) =>
-            LobbyLaunchChat.SendOrShowLocal(messages, message => TrySendExplicit(lobbyId, message, now),
+        private static void SendExplicit(ulong lobbyId, IEnumerable<string> messages, DateTime now, bool hostOnly = false) =>
+            LobbyLaunchChat.SendOrShowLocal(messages, message => TrySendExplicit(lobbyId, message, now, hostOnly),
                 message =>
                 {
-                    if (TryGetLobby(out ulong current, out _, out var view) && current == lobbyId)
+                    if (TryGetLobby(out ulong current, out bool isHost, out var view) && current == lobbyId && (!hostOnly || isHost))
                         ShowLocal(view, new[] { message }, now, deduplicate: false);
                 });
 
-        private static bool TrySendExplicit(ulong lobbyId, string message, DateTime now)
+        private static bool TrySendExplicit(ulong lobbyId, string message, DateTime now, bool hostOnly)
         {
-            if (!TryGetLobby(out ulong current, out _, out _) || current != lobbyId) return false;
+            if (!TryGetLobby(out ulong current, out bool isHost, out _) || current != lobbyId || hostOnly && !isHost) return false;
             // Keep Extender's outbound notification. The Vanilla wrapper discards Steam's
             // result, so explicit system hints call the same Steam method directly.
             try { GameNetworkAPI.Instance.HandleSendLobbyChatMessage(message); }
             catch (Exception error) { Report(false, "LOBBY_LAUNCH_SEND_OBSERVER_FAILED: " + error, null); }
-            if (!TryGetLobby(out current, out _, out _) || current != lobbyId) return false;
+            if (!TryGetLobby(out current, out isHost, out _) || current != lobbyId || hostOnly && !isHost) return false;
             try
             {
                 byte[] bytes = Encoding.UTF8.GetBytes(message);
@@ -367,28 +444,6 @@ namespace APIShared.Lobby
             return false;
         }
 
-        private static bool Send(IEnumerable<string> messages, DateTime now, bool deduplicate = true)
-        {
-            try
-            {
-                foreach (string message in messages)
-                {
-                    // Another player has just sent the same line, e.g. two members with the same local problem.
-                    if (deduplicate && Received.Contains(message, now)) continue;
-                    Received.ExpectEcho(message, now);
-                    Platform_Multiplayer.Instance.SendLobbyChatMessage(message);
-                }
-                return true;
-            }
-            catch (Exception error)
-            {
-                // A later refresh announces the current state again instead of assuming delivery.
-                Broadcast.Reset();
-                Report(false, "LOBBY_LAUNCH_SEND_FAILED: " + error, null);
-                return false;
-            }
-        }
-
         // Same lobby identity rules as Vanilla's chat: a real Steam lobby, not a local skirmish or single-player Coop.
         private static bool TryGetLobby(out ulong lobbyId, out bool isHost, out FRONT_Multiplayer view)
         {
@@ -399,7 +454,8 @@ namespace APIShared.Lobby
             if (lobby == null || view.singlePlayerCoop || FRONT_Multiplayer.skirmishGame || lobby.id.m_SteamID == 0 ||
                 Platform_Multiplayer.Instance?.activeLobby?.id.m_SteamID != lobby.id.m_SteamID) return false;
             lobbyId = lobby.id.m_SteamID;
-            isHost = lobby.isHost;
+            CSteamID owner = SteamMatchmaking.GetLobbyOwner(lobby.id);
+            isHost = owner.m_SteamID != 0 && owner == SteamUser.GetSteamID();
             return true;
         }
 

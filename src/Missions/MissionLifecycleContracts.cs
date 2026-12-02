@@ -141,8 +141,12 @@ namespace APIShared
         { Context = context; Kind = kind; Phase = phase; EndReason = reason; HasStarted = started; IsReplay = replay; }
         internal MissionLifecycleNotification(MissionContext context, MissionLifecycleKind kind,
             MissionInitializationPhase phase, MissionEndReason reason, bool started,
-            MissionContext replacement) : this(context, kind, phase, reason, started)
-        { ReplacementContext = replacement; }
+            MissionContext replacement) : this(context, kind, phase, reason, started, replacement, null) { }
+        internal MissionLifecycleNotification(MissionContext context, MissionLifecycleKind kind,
+            MissionInitializationPhase phase, MissionEndReason reason, bool started,
+            MissionContext replacement, long? idleNativeLoadBoundary) : this(context, kind, phase, reason, started)
+        { ReplacementContext = replacement; IdleNativeLoadBoundary = idleNativeLoadBoundary; }
+        internal long? IdleNativeLoadBoundary { get; }
         /// <summary>Destination of a Replaced end, captured before observers run; otherwise null.
         /// Settings ownership may transfer only when its RestartedFromSessionId matches Context.SessionId.</summary>
         public MissionContext ReplacementContext { get; }

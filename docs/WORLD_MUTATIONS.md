@@ -119,9 +119,10 @@ building direction; consumers must inspect the created compound where needed.
 
 Managed adapters decorate the extender's existing Original delegate and outer
 wrapper with permanent, rooted IL hooks. Human construction and terminal building
-and unit removal share the existing `HumanConstructionRuntime` final-original owner. Other entry
-detours are not installed for these sources. All seven editor root wrappers and
-their generated mirror closures are covered.
+and unit removal share the existing `HumanConstructionRuntime` final-original owner.
+Other entry detours are not installed for these sources. All seven editor root
+wrappers own their batches. APIShared locates each brush's effective Original call
+in its wrapper or reachable helper delegates, including mirrored calls.
 
 Only the previously unowned dig/fill helpers require native hooks. They use the
 audited native DLL hash, full pristine function hashes, bounded Indirect backend

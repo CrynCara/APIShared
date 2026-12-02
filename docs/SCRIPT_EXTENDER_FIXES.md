@@ -249,9 +249,9 @@ Recheck the shutdown semantics after upstream updates.
 
 ## Interpolation event reuse
 
-For visual interpolation, SE creates a new `UnitUnityVisualInterpolateEventArgs` for every
-visible unit and frame before raising `UnitR3EventHooks.OnUnitUnityVisualInterpolate`.
-APIShared avoids that allocation only for receivers whose handlers provably cannot retain
+On Extenders that allocate a new `UnitUnityVisualInterpolateEventArgs` before each
+`UnitR3EventHooks.OnUnitUnityVisualInterpolate` notification, APIShared avoids that
+allocation only for receivers whose handlers provably cannot retain
 or forward the arguments. Before the first unknown or retaining receiver actually runs,
 the notification is promoted to a fresh object. All subsequent receivers of that notification
 receive the same fresh object, preserving callback mutations and allowing it to be retained.
@@ -265,6 +265,19 @@ in that loop. No callback runs under an added lock. Nested hook calls and other 
 fresh arguments. A finally wrapper balances notification state even after an exception;
 there is no per-frame recovery callback. Unknown method contracts or existing patches of
 the audited dispatch methods decline the optimization and keep SE's original path.
+
+On Script Extender 2.15.0's pooled path, APIShared instead publishes one fresh copy per
+notification with active subscribers. Every observer in that notification sees the same
+copy. Retaining it preserves the `Chimp` reference and phase across later renders. The
+Extender still resets and returns its private instance and invokes its original game
+trampoline. This adds one event-argument allocation per delivered notification while the
+option is active. With the option off, subscribers must follow the Extender's callback-only
+lifetime and copy values that they need to retain.
+
+On 2026-12-02, with the 2.15.0 assemblies on x64 desktop .NET Framework, the compiled
+copy method allocated 32 additional bytes per call in three batches of 100,000 calls
+after warm-up. The control returned the same input without allocation. This measures
+the copy alone. Unity frame time and R3 delivery costs require separate measurement.
 
 ## Hunter event unit ids
 

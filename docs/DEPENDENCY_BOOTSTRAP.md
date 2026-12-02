@@ -1,28 +1,17 @@
-# Early dependency-index correction
+# Dependency bootstrap
 
-The transferred APIShared package passed the targeted Windows/Unity-Mono acceptance
-on 2026-10-17 with Script Extender 2.14.2: the active correction preserved three
-genuine control errors while resolving the eligible nested dependency. A second
-start with only the orphaned bootstrap installed no hooks and preserved all four
-original errors. Menu/startup and post-cleanup evidence were recorded for both runs.
-These results cover the tested binaries, not subsequent source changes or other
-platforms. Ordinary release readiness requirements still apply.
+The APIShared companion applies staged Workshop changes before BepInEx discovers
+plugins. It also exposes a process-lifetime callback for mods that explicitly
+register [early plugin activation observers](#early-plugin-activation-observers).
 
-## Purpose and compatibility
+Script Extender checks ordinary mod dependencies using its direct plugin roots.
+Publishers can [prepare opted-in nested packages as separate roots](WORKSHOP.md#preparing-nested-plugin-roots)
+to make those dependencies visible during the standard check. The previous index
+correction was tested with Script Extender 2.14.2 on 2026-10-17 and was removed
+for the 2.15-compatible layout.
 
-BepInEx discovers nested plugin DLLs before Script Extender checks its direct-child
-asset inventory. A selected nested plugin may therefore be reported as missing.
-APIShared's ordinary Awake runs too late to correct this check. The independent
-`APIShared.DependencyBootstrap.dll` companion supplies the earlier entry point.
-
-This pair-gated companion does not repair a failed initial Script Extender deployment of APIShared.
 The separate [Linux first-install patcher](WORKSHOP.md#linux-paths-and-first-install-repair)
 works without APIShared and has no dependency on this companion or its pair manifest.
-
-The dependency-index correction itself requires no consumer registration or changed dependency declaration. It only adds eligible missing providers to a separate local check dictionary. The optional early-plugin observer below shares the existing loader boundary independently of this SE correction.
-It never overwrites original entries, registers assets, reorders plugins or filters
-the original compatibility result. An unknown BepInEx binary or failed SE contract validation preserves
-the original check. Later successful plugin Awake is not guaranteed.
 
 ## Package and activation
 
@@ -38,11 +27,11 @@ Historical packages without the companion and pair manifest remain readable.
 A complete pair and an audited loader are required. The actual selected APIShared
 winner must match the runtime path, version and hash. The initially read manifest
 is hash-bound too. Ownership and the complete pair are rechecked at selection and
-immediately before publishing the local index. A failed check revokes correction
-without removing any published hook. Duplicate/renamed own
+before dispatching early callbacks. A failed check disables dispatch for the
+rejected pair. Duplicate/renamed own
 bootstraps and the known dependency diagnostic probe block hook installation.
 Unrelated patchers are not removed. Unknown or unreadable patcher metadata refuses
-this optional correction rather than guessing ownership.
+early callback dispatch.
 
 Create `BepInEx/config/APIShared.DependencyBootstrap.disabled` before starting to
 disable the companion. New Workshop installations wait until the companion is active
@@ -63,41 +52,28 @@ conflict stops the launch before it can load an incomplete installation. The
 `_APIShared/I/result.txt` file consumed by the APIShared plugin. Runtime type
 resolution, pair validation and hook preparation start at the synchronous BepInEx
 `Chainloader ready` message. Neither Initialize nor Start is called manually, and
-no BepInEx initialization flag is changed. Both transformed method copies are
-compiled and JIT-prepared before their hooks are installed, without executing them.
+no BepInEx initialization flag is changed. The patched Chainloader method is
+compiled and JIT-prepared before the observer is installed.
 
 The chain observer captures selected winners and known failures. If the selected
-APIShared pair is rejected, a published observer stays rooted but cannot install
-the corrective SE hook. All callbacks and diagnostics contain their own failures.
+APIShared pair is rejected, the observer stays rooted and reports that callbacks
+are unavailable. All callbacks and diagnostics contain their own failures.
 Only genuine warnings and errors are written to the normal BepInEx log, with
-millisecond timestamps. Successful startup, selected inventories, phase markers
-and compatibility-result dumps are silent. No separate trace file or optional
-verbose mode is provided. Internal package/index checks and exception containment
-remain active; desktop delegate generation never substitutes for Mono-JIT evidence.
+millisecond timestamps. Successful startup and selected inventories are silent. Internal package checks
+and callback exception containment remain active.
 
 ## Steam app dependencies
 
-The matching APIShared bootstrap and runtime pair enables the optional
-`SteamAppDependencies` field for normal loose asset mods and `.semod` files.
-Install the plugin under `BepInEx/plugins` and the companion under
-`BepInEx/patchers` from the same APIShared package. See the
-[client asset and C# examples](THIRD_PARTY_GUIDE.md#steam-game-dependencies).
+The APIShared runtime now owns Steam-gated registration. Prepare a neutral
+wrapper as described in [Steam game dependencies](THIRD_PARTY_GUIDE.md#steam-game-dependencies).
+The older bootstrap gate applied to directly discoverable asset packages.
+Migrate those packages to the wrapped layout and remove any direct copies.
 
-Before the Extender's plugin Awake, the bootstrap checks the active pair and
-the managed asset registration contract. The Extender still selects candidates,
-checks ordinary mod dependencies and performs its optional early Steam
-initialization. The gate runs at asset registration before the selected
-candidate contributes overrides, localizations or Lua. It closes a skipped
-package's resource handle. The in-memory registration hook lasts for the
-process, including Unity's startup cleanup.
-
-Look for `SteamAppDependencies` and the affected GUID under
-`APIShared.DependencyBootstrap` in the BepInEx log. The warning identifies
-whether Steam answered that access was missing, Steam was unavailable, or the
-manifest was invalid. Make Steam available and restart after resolving the
-cause. The gate does not initialize Steam on its own. An installation error
-for the hook means the Extender can still register the package through the stock
-path. A missing preloader cannot emit this error.
+Look for `SteamAppDependencies` and the payload GUID under `APIShared` in the
+BepInEx log. For a malformed wrapper or manifest, search for `Steam asset scan
+rejected` and the package directory. If Steam was unavailable, start Steam and
+restart the game. A direct legacy loose manifest can produce a warning that
+its declaration is inactive. The Extender can still load a direct legacy package.
 
 ## Development and manual removal
 
@@ -114,12 +90,12 @@ linked paths or a file occupying the directory are not treated as removal.
 If the directory exists, a missing runtime DLL or manifest still rejects activation
 with a diagnostic; the original loader and dependency check continue unchanged.
 A mixed/reinstalled partner must pass the complete pair and
-selected-winner checks on a fresh process before correction can activate.
+selected-winner checks on a fresh process before early callbacks can run.
 The user's accepted removal policy is to retain this inert file or remove it
 manually. No parallel deletion worker is required.
 
 Automatic update/unsubscribe cleanup and self-repair are intentionally absent.
-A sequential partial update leaves correction inactive; equal versions do not
+A sequential partial update disables early callback dispatch; equal versions do not
 guarantee that Script Extender will reinstall an incomplete package. Repair requires
 a complete verified package and a closed game. Do not deploy the new bootstrap
 alongside the active diagnostic probe for an acceptance run.
@@ -137,8 +113,8 @@ unsubscribe handler; the operator must review ownership before applying it.
 
 The standalone project is `bootstrap/APIShared.DependencyBootstrap.csproj`, outside
 `src` and its runtime compile glob. Within `bootstrap/src`, `EarlyEntry` owns Finish
-and the one-shot ready listener; `DependencyCorrection` owns provider evaluation,
-local index replacement and their permanent hook owner; `Package` owns the fixed
+and the one-shot ready listener; `DependencyCorrection/HookRuntime.cs` owns the
+BepInEx observer; `Package` owns the fixed
 pair contract and activation decisions; `Diagnostics` owns hashes and bounded trace output; `Workshop`
 (`bootstrap/src/Workshop/WorkshopInstallPass.cs`) owns the Workshop installation pass and its
 log source and compiles the linked `src/Workshop/Install/WorkshopSafeInstall.cs` from the
@@ -154,8 +130,8 @@ bootstrap source folders recursively and exclude generated build outputs.
 
 `tools/Validation/Test-DependencyBootstrap.ps1` compiles the actual bootstrap sources
 into an isolated desktop executable: early type boundaries, listener behavior,
-real DMD transformations, stack/control-flow preservation, negative contracts,
-inventory rules, original SE comparisons and partial-copy pair checks.
+the Chainloader transformation, stack/control-flow preservation, negative
+contracts and partial-copy pair checks.
 `Test-DependencyBootstrapPackage.ps1` exercises actual ZIP and manual-removal code
 against a local fixture that it removes after each run, on success and on failure;
 Core.Tests exercises the actual map validator.
@@ -163,12 +139,9 @@ No test invokes Chainloader.Start, installs runtime hooks, or starts Steam/the g
 The Workshop installation pass is covered by the installation-core tests listed under
 [Workshop internal implementation](WORKSHOP.md#interrupted-update-regression).
 
-The transferred assembly's Windows installation, active Unity-Mono startup and
-orphan behavior passed the targeted acceptance above. Interrupted-copy behavior
-is covered by offline pair tests; a real APIShared update is not thereby certified.
-Automatic bootstrap removal is optional housekeeping, not a prerequisite for dependency correction.
-Linux/Proton requires separate validation. Existing public consumer compatibility checks remain
-required; this feature does not grant broader filesystem rights to consumer mods.
+Prior Windows Unity-Mono acceptance covered the active and orphaned companion.
+Offline pair tests cover interrupted copies. Linux and Proton require separate
+validation.
 
 ## Probe evidence and transfer limits
 
@@ -177,8 +150,7 @@ on 2026-10-17, including both executable partners, pair binding and restart.
 Both subsequent original version checks reported the package current. The synthetic
 Workshop-list adapter and its trial settings are not part of APIShared.
 This evidence supports the transfer design; it does not certify these different
-assemblies, automatic removal or Steam/Proton deployment. APIShared's separate
-active/orphan startup acceptance is described above.
+assemblies, automatic removal or Steam/Proton deployment. The current companion has its own acceptance checks.
 
 Native helper DLLs in patcher packages are distinguished by their PE/CLR header
 before managed assembly metadata is inspected. Invalid/unreadable images and

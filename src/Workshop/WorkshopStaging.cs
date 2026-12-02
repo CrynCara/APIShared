@@ -44,11 +44,17 @@ namespace APIShared.Workshop
                 string versionBlock = WorkshopLocalState.StartupVersionBlock(package, plan.Previous, localVersion);
                 if (versionBlock != null) throw WorkshopDiagnostics.Blocked(versionBlock);
             }
-            InstallStaging.StageInstall(paths, plan.WorkshopId, plan.PackageId, roots, receipt, log, DroppedRoots(plan).ToList(), request,
-                expectedReceipt: plan.ReceiptHash);
+            var moves = WorkshopInstallation.NestedRoots(plan);
+            if (!moves.Select(move => move.SourceInfoHash + ":" + move.ParentEvidenceHash).SequenceEqual(plan.NestedRootEvidence))
+                throw WorkshopDiagnostics.Blocked("The existing plugin layout changed. Confirm a new installation plan.");
+            InstallStaging.StageInstall(paths, plan.WorkshopId, plan.PackageId, roots, receipt, log, DroppedRoots(plan).ToList(),
+                request && moves.Count == 0, expectedReceipt: plan.ReceiptHash, nestedRoots: moves);
             // Steam may have replaced the item meanwhile; the copies were verified against the
             // manifest, and a changed manifest withdraws the staged change again.
-            try { ValidateManifest(plan); }
+            try {
+                ValidateManifest(plan);
+                if (request && moves.Count != 0) InstallStaging.PublishBatch(paths, new[] { plan.WorkshopId });
+            }
             catch { InstallStaging.Withdraw(paths, plan.WorkshopId); throw; }
         }
 

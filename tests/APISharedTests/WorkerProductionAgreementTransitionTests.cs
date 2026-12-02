@@ -292,7 +292,7 @@ namespace APISharedTests
         private static void Complete() => active.Complete();
         private static void Send(int operation, ulong peer, string token) => active.Send(operation, peer, token);
         private static void PublishResult(string code, string diagnostic) => active.PublishResult(code, diagnostic);
-        private static NetworkSendResult Submit(MessageChannel<WorkerProductionAgreementPacket> unused, WorkerProductionAgreementPacket packet, ulong peer) => active.Submit(packet, peer);
+        private static NetworkSendResult Submit(StableMessageChannel<WorkerProductionAgreementPacket> unused, WorkerProductionAgreementPacket packet, ulong peer) => active.Submit(packet, peer);
         private static void UpdatePeerReadiness(string code, string diagnostic) { }
         private static void RefreshStatus() { }
         private static T Clone<T>(string name) where T : Delegate
@@ -322,7 +322,7 @@ namespace APISharedTests
                     else if (called.DeclaringType.FullName == "Platform_Multiplayer" && called.Name == "get_Instance") boundary = nameof(Platform);
                     else if (called.DeclaringType.FullName == "Steamworks.SteamUser" && called.Name == "GetSteamID") boundary = nameof(Local);
                     else if (called.DeclaringType.FullName == "Steamworks.SteamMatchmaking" && called.Name == "GetLobbyOwner") boundary = nameof(Host);
-                    else if (called.DeclaringType.FullName.StartsWith("APIShared.Networking.MessageChannel`1", StringComparison.Ordinal) && called.Name == "SendToSteamPeer") boundary = nameof(Submit);
+                    else if (called.DeclaringType.FullName.StartsWith("APIShared.Networking.StableMessageChannel`1", StringComparison.Ordinal) && called.Name == "SendToSteamPeer") boundary = nameof(Submit);
                     else if (called.DeclaringType.FullName == typeof(WorkerProductionModifiers).FullName && called.Name == "UpdatePeerReadiness") boundary = nameof(UpdatePeerReadiness);
                     else if (called.DeclaringType.FullName == "APIShared.Lobby.LobbyLaunchStatus" && called.Name == "RequestRefresh") boundary = nameof(RefreshStatus);
                     if (boundary == null) continue;

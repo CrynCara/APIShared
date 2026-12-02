@@ -4,7 +4,6 @@ using Steamworks;
 
 namespace APIShared.Steam
 {
-    // Shared with the early bootstrap, which runs before the APIShared plugin exists.
     internal static class SteamAppAccessQuery
     {
         internal static SteamAppAccess Get(uint appId)

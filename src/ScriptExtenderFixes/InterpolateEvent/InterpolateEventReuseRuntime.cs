@@ -34,8 +34,9 @@ namespace APIShared.ScriptExtenderFixes
             if (Interlocked.Exchange(ref attempted, 1) != 0) return;
             logger = log;
             bool enabled = config.Bind("ScriptExtenderFixes", "EnableInterpolateEventReuse", true,
-                "Avoid per-unit interpolate allocations for provably transient observers; retainable or unknown observers " +
-                "receive fresh arguments. Applies after restarting the game.").Value;
+                "Keep retained interpolate event arguments stable. On Extenders that allocate event arguments, " +
+                "reuse is limited to proven transient observers. On Extenders with pooling, publish a fresh payload. " +
+                "Applies after restarting the game.").Value;
             if (!enabled) { Write("disabled by startup configuration"); return; }
             try
             {
@@ -48,7 +49,16 @@ namespace APIShared.ScriptExtenderFixes
                     throw new MissingMethodException("ManagedHookManager.GameMap_InterpChimpHook signature differs from the audit");
                 if (Harmony.GetPatchInfo(target) != null)
                     throw new InvalidOperationException("Extender interpolate hook is already patched");
-                ValidateHookBody(PatchProcessor.GetOriginalInstructions(target));
+                var original = PatchProcessor.GetOriginalInstructions(target);
+                if (PooledInterpolateEventDelivery.UsesPooledArgs(original))
+                {
+                    PooledInterpolateEventDelivery.Validate(original);
+                    harmony.Patch(target, transpiler: new HarmonyMethod(typeof(InterpolateEventReuseRuntime), nameof(PooledTranspiler)));
+                    Write("installed: retainable notification copy for pooled Extender interpolate events");
+                    return;
+                }
+
+                ValidateHookBody(original);
                 ValidateGetters();
                 ValidateArgumentConstruction();
                 ValidateRaiseBody();
@@ -262,6 +272,10 @@ namespace APIShared.ScriptExtenderFixes
         // Harmony reruns this on every patch change of the Extender method; a failure keeps the original IL.
         private static IEnumerable<CodeInstruction> Transpiler(IEnumerable<CodeInstruction> instructions) =>
             Patching.SafeTranspiler.Run(APISharedPlugin.PluginGuid, "APIShared.InterpolateEventReuse", instructions, TranspileReuse, logger);
+
+        private static IEnumerable<CodeInstruction> PooledTranspiler(IEnumerable<CodeInstruction> instructions) =>
+            Patching.SafeTranspiler.Run(APISharedPlugin.PluginGuid, "APIShared.InterpolateEventCopy", instructions,
+                PooledInterpolateEventDelivery.Transpile, logger);
 
         private static IEnumerable<CodeInstruction> TranspileReuse(IEnumerable<CodeInstruction> instructions)
         {

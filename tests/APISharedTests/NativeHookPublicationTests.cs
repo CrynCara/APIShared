@@ -486,6 +486,7 @@ public sealed class NativeHookPublicationTests
 
             var owners = new (string Type, string Method)[]
             {
+                ("APIShared.Buildings.AiBuildingAccessNativeRuntime", "Initialize"),
                 ("APIShared.Economy.AiMarketSellNativeRuntime", "Install"),
                 ("APIShared.Economy.WorkerProductionBonusNativeRuntime", "Install"),
                 ("APIShared.Economy.WorkerProductionOutputNativeRuntime", "Install"),
@@ -512,6 +513,7 @@ public sealed class NativeHookPublicationTests
     {
         string[] owners =
         {
+            "APIShared.Buildings.AiBuildingAccessNativeRuntime",
             "APIShared.Economy.MarketPriceNativeRuntime",
             "APIShared.Economy.AiMarketSellNativeRuntime",
             "APIShared.NativeInlineStubGroup",

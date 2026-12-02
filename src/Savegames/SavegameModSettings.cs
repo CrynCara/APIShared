@@ -365,6 +365,11 @@ namespace APIShared
             preparedTransferred = true;
         }
 
+        internal static void ClearRejectedNativeLoadRecord()
+        {
+            lock (Sync) loaded = null;
+        }
+
         internal static void FinishLoad()
         {
             using (Savegames.MultiplayerSavePreparation.State.DeferNotifications())

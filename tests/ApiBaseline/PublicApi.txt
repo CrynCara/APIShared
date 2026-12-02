@@ -408,6 +408,12 @@ APIShared.BuildingRepairQuote | public int Panel { get; }
 APIShared.BuildingRepairQuote | public int Pitch { get; }
 APIShared.BuildingRepairQuote | public int Stone { get; }
 APIShared.BuildingRepairQuote | public int Wood { get; }
+APIShared.Buildings.AiBuildingAccessExemptionHandle | public sealed class APIShared.Buildings.AiBuildingAccessExemptionHandle
+APIShared.Buildings.AiBuildingAccessExemptionHandle | public bool TrySetTypes(System.Collections.Generic.IReadOnlyCollection<SHCDESE.Interop.eStructs> types, out string reason)
+APIShared.Buildings.AiBuildingAccessExemptions | public static class APIShared.Buildings.AiBuildingAccessExemptions
+APIShared.Buildings.AiBuildingAccessExemptions | public static bool IsAvailable { get; }
+APIShared.Buildings.AiBuildingAccessExemptions | public static bool TryRegister(string ownerGuid, string registrationId, out APIShared.Buildings.AiBuildingAccessExemptionHandle handle, out string reason)
+APIShared.Buildings.AiBuildingAccessExemptions | public static string UnavailableReason { get; }
 APIShared.Buildings.BuildMenuAvailability | public static class APIShared.Buildings.BuildMenuAvailability
 APIShared.Buildings.BuildMenuAvailability | public const int MaximumMapper = 511
 APIShared.Buildings.BuildMenuAvailability | public static bool IsAvailable { get; }
@@ -448,8 +454,24 @@ APIShared.Buildings.BuildingActions | public static bool TryExecute(APIShared.Bu
 APIShared.Buildings.BuildingActions | public static bool TryGetActionByKey(int key, out string ownerGuid, out string actionId)
 APIShared.Buildings.BuildingActions | public static bool TryRegister(APIShared.Buildings.BuildingActionOptions options, out string reason)
 APIShared.Buildings.BuildingActions | public static int GetActionKey(string ownerGuid, string actionId)
+APIShared.Buildings.BuildingAdjacencySnapshot | public struct APIShared.Buildings.BuildingAdjacencySnapshot
+APIShared.Buildings.BuildingAdjacencySnapshot | public SHCDESE.Interop.eStructs Building { get; }
+APIShared.Buildings.BuildingAdjacencySnapshot | public bool SkipOriginalFunction { get; }
+APIShared.Buildings.BuildingAdjacencySnapshot | public int PlayerId { get; }
+APIShared.Buildings.BuildingAdjacencySnapshot | public int PotentialRange { get; }
+APIShared.Buildings.BuildingAdjacencySnapshot | public int TileX { get; }
+APIShared.Buildings.BuildingAdjacencySnapshot | public int TileY { get; }
 APIShared.Buildings.BuildingGeometry | public static class APIShared.Buildings.BuildingGeometry
 APIShared.Buildings.BuildingGeometry | public static bool TryGetSquareFootprintCenter(int beginX, int beginY, int gridSize, out int centerX, out int centerY)
+APIShared.Buildings.BuildingPlacementSnapshot | public struct APIShared.Buildings.BuildingPlacementSnapshot
+APIShared.Buildings.BuildingPlacementSnapshot | public SHCDESE.Interop.eMappers Mappers { get; }
+APIShared.Buildings.BuildingPlacementSnapshot | public bool CustomValidationRules { get; }
+APIShared.Buildings.BuildingPlacementSnapshot | public bool ForceBlockPlacementState { get; }
+APIShared.Buildings.BuildingPlacementSnapshot | public byte Unknown2 { get; }
+APIShared.Buildings.BuildingPlacementSnapshot | public int PlayerId { get; }
+APIShared.Buildings.BuildingPlacementSnapshot | public int TileX { get; }
+APIShared.Buildings.BuildingPlacementSnapshot | public int TileY { get; }
+APIShared.Buildings.BuildingPlacementSnapshot | public int Unknown1 { get; }
 APIShared.Buildings.BuildingStateRegistration | public sealed class APIShared.Buildings.BuildingStateRegistration
 APIShared.Buildings.BuildingStateRegistration | public .ctor(string ownerGuid, string registrationId, string saveDataIdentifier, System.Collections.Generic.IEnumerable<SHCDESE.Interop.eStructs> buildingTypes, System.Collections.Generic.IEnumerable<APIShared.Buildings.BuildingStateValue> values)
 APIShared.Buildings.BuildingStateRegistration | public System.Collections.Generic.IReadOnlyList<APIShared.Buildings.BuildingStateValue> Values { get; }
@@ -486,6 +508,11 @@ APIShared.Buildings.BuildingStateValueAccess | OwnerRequest = 0
 APIShared.Buildings.BuildingStateValueAccess | Simulation = 1
 APIShared.Buildings.BuildingStates | public static class APIShared.Buildings.BuildingStates
 APIShared.Buildings.BuildingStates | public static bool TryRegister(APIShared.Buildings.BuildingStateRegistration registration, out APIShared.Buildings.BuildingStateTable table, out string reason)
+APIShared.Buildings.ConstructionCostModifierHandle | public sealed class APIShared.Buildings.ConstructionCostModifierHandle
+APIShared.Buildings.ConstructionCostModifierHandle | public bool TrySetCosts(System.Collections.Generic.IReadOnlyDictionary<APIShared.Buildings.ConstructionCostTarget, System.Collections.Generic.IReadOnlyDictionary<SHCDESE.Interop.eGoods, int>> costs, out string reason)
+APIShared.Buildings.ConstructionCostModifierHandle | public bool TrySetEnabled(bool enabled, out string reason)
+APIShared.Buildings.ConstructionCostModifiers | public static class APIShared.Buildings.ConstructionCostModifiers
+APIShared.Buildings.ConstructionCostModifiers | public static bool TryRegister(string ownerGuid, string registrationId, out APIShared.Buildings.ConstructionCostModifierHandle handle, out string reason, int order = 0)
 APIShared.Buildings.ConstructionCostTarget | public struct APIShared.Buildings.ConstructionCostTarget : System.IEquatable<APIShared.Buildings.ConstructionCostTarget>
 APIShared.Buildings.ConstructionCostTarget | public APIShared.Buildings.ConstructionCostTargetKind Kind { get; }
 APIShared.Buildings.ConstructionCostTarget | public SHCDESE.Interop.eMappers Mapper { get; }
@@ -519,6 +546,7 @@ APIShared.Buildings.ConstructionCostValues | public int Wood { get; }
 APIShared.Buildings.ConstructionCostValues | public override bool Equals(object obj)
 APIShared.Buildings.ConstructionCostValues | public override int GetHashCode()
 APIShared.Buildings.ConstructionCosts | public static class APIShared.Buildings.ConstructionCosts
+APIShared.Buildings.ConstructionCosts | public static bool CanSetCurrent(APIShared.Buildings.ConstructionCostTarget target)
 APIShared.Buildings.ConstructionCosts | public static bool IsAvailable { get; }
 APIShared.Buildings.ConstructionCosts | public static bool TryGetCurrent(APIShared.Buildings.ConstructionCostTarget target, out APIShared.Buildings.ConstructionCostValues values, out string reason)
 APIShared.Buildings.ConstructionCosts | public static bool TryGetDefault(APIShared.Buildings.ConstructionCostTarget target, out APIShared.Buildings.ConstructionCostValues values, out string reason)
@@ -595,6 +623,10 @@ APIShared.Buildings.HumanConstructionCostRegistration | public void SetCosts(API
 APIShared.Buildings.HumanConstructionCosts | public static class APIShared.Buildings.HumanConstructionCosts
 APIShared.Buildings.HumanConstructionCosts | public static bool TryGetEffectiveCosts(APIShared.Buildings.ConstructionCostTarget target, int playerId, out System.Collections.Generic.IReadOnlyDictionary<SHCDESE.Interop.eGoods, int> values)
 APIShared.Buildings.HumanConstructionCosts | public static bool TryRegister(string ownerGuid, string registrationId, string saveDataIdentifier, out APIShared.Buildings.HumanConstructionCostRegistration registration, out string reason)
+APIShared.Buildings.PlacementValidation | public static class APIShared.Buildings.PlacementValidation
+APIShared.Buildings.PlacementValidation | public static bool TryGetActivePlacement(out APIShared.Buildings.BuildingPlacementSnapshot snapshot)
+APIShared.Buildings.PlacementValidation | public static bool TryGetAdjacency(SHCDESE.EventAPI.Buildings.IsGameBuildingAdjacentToOtherEventArgs post, out APIShared.Buildings.BuildingAdjacencySnapshot snapshot)
+APIShared.Buildings.PlacementValidation | public static bool TryGetPlacement(SHCDESE.EventAPI.Buildings.BuildingPlacementValidationEventArgs post, out APIShared.Buildings.BuildingPlacementSnapshot snapshot)
 APIShared.Buildings.QuarryPilePlacement | public static class APIShared.Buildings.QuarryPilePlacement
 APIShared.Buildings.QuarryPilePlacement | public static bool InitialSearchAvailable { get; }
 APIShared.Buildings.QuarryPilePlacement | public static bool RelocationAvailable { get; }
@@ -2919,8 +2951,13 @@ APIShared.Networking.ModNetworkClient | public sealed class APIShared.Networking
 APIShared.Networking.ModNetworkClient | public APIShared.Networking.AuthenticatedChoreChannel<T> RegisterAuthenticatedChore<T>(string registrationId, System.Action<APIShared.Networking.AuthenticatedChoreMessage<T>> execute, APIShared.Networking.AuthenticatedChoreChannelOptions<T> options = null) where T : class
 APIShared.Networking.ModNetworkClient | public APIShared.Networking.ChoreChannel<T> RegisterChore<T>(string registrationId, System.Action<T> execute, APIShared.Networking.ChoreChannelOptions<T> options = null) where T : class
 APIShared.Networking.ModNetworkClient | public APIShared.Networking.MessageChannel<T> RegisterMessage<T>(string registrationId, System.Action<APIShared.Networking.NetworkMessage<T>> receive, APIShared.Networking.MessageChannelOptions<T> options = null) where T : class
+APIShared.Networking.ModNetworkClient | public APIShared.Networking.StableAuthenticatedChoreChannel<T> RegisterStableAuthenticatedChore<T>(string registrationId, ushort protocolVersion, System.Action<APIShared.Networking.AuthenticatedChoreMessage<T>> execute, APIShared.Networking.AuthenticatedChoreChannelOptions<T> options = null) where T : class
+APIShared.Networking.ModNetworkClient | public APIShared.Networking.StableChoreChannel<T> RegisterStableChore<T>(string registrationId, ushort protocolVersion, System.Action<T> execute, APIShared.Networking.ChoreChannelOptions<T> options = null) where T : class
+APIShared.Networking.ModNetworkClient | public APIShared.Networking.StableMessageChannel<T> RegisterStableMessage<T>(string registrationId, ushort protocolVersion, System.Action<APIShared.Networking.NetworkMessage<T>> receive, APIShared.Networking.MessageChannelOptions<T> options = null) where T : class
 APIShared.Networking.ModNetworkClient | public bool TryPostPresentation(System.Action presentation)
+APIShared.Networking.ModNetworkClient | public int DrainParkedStableMessages()
 APIShared.Networking.ModNetworkClient | public string OwnerGuid { get; }
+APIShared.Networking.ModNetworkClient | public void ReservePacketTypes(params System.Type[] packetTypes)
 APIShared.Networking.NativeReadinessProof | public sealed class APIShared.Networking.NativeReadinessProof
 APIShared.Networking.NativeReadinessProof | public .ctor()
 APIShared.Networking.NativeReadinessProof | public APIShared.Networking.NativeReadinessState Evaluate()
@@ -2954,6 +2991,19 @@ APIShared.Networking.NetworkSendStatus | Submitted = 0
 APIShared.Networking.NetworkSendStatus | TooLarge = 4
 APIShared.Networking.NetworkSendStatus | TransportFailed = 6
 APIShared.Networking.NetworkSendStatus | Unavailable = 1
+APIShared.Networking.StableAuthenticatedChoreChannel<T> | public sealed class APIShared.Networking.StableAuthenticatedChoreChannel<T> where T : class
+APIShared.Networking.StableAuthenticatedChoreChannel<T> | public APIShared.Networking.NetworkSendResult Send(T packet)
+APIShared.Networking.StableAuthenticatedChoreChannel<T> | public bool IsAvailable { get; }
+APIShared.Networking.StableAuthenticatedChoreChannel<T> | public int MaximumBodyBytes { get; }
+APIShared.Networking.StableChoreChannel<T> | public sealed class APIShared.Networking.StableChoreChannel<T> where T : class
+APIShared.Networking.StableChoreChannel<T> | public APIShared.Networking.NetworkSendResult Send(T packet)
+APIShared.Networking.StableChoreChannel<T> | public bool IsAvailable { get; }
+APIShared.Networking.StableChoreChannel<T> | public int MaximumBodyBytes { get; }
+APIShared.Networking.StableMessageChannel<T> | public sealed class APIShared.Networking.StableMessageChannel<T> where T : class
+APIShared.Networking.StableMessageChannel<T> | public APIShared.Networking.NetworkSendResult SendToGame(T packet, bool instantMessage = false)
+APIShared.Networking.StableMessageChannel<T> | public APIShared.Networking.NetworkSendResult SendToLobby(T packet)
+APIShared.Networking.StableMessageChannel<T> | public APIShared.Networking.NetworkSendResult SendToPlayer(T packet, int playerId)
+APIShared.Networking.StableMessageChannel<T> | public APIShared.Networking.NetworkSendResult SendToSteamPeer(T packet, ulong steamId)
 APIShared.ObserverCommandException | public delegate bool APIShared.ObserverCommandException(APIShared.ObserverCommandRequest request)
 APIShared.ObserverCommandExceptions | public static class APIShared.ObserverCommandExceptions
 APIShared.ObserverCommandExceptions | public static bool IsAllowed(APIShared.ObserverCommandRequest request)
@@ -4126,11 +4176,16 @@ APIShared.Statistics.EngineReadbacks | public static bool TryRegister(string own
 APIShared.Statistics.LordStatisticCatalog | public sealed class APIShared.Statistics.LordStatisticCatalog
 APIShared.Statistics.LordStatisticCatalog | public System.Collections.Generic.IReadOnlyList<APIShared.Statistics.LordStatisticColumn> Columns { get; }
 APIShared.Statistics.LordStatisticCatalog | public long Revision { get; }
+APIShared.Statistics.LordStatisticCell | public struct APIShared.Statistics.LordStatisticCell
+APIShared.Statistics.LordStatisticCell | public decimal? DisplayValue { get; }
+APIShared.Statistics.LordStatisticCell | public decimal? SortValue { get; }
 APIShared.Statistics.LordStatisticColumn | public sealed class APIShared.Statistics.LordStatisticColumn
 APIShared.Statistics.LordStatisticColumn | public APIShared.Statistics.LordStatisticTheme Theme { get; }
 APIShared.Statistics.LordStatisticColumn | public Noesis.ImageSource GetIcon()
+APIShared.Statistics.LordStatisticColumn | public System.Collections.Generic.IReadOnlyDictionary<int, APIShared.Statistics.LordStatisticCell> ReadForView(long sessionId, System.Collections.Generic.IEnumerable<APIShared.Statistics.LordStatisticView> candidates)
 APIShared.Statistics.LordStatisticColumn | public System.Collections.Generic.IReadOnlyDictionary<int, decimal?> Read(long sessionId, System.Collections.Generic.IEnumerable<int> authorizedPlayerIds)
 APIShared.Statistics.LordStatisticColumn | public bool IsActive { get; }
+APIShared.Statistics.LordStatisticColumn | public long Revision { get; }
 APIShared.Statistics.LordStatisticColumn | public string Format(decimal value)
 APIShared.Statistics.LordStatisticColumn | public string GetName()
 APIShared.Statistics.LordStatisticColumn | public string GetTooltip()
@@ -4140,12 +4195,15 @@ APIShared.Statistics.LordStatisticColumn | public void RefreshMetadata()
 APIShared.Statistics.LordStatisticColumn | public void SetActive(bool active)
 APIShared.Statistics.LordStatisticColumnDefinition | public sealed class APIShared.Statistics.LordStatisticColumnDefinition
 APIShared.Statistics.LordStatisticColumnDefinition | public .ctor(string columnId, System.Func<string> name, System.Func<string> tooltip, System.Func<Noesis.ImageSource> icon, System.Func<APIShared.Statistics.LordStatisticRequest, System.Collections.Generic.IReadOnlyDictionary<int, decimal?>> values, APIShared.Statistics.LordStatisticTheme theme = (APIShared.Statistics.LordStatisticTheme)0, System.Func<decimal, string> format = null)
+APIShared.Statistics.LordStatisticColumnDefinition | public .ctor(string columnId, System.Func<string> name, System.Func<string> tooltip, System.Func<Noesis.ImageSource> icon, System.Func<APIShared.Statistics.LordStatisticRequest, System.Collections.Generic.IReadOnlyDictionary<int, decimal?>> values, APIShared.Statistics.LordStatisticTheme theme, System.Func<decimal, string> format, System.Func<APIShared.Statistics.LordStatisticView, bool> canShowValue, bool sortHiddenValues)
 APIShared.Statistics.LordStatisticColumnDefinition | public APIShared.Statistics.LordStatisticTheme Theme { get; }
 APIShared.Statistics.LordStatisticColumnDefinition | public System.Func<APIShared.Statistics.LordStatisticRequest, System.Collections.Generic.IReadOnlyDictionary<int, decimal?>> Values { get; }
+APIShared.Statistics.LordStatisticColumnDefinition | public System.Func<APIShared.Statistics.LordStatisticView, bool> CanShowValue { get; }
 APIShared.Statistics.LordStatisticColumnDefinition | public System.Func<Noesis.ImageSource> Icon { get; }
 APIShared.Statistics.LordStatisticColumnDefinition | public System.Func<decimal, string> Format { get; }
 APIShared.Statistics.LordStatisticColumnDefinition | public System.Func<string> Name { get; }
 APIShared.Statistics.LordStatisticColumnDefinition | public System.Func<string> Tooltip { get; }
+APIShared.Statistics.LordStatisticColumnDefinition | public bool SortHiddenValues { get; }
 APIShared.Statistics.LordStatisticColumnDefinition | public string ColumnId { get; }
 APIShared.Statistics.LordStatisticRequest | public sealed class APIShared.Statistics.LordStatisticRequest
 APIShared.Statistics.LordStatisticRequest | public System.Collections.Generic.IReadOnlyList<int> PlayerIds { get; }
@@ -4155,6 +4213,19 @@ APIShared.Statistics.LordStatisticTheme | Economy = 1
 APIShared.Statistics.LordStatisticTheme | Military = 2
 APIShared.Statistics.LordStatisticTheme | OtherMods = 0
 APIShared.Statistics.LordStatisticTheme | PopulationMood = 3
+APIShared.Statistics.LordStatisticView | public struct APIShared.Statistics.LordStatisticView
+APIShared.Statistics.LordStatisticView | public .ctor(long sessionId, int viewerPlayerId, int playerId, APIShared.GameModes.GameModeKind mode, bool isRealMultiplayer, bool isSpectator, bool isEliminated, bool isAlly, bool hasEnemyDetailsPermission)
+APIShared.Statistics.LordStatisticView | public APIShared.GameModes.GameModeKind Mode { get; }
+APIShared.Statistics.LordStatisticView | public bool CanShowDetails { get; }
+APIShared.Statistics.LordStatisticView | public bool HasEnemyDetailsPermission { get; }
+APIShared.Statistics.LordStatisticView | public bool IsAlly { get; }
+APIShared.Statistics.LordStatisticView | public bool IsEliminated { get; }
+APIShared.Statistics.LordStatisticView | public bool IsOwn { get; }
+APIShared.Statistics.LordStatisticView | public bool IsRealMultiplayer { get; }
+APIShared.Statistics.LordStatisticView | public bool IsSpectator { get; }
+APIShared.Statistics.LordStatisticView | public int PlayerId { get; }
+APIShared.Statistics.LordStatisticView | public int ViewerPlayerId { get; }
+APIShared.Statistics.LordStatisticView | public long SessionId { get; }
 APIShared.Statistics.LordStatistics | public static class APIShared.Statistics.LordStatistics
 APIShared.Statistics.LordStatistics | public static APIShared.Statistics.LordStatisticCatalog GetCatalog()
 APIShared.Statistics.LordStatistics | public static bool TryRegister(string ownerGuid, APIShared.Statistics.LordStatisticColumnDefinition definition, out APIShared.Statistics.LordStatisticColumn column, out string reason)
@@ -4387,6 +4458,11 @@ APIShared.Units.AiMilitary.AiMilitaryRole | SiegeShock = 16
 APIShared.Units.AiMilitary.AiMilitaryRole | SiegeStorm = 14
 APIShared.Units.AiMilitary.AiMilitaryRole | SiegeTunnelers = 13
 APIShared.Units.AiMilitary.AiMilitaryRole | SiegeWall = 18
+APIShared.Units.AiMilitary.AiRaidAdmission | public static class APIShared.Units.AiMilitary.AiRaidAdmission
+APIShared.Units.AiMilitary.AiRaidAdmission | public static bool TryRegister(string ownerGuid, string registrationId, SHCDESE.Interop.eChimps unitType, APIShared.Units.AiMilitary.AiRaidProfile profile, System.Func<bool> isEnabled, out string reason)
+APIShared.Units.AiMilitary.AiRaidAdmission | public static bool TryUnregister(string ownerGuid, string registrationId)
+APIShared.Units.AiMilitary.AiRaidProfile | public enum APIShared.Units.AiMilitary.AiRaidProfile : int
+APIShared.Units.AiMilitary.AiRaidProfile | Melee = 1
 APIShared.Units.AiMilitary.AiRecruitmentMode | public enum APIShared.Units.AiMilitary.AiRecruitmentMode : int
 APIShared.Units.AiMilitary.AiRecruitmentMode | Additional = 1
 APIShared.Units.AiMilitary.AiRecruitmentMode | Regular = 0
@@ -4417,6 +4493,24 @@ APIShared.Units.AiMilitary.IAiMilitaryCapability | public bool TryDeclareMapAssi
 APIShared.Units.AiMilitary.IAiMilitaryCapability | public bool TryGetState(APIShared.Units.AiMilitary.AiUnitRef unit, out APIShared.Units.AiMilitary.AiMilitaryAssignmentResult state)
 APIShared.Units.AiMilitary.IAiMilitarySpawnScope | public interface APIShared.Units.AiMilitary.IAiMilitarySpawnScope : System.IDisposable
 APIShared.Units.AiMilitary.IAiMilitarySpawnScope | public System.Collections.Generic.IReadOnlyList<APIShared.Units.AiMilitary.AiMilitaryAssignmentResult> Complete()
+APIShared.Units.AiMilitary.MeleeAttackPointEvents | public static class APIShared.Units.AiMilitary.MeleeAttackPointEvents
+APIShared.Units.AiMilitary.MeleeAttackPointEvents | public static bool TryRegister(string ownerGuid, string registrationId, System.Func<int, bool> wantsGroup, System.Action<APIShared.Units.AiMilitary.MeleeAttackPointObservation> observed, out string reason)
+APIShared.Units.AiMilitary.MeleeAttackPointObservation | public sealed class APIShared.Units.AiMilitary.MeleeAttackPointObservation
+APIShared.Units.AiMilitary.MeleeAttackPointObservation | public APIShared.Units.AiMilitary.MeleeAttackPointResult Result { get; }
+APIShared.Units.AiMilitary.MeleeAttackPointObservation | public SHCDESE.Interop.Enums.TribeAICommand Command { get; }
+APIShared.Units.AiMilitary.MeleeAttackPointObservation | public int BuildingId { get; }
+APIShared.Units.AiMilitary.MeleeAttackPointObservation | public int TribeId { get; }
+APIShared.Units.AiMilitary.MeleeAttackPointObservation | public int? ChoreCommandId { get; }
+APIShared.Units.AiMilitary.MeleeAttackPointObservation | public int? ChoreScheduledTick { get; }
+APIShared.Units.AiMilitary.MeleeAttackPointObservation | public int? ChoreSender { get; }
+APIShared.Units.AiMilitary.MeleeAttackPointObservation | public long InvocationId { get; }
+APIShared.Units.AiMilitary.MeleeAttackPointObservation | public long SessionId { get; }
+APIShared.Units.AiMilitary.MeleeAttackPointObservation | public uint BuildingGlobalId { get; }
+APIShared.Units.AiMilitary.MeleeAttackPointObservation | public uint TribeGlobalId { get; }
+APIShared.Units.AiMilitary.MeleeAttackPointResult | public enum APIShared.Units.AiMilitary.MeleeAttackPointResult : int
+APIShared.Units.AiMilitary.MeleeAttackPointResult | AttackPoint = 2
+APIShared.Units.AiMilitary.MeleeAttackPointResult | NoAttackPoint = 1
+APIShared.Units.AiMilitary.MeleeAttackPointResult | Unknown = 0
 APIShared.Units.AttackTargetCondition | public enum APIShared.Units.AttackTargetCondition : int
 APIShared.Units.AttackTargetCondition | Always = 0
 APIShared.Units.AttackTargetCondition | WhilePeaceTimeActive = 1

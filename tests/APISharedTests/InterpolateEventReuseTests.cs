@@ -6,7 +6,10 @@ using SHCDESE.EventAPI.Units;
 using SHCDESE.ManagedHooks;
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using System.Reflection;
+using System.Reflection.Emit;
+using System.Runtime.Serialization;
 using System.Threading;
 using System.Threading.Tasks;
 using System.Collections.Concurrent;
@@ -76,7 +79,27 @@ public sealed class InterpolateEventReuseTests
             BindingFlags.Instance | BindingFlags.NonPublic | BindingFlags.Public, null,
             new[] { typeof(GameMap), typeof(Chimp), typeof(bool) }, null);
         Assert.IsNotNull(hook);
-        InterpolateEventReuseRuntime.ValidateHookBody(PatchProcessor.GetOriginalInstructions(hook));
+        var original = PatchProcessor.GetOriginalInstructions(hook);
+        if (PooledInterpolateEventDelivery.UsesPooledArgs(original))
+        {
+            var edited = PooledInterpolateEventDelivery.Transpile(original).ToList();
+            var copy = typeof(PooledInterpolateEventDelivery).GetMethod(nameof(PooledInterpolateEventDelivery.CopyPayload),
+                BindingFlags.Static | BindingFlags.NonPublic);
+            int call = edited.FindIndex(instruction => instruction.Calls(copy));
+            Assert.IsTrue(call >= 0);
+            Assert.AreEqual("Raise", ((MethodInfo)edited[call + 1].operand).Name);
+            Assert.AreEqual(original.Count + 1, edited.Count);
+            CollectionAssert.AreEqual(original.Select(instruction => instruction.opcode).ToArray(),
+                edited.Where(instruction => !instruction.Calls(copy)).Select(instruction => instruction.opcode).ToArray(),
+                "Only the notification payload should change. The Extender still owns reset, finally and trampoline.");
+
+            var changed = PatchProcessor.GetOriginalInstructions(hook);
+            changed.Single(instruction => instruction.opcode == OpCodes.Ldnull).opcode = OpCodes.Ldarg_2;
+            Assert.ThrowsExactly<InvalidOperationException>(() => PooledInterpolateEventDelivery.Transpile(changed));
+            return;
+        }
+
+        InterpolateEventReuseRuntime.ValidateHookBody(original);
         InterpolateEventReuseRuntime.ValidateGetters();
         InterpolateEventReuseRuntime.ValidateArgumentConstruction();
         InterpolateEventReuseRuntime.ValidateRaiseBody();
@@ -87,6 +110,37 @@ public sealed class InterpolateEventReuseTests
             .GetMethod("OnUnitUnityVisualInterpolate", BindingFlags.NonPublic | BindingFlags.Static);
         Assert.IsTrue(TransientHandlerAnalysis.IsTransient(afterImages, typeof(UnitUnityVisualInterpolateEventArgs),
             InterpolateEventReuseRuntime.IsAllowedGetter), "The Extender's own after-image subscriber must keep reuse possible");
+    }
+
+    [TestMethod]
+    public void PooledPublisherRetainsAnIndependentPayloadWithOneSharedValuePerNotification()
+    {
+        var hook = new R3EventHook<UnitUnityVisualInterpolateEventArgs>();
+        MethodInfo raise = hook.GetType().GetMethod("Raise", BindingFlags.NonPublic | BindingFlags.Instance);
+        var firstChimp = (Chimp)FormatterServices.GetUninitializedObject(typeof(Chimp));
+        var secondChimp = (Chimp)FormatterServices.GetUninitializedObject(typeof(Chimp));
+        var source = new UnitUnityVisualInterpolateEventArgs(EventHookPhase.Pre, firstChimp);
+        var retainedNotifications = new List<UnitUnityVisualInterpolateEventArgs>();
+        var observedNotifications = new List<UnitUnityVisualInterpolateEventArgs>();
+        var observedSkip = new List<bool>();
+        void Publish() => raise.Invoke(hook, new object[] { PooledInterpolateEventDelivery.CopyPayload(source) });
+        using (hook.Observable.Subscribe(args => { retainedNotifications.Add(args); args.SkipOriginalFunction = true; }))
+        using (hook.Observable.Subscribe(args => { observedNotifications.Add(args); observedSkip.Add(args.SkipOriginalFunction); }))
+        {
+            Publish();
+            Assert.IsFalse(source.SkipOriginalFunction);
+            source.Chimp = secondChimp;
+            Publish();
+            source.Chimp = null;
+        }
+
+        Assert.AreEqual(2, retainedNotifications.Count);
+        CollectionAssert.AreEqual(retainedNotifications, observedNotifications);
+        CollectionAssert.AreEqual(new[] { true, true }, observedSkip);
+        Assert.AreNotSame(retainedNotifications[0], retainedNotifications[1]);
+        Assert.AreSame(firstChimp, retainedNotifications[0].Chimp);
+        Assert.AreSame(secondChimp, retainedNotifications[1].Chimp);
+        Assert.AreEqual(EventHookPhase.Pre, retainedNotifications[0].Phase);
     }
 
     private static void TransientSubscriber(UnitUnityVisualInterpolateEventArgs args) => sink = args?.Chimp;

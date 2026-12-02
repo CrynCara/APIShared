@@ -21,6 +21,7 @@ internal static class Program
         APIShared.Economy.WorkerProductionAgreement.Waiting=APIShared.Economy.WorkerProductionAgreement.Blocked=false;
         APIShared.Economy.WorkerProductionAgreement.Checks=0;
         Boundary.MainThread = Boundary.Prepare = Boundary.SendOk = true; Boundary.SaveVeto = Boundary.SaveGuardWaiting = false; Boundary.Local = client ? 2002UL : 2001UL; Boundary.Host = 2001;
+        Boundary.MapRouteState = APIShared.Lobby.LobbyLaunchGuardState.Ready;
         Boundary.MapStarts = Boundary.SaveStarts = Boundary.Captures = Boundary.Popups = Boundary.StartWithdrawals = 0;Boundary.LookupHeader=null;
         Boundary.SaveExchangeChecks = 0;
         Boundary.Settings = "host-settings"; Boundary.Records = Boundary.SaveRecords = Array.Empty<SavegameRecordDigest>(); Boundary.DuringCapture = Boundary.DuringPrepare = null;
@@ -363,6 +364,20 @@ internal static class Program
         Check(ValidateMapStart(), "host native start requires current context and same file");
         Mp.activeLobby.Aiv = "changed AIV";
         Check(!ValidateMapStart(), "AIV selection changing after release revokes start");
+
+        Reset(); Start(); request = RequestPacket;
+        Boundary.MapRouteState = APIShared.Lobby.LobbyLaunchGuardState.Waiting;
+        Receive(Reply(request));
+        Check(Boundary.MapStarts == 0, "map acknowledgements cannot release GO while packet routes are pending");
+        Boundary.MapRouteState = APIShared.Lobby.LobbyLaunchGuardState.Ready;
+        Tick(); Tick();
+        Check(Boundary.MapStarts == 1, "confirmed packet routes release the already prepared map exactly once");
+
+        Reset(); Start(); request = RequestPacket;
+        Boundary.MapRouteState = APIShared.Lobby.LobbyLaunchGuardState.Rejected;
+        Receive(Reply(request));
+        Check(Boundary.MapStarts == 0 && Boundary.Logs.Any(text => text.Contains("fixture packet route agreement")),
+            "a packet route mismatch blocks GO and reports the reason");
 
         Reset(); Start(); request = RequestPacket;
         var different = Reply(request); different.Records = new[] { Present(1) }; Receive(different);
@@ -742,6 +757,59 @@ internal static class Program
         catch (InvalidOperationException) { waitingRejected = true; }
         Check(waitingRejected && !SavegameLoadCoordinator.IsLoadingMultiplayerSave && Boundary.Broadcast.Count == 1,
             "Loss of a simulation decision after release fails closed at the native boundary");
+
+        Reset(); StageLateSaveFile(); Save();
+        var lateSave = Boundary.Sent.OfType<SavegameLoadPacket>().Single(packet => packet.Operation == 0);
+        var lateSaveReply = Reply(lateSave);
+        lateSaveReply.Time = lateSave.Time;
+        Boundary.Receive(lateSaveReply, 2002);
+        Check(Boundary.SaveStarts == 1 && MultiplayerSavePreparation.Current?.Phase == MultiplayerSavePreparationPhase.Released,
+            "fixture released the prepared native save after agreement");
+        SavegameLoadCoordinator.ValidateStart(Boundary.Path, true);
+        SavegameLoadCoordinator.RejectNativeAdmission(Guid.NewGuid().ToString("N"), "stale failure");
+        Check(SavegameLoadCoordinator.IsLoadingMultiplayerSave && MultiplayerSavePreparation.Current?.OperationId == lateSave.Token &&
+            !Boundary.Sent.OfType<SavegameLoadPacket>().Any(packet => packet.Operation == 3),
+            "a stale late rejection leaves the released replacement save and its permission intact");
+        SavegameLoadCoordinator.RejectNativeAdmission(lateSave.Token, "native simulation rules unavailable");
+        var lateSaveCancellation = Boundary.Sent.OfType<SavegameLoadPacket>().Single(packet => packet.Operation == 3);
+        Check(lateSaveCancellation.Token == lateSave.Token && lateSaveCancellation.Reason == "native simulation rules unavailable" &&
+            MultiplayerSavePreparation.Current == null && !SavegameLoadCoordinator.IsLoadingMultiplayerSave,
+            "a failure after save admission cancels its original preparation over the existing transport");
+        bool lateSaveRetryRejected = false;
+        try { SavegameLoadCoordinator.ValidateStart(Boundary.Path, true); }
+        catch (InvalidOperationException) { lateSaveRetryRejected = true; }
+        Check(lateSaveRetryRejected && Boundary.Broadcast.Count == 1,
+            "Vanilla cannot retry the rejected save start and announce the same failure twice");
+
+        Reset(client: true); StageLateSaveFile();
+        lateSave.Token = Guid.NewGuid().ToString("N");
+        Boundary.Receive(lateSave, 2001);
+        Check(MultiplayerSavePreparation.Current?.Phase == MultiplayerSavePreparationPhase.Acknowledged,
+            "fixture acknowledged the replacement save before native admission");
+        Check(!SavegameLoadCoordinator.RejectNativeAdmission(Guid.NewGuid().ToString("N"),
+            "stale peer failure", receivedFromPeer: true) && MultiplayerSavePreparation.Current != null,
+            "a stale peer fault cannot cancel a different pending save");
+        Check(SavegameLoadCoordinator.RejectNativeAdmission(lateSave.Token,
+            "native simulation rules unavailable", receivedFromPeer: true) && MultiplayerSavePreparation.Current == null &&
+            !Boundary.Sent.OfType<SavegameLoadPacket>().Any(packet => packet.Operation == 3),
+            "a direct failure before native admission prevents the acknowledged save start without relaying the fault");
+
+        void StageLateSaveFile()
+        {
+            Boundary.Path = Path.Combine(AppContext.BaseDirectory, "late-native-admission.sav");
+            File.WriteAllText(Boundary.Path, "test save for native admission");
+        }
+
+        Reset(); Start(); var lateMap = RequestPacket; Receive(Reply(lateMap));
+        Check(ValidateMapStart(), "fixture entered native map admission");
+        MapRecordLoadCoordinator.RejectNativeAdmission(Guid.NewGuid().ToString("N"), "stale failure");
+        Check(MapRecordLoadCoordinator.ValidateNativeAdmission(Boundary.Path, true),
+            "a stale late rejection leaves a replacement map's native ticket intact");
+        MapRecordLoadCoordinator.RejectNativeAdmission(lateMap.Token, "native simulation rules unavailable");
+        var lateMapCancellation = Boundary.Sent.OfType<MapRecordReadinessPacket>().Single(packet => packet.Value.Operation == 3).Value;
+        Check(lateMapCancellation.Token == lateMap.Token &&
+            !MapRecordLoadCoordinator.ValidateNativeAdmission(Boundary.Path, true) && !ValidateMapStart() && Boundary.Broadcast.Count == 1,
+            "a failure after map admission cancels its original preparation and invalidates the native ticket");
         TestSavePreparingDispatch();
         TestManualRepeatedLoadsWithoutConsumer();
         TestMapLobbyPacketAuthority();

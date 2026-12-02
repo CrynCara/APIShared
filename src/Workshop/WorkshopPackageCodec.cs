@@ -108,6 +108,23 @@ namespace APIShared.Workshop
                 legacy.Add(new WorkshopLegacyRelease { Version = version, Files = Files(release, memo) });
             }
             package.LegacyReleases = legacy.AsReadOnly();
+            var migrations = new List<WorkshopNestedRootMigration>();
+            foreach (var migration in Rows(row, "NestedRootMigrations", true))
+            {
+                string source = WorkshopPaths.Relative(Text(migration, "Source"));
+                string target = WorkshopPaths.PluginRoot(Text(migration, "Target"));
+                string parent = WorkshopPaths.ContainingPluginRoot(source);
+                if (!folders.Contains(parent, StringComparer.Ordinal) || !folders.Contains(target, StringComparer.Ordinal) ||
+                    parent == target || package.Files.Any(file => file.Path.Equals(source, StringComparison.OrdinalIgnoreCase) ||
+                        file.Path.StartsWith(source + "/", StringComparison.OrdinalIgnoreCase)) ||
+                    migrations.Any(existing => existing.Target.Equals(target, StringComparison.OrdinalIgnoreCase) ||
+                        IsSameOrBelow(existing.Source, source) || IsSameOrBelow(source, existing.Source)))
+                    throw new InvalidDataException("Invalid or overlapping nested Workshop migration: " + source + " -> " + target);
+                migrations.Add(new WorkshopNestedRootMigration { Source = source, Target = target });
+            }
+            if (migrations.Count != 0 && Version(package.MinimumAPISharedVersion) < new Version(0, 84, 0, 0))
+                throw new InvalidDataException("Nested root migrations require APIShared 0.84.0 or later.");
+            package.NestedRootMigrations = migrations.AsReadOnly();
             string[] rootPrefixes = folders.Select(root => root + "/").ToArray();
             foreach (WorkshopFile file in package.Files.Concat(legacy.SelectMany(x => x.Files)))
                 if (!rootPrefixes.Any(prefix => file.Path.StartsWith(prefix, StringComparison.OrdinalIgnoreCase))) throw new InvalidDataException("File outside declared roots: " + file.Path);
@@ -116,6 +133,8 @@ namespace APIShared.Workshop
                 if (!package.Files.Any(f => f.Path.Equals(root + "/info.json", StringComparison.OrdinalIgnoreCase))) throw new InvalidDataException("Root lacks info.json: " + root);
             return package;
         }
+        private static bool IsSameOrBelow(string path, string folder) =>
+            path.Equals(folder, StringComparison.OrdinalIgnoreCase) || path.StartsWith(folder + "/", StringComparison.OrdinalIgnoreCase);
         private static IReadOnlyList<WorkshopDependency> Dependencies(Dictionary<string, object> row)
         {
             var dependencies = new List<WorkshopDependency>();
