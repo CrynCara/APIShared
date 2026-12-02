@@ -646,7 +646,18 @@ and prepared commits. During Unity startup, a protected retirement owner can pre
 the existing native capacity hooks and reconciliation tick. The final registry lease
 validates the exact participant and source before publishing the internal owner.
 Failed or interrupted preparation leaves retirement and checkpoint capture available.
-Consumer rack updates and public startup enrollment are future work.
+
+For a selected paired archive, the elected owner can publish a detached replacement
+state and its changed rack claims in one update. Increased claims require the
+current Armory identity and enough room for native, shared, and private stock.
+Decreases can drain an overfull rack. The current world, archive selection, and
+shared publications must still match when the update commits. A prepared shared
+transaction also blocks the update until that transaction ends.
+
+Previously returned objects can be retained as immutable snapshots. Resolve the
+current selection before taking action. The provider copies only touched claim
+pages. Public startup enrollment and initial empty-world producer state remain
+future work.
 
 Core fixtures execute the production state and codec. After warm-up, 1,000
 unchanged reconciliations with two marked-index reads each allocate zero bytes;

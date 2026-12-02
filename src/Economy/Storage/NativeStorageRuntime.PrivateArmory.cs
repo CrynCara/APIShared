@@ -39,6 +39,18 @@ namespace APIShared.Economy
 
             internal bool TryPublishArchivedAbsence(out string reason) =>
                 Retirement.Runtime.TryPublishEmptyPrivateArmoryCapacity(this, out reason);
+
+            // Call with the actual engine monitor in the current paired archive
+            // world. Prepare replacementState separately from the selected object.
+            // Its changed rack totals must match changes, including zero removals.
+            // The provider takes the reference on success and keeps state and claims
+            // in one publication. The owner resolves the new selection for every
+            // operation. Leave selected and previously returned snapshots immutable.
+            // A retained prior snapshot no longer authorizes changes after replacement.
+            internal bool TryReplaceCurrent<TState>(NativeStoragePrivateRestore<TState> restore, TState expectedState,
+                TState replacementState, ReadOnlySpan<NativeStoragePrivateArmoryOccupancy.Claim> changes,
+                out string reason) where TState : class =>
+                Retirement.Runtime.TryReplacePrivateArmoryState(this, restore, expectedState, replacementState, changes, out reason);
         }
 
         private static bool IsPrivateArmoryStartupReady() =>
