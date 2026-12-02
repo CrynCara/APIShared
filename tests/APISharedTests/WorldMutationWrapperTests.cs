@@ -126,15 +126,12 @@ namespace APISharedTests
                 WorldMutationRuntime.ValidateDelegate(native, source);
                 Assert.ThrowsExactly<InvalidOperationException>(() => WorldMutationRuntime.ValidateDelegate(typeof(Func<long, long>), source));
                 bool costOwned = source == WorldMutationSource.BuildStructure || source == WorldMutationSource.BuildingRemoval;
-                var targets = new List<MethodInfo> { method };
-                if (!costOwned) targets.AddRange(owner.GetNestedTypes(BindingFlags.Public | BindingFlags.NonPublic)
-                    .SelectMany(type => type.GetMethods(BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Static | BindingFlags.Instance))
-                    .Where(candidate => candidate.Name.Contains("<" + method.Name + ">")));
-                foreach (var target in targets)
+                var originalTargets = costOwned ? Array.Empty<MethodInfo>() : WorldMutationRuntime.FindOriginalTargets(method, native);
+                foreach (var target in new[] { method }.Concat(originalTargets).Distinct())
                 using (var definition = new DynamicMethodDefinition(target))
                 using (var context = new ILContext(definition.Definition) { ReferenceBag = RuntimeILReferenceBag.Instance })
                 {
-                    if (!costOwned)
+                    if (originalTargets.Contains(target))
                     {
                         Type adapter = typeof(WorldMutationRuntime).GetNestedType("OriginalSite", BindingFlags.NonPublic);
                         object site = Activator.CreateInstance(adapter, BindingFlags.NonPublic | BindingFlags.Instance, null, new object[] { source, native }, null);

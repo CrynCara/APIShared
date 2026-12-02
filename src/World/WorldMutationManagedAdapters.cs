@@ -78,17 +78,15 @@ namespace APIShared.WorldMutations
                 if (existingBuildOwner && (source == WorldMutationSource.BuildStructure
                     ? !Buildings.HumanConstructionRuntime.HasBuildOriginalBoundary : !Buildings.HumanConstructionRuntime.HasRemovalOriginalBoundary))
                     throw new InvalidOperationException("The existing building-original owner did not initialize.");
-                var targets = new List<MethodInfo> { method };
-                if (!existingBuildOwner)
-                    foreach (var nested in type.GetNestedTypes(BindingFlags.Public | BindingFlags.NonPublic))
-                        targets.AddRange(nested.GetMethods(BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance | BindingFlags.Static)
-                            .Where(candidate => candidate.Name.Contains("<" + methodName + ">")));
-                foreach (var target in targets)
+                var originalTargets = existingBuildOwner ? Array.Empty<MethodInfo>() : FindOriginalTargets(method, nativeDelegate);
+                // Publish helper patches before compiling the outer wrapper against them.
+                foreach (var target in originalTargets.Where(target => target != method).Concat(new[] { method }))
                 {
                     bool outer = target == method;
+                    bool wrapOriginal = originalTargets.Contains(target);
                     var site = new OriginalSite(source, nativeDelegate);
                     if (!Patching.SafeIlHook.TryInstall(APISharedPlugin.PluginGuid, "WorldMutation." + className + "." + target.Name,
-                        target, il => { if (!existingBuildOwner) site.Transform(il); if (outer) ApplyOuterScope(il, source); },
+                        target, il => { if (wrapOriginal) site.Transform(il); if (outer) ApplyOuterScope(il, source); },
                         log, out var hook, out string reason)) throw new InvalidOperationException(reason);
                     hooks.Add(hook);
                 }
@@ -100,6 +98,73 @@ namespace APIShared.WorldMutations
                 try { NativeApiLog.Error(log, "WORLD_MUTATION_SOURCE_UNAVAILABLE: " + source + ": " + error); } catch { }
             }
         }
+        internal static MethodInfo[] FindOriginalTargets(MethodInfo wrapper, Type nativeDelegate)
+        {
+            Type owner = wrapper.DeclaringType;
+            if (owner.FullName != "SHCDESE.Detours.BulkMapEditorDetours")
+                return new[] { wrapper }.Concat(owner.GetNestedTypes(BindingFlags.Public | BindingFlags.NonPublic)
+                    .SelectMany(nested => nested.GetMethods(BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance | BindingFlags.Static))
+                    .Where(candidate => candidate.Name.Contains("<" + wrapper.Name + ">"))).ToArray();
+
+            // The newer brush wrappers hand the effective native call to a delegate. Inspect
+            // the actual loaded module's local call/delegate graph, including nested closures.
+            using (var module = ModuleDefinition.ReadModule(wrapper.Module.FullyQualifiedName))
+            {
+                if (module.Mvid != wrapper.Module.ModuleVersionId ||
+                    !(module.LookupToken(new MetadataToken((uint)wrapper.MetadataToken)) is MethodDefinition entry))
+                    throw new InvalidOperationException("The editor wrapper metadata differs from the loaded Extender.");
+                string delegateType = nativeDelegate.FullName.Replace('+', '/');
+                var fields = entry.DeclaringType.Fields.Where(field => field.IsStatic &&
+                    field.FieldType is GenericInstanceType handle && OriginalHandleMatches(handle, delegateType)).ToArray();
+                if (fields.Length != 1)
+                    throw new InvalidOperationException("Expected one native detour handle for " + wrapper.Name);
+                FieldDefinition ownedHandle = fields[0];
+                var reachable = new HashSet<MethodDefinition>();
+                var pending = new Queue<MethodDefinition>();
+                pending.Enqueue(entry);
+                while (pending.Count != 0)
+                {
+                    var current = pending.Dequeue();
+                    if (!reachable.Add(current)) continue;
+                    foreach (var instruction in current.Body.Instructions)
+                        if ((instruction.OpCode == OpCodes.Ldftn || instruction.OpCode == OpCodes.Call || instruction.OpCode == OpCodes.Callvirt) &&
+                            instruction.Operand is MethodDefinition target && target.HasBody && IsWithin(target.DeclaringType, entry.DeclaringType))
+                            pending.Enqueue(target);
+                }
+
+                var reads = EditorMethods(entry.DeclaringType).Where(target => target.HasBody && !target.IsConstructor &&
+                    target.Body.Instructions.Any(instruction => instruction.OpCode == OpCodes.Ldsfld &&
+                        ReferenceEquals(instruction.Operand, ownedHandle))).ToArray();
+                if (reads.Length == 0 || reads.Any(target => !reachable.Contains(target) ||
+                    target.Body.Instructions.Count(instruction => instruction.OpCode == OpCodes.Ldsfld &&
+                        ReferenceEquals(instruction.Operand, ownedHandle) &&
+                        instruction.Next?.Operand is MethodReference getter && IsOriginalGetter(getter, delegateType)) != 1 ||
+                    target.Body.Instructions.Count(instruction => instruction.OpCode == OpCodes.Callvirt &&
+                        instruction.Operand is MethodReference invoke && invoke.Name == "Invoke" &&
+                        invoke.DeclaringType.FullName == delegateType) != 1))
+                    throw new InvalidOperationException("Incomplete effective editor Original paths for " + wrapper.Name);
+                return reads.Select(target => (MethodInfo)wrapper.Module.ResolveMethod(target.MetadataToken.ToInt32())).ToArray();
+            }
+        }
+
+        private static bool IsWithin(TypeDefinition type, TypeDefinition owner)
+        {
+            for (; type != null; type = type.DeclaringType)
+                if (type == owner) return true;
+            return false;
+        }
+
+        private static IEnumerable<MethodDefinition> EditorMethods(TypeDefinition owner) =>
+            owner.Methods.Concat(owner.NestedTypes.SelectMany(EditorMethods));
+
+        private static bool OriginalHandleMatches(GenericInstanceType handle, string delegateType) =>
+            handle.ElementType.FullName == "RedBird.Abstractions.Hooks.Transaction.DetourHandle`1" && handle.GenericArguments.Count == 1 &&
+            handle.GenericArguments[0].FullName == delegateType;
+
+        private static bool IsOriginalGetter(MethodReference method, string delegateType) =>
+            method.Name == "get_Original" && method.DeclaringType is GenericInstanceType handle &&
+            OriginalHandleMatches(handle, delegateType);
+
         internal static void ValidateDelegate(Type type, WorldMutationSource source)
         {
             Type pointer = typeof(IntPtr), integer = typeof(int), mapper = typeof(SHCDESE.Interop.eMappers);
@@ -133,8 +198,9 @@ namespace APIShared.WorldMutations
             internal OriginalSite(WorldMutationSource source, Type type) { this.source = source; this.type = type; }
             internal void Transform(ILContext il)
             {
+                string delegateType = type.FullName.Replace('+', '/');
                 var getters = il.Body.Instructions.Where(instruction => instruction.Operand is MethodReference method &&
-                    method.Name == "get_Original" && method.DeclaringType.FullName.Contains("DetourHandle")).ToArray();
+                    IsOriginalGetter(method, delegateType)).ToArray();
                 if (getters.Length != 1) throw new InvalidOperationException("Expected one effective native Original getter: " + il.Method.FullName);
                 var cursor = new ILCursor(il); cursor.Goto(getters[0], MoveType.After);
                 cursor.EmitDelegate<Func<Delegate, Delegate>>(Wrap); cursor.Emit(OpCodes.Castclass, type);

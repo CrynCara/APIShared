@@ -2489,7 +2489,7 @@ the 1-based actor lookup, and snapshot consistency under the engine monitor.
 ## Human construction transaction adapters (2026-11-15)
 
 Reference native SHA256: FBCB93195FC7EFCA9BDAC5204852EFDD76F9818F59A6711750D77C9CEF2831E2.
-Permanent SafeIlHooks wrap final SE DetourHandle Original delegates after all Pre modifications. Exactly one getter is required per managed method, including the MirrorTool closure. Existing native SE hooks are untouched. Delegate/signature mismatch disables Human extras.
+Permanent SafeIlHooks wrap final SE DetourHandle Original delegates after all Pre modifications. Managed wrappers require one getter, including the MirrorTool closure. The SE 2.15 decoration projectile wrapper has two getters on the same detour handle, one on the direct path and one inside the pooled event path. Both receivers are wrapped and the outer construction scope covers Pre through Post while preserving the inner argument-return finally. Existing native SE hooks are untouched. Delegate/signature mismatch disables Human extras.
 
 Free decision: RVA0xB9710, (manager, playerId, canonicalCostRow) -> int; pristine16 bytes8B0512C85A0383F806744D833D6EB44B. It reads free woodcutter/granary state and marketplace exceptions; game6 bypasses them. Only validated rows are passed.
 

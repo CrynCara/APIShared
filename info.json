@@ -3,13 +3,22 @@
   "Author": "Serpens66",
   "Name": "APIShared",
   "Description": "Shared typed native infrastructure and extensible lobby ModSettings preset API for Serps and third-party mods.",
-  "Version": "0.82.0",
+  "Version": "0.83.0",
   "Website": "https://github.com/SHCDE-APIShared/APIShared",
   "MinimumScriptExtenderVersion": "2.14.0",
   "MaximumScriptExtenderVersion": "",
   "Manifest": 1,
   "NetworkMode": 1,
   "SerpChangelog": [
+    {
+      "Version": "0.83.0",
+      "Changes": [
+        "Support Script Extender 2.15's reused event arguments while keeping interpolation data available to observers that retain it.",
+        "Expose the final placement and adjacency arguments after all Pre callbacks have run.",
+        "Keep editor terrain and deletion events available after Script Extender 2.15 moves brush operations into helpers.",
+        "Keep construction cost transactions available for projectile-based decorations under Script Extender 2.15."
+      ]
+    },
     {
       "Version": "0.82.0",
       "Changes": [
