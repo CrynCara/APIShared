@@ -49,7 +49,10 @@ namespace APIShared.Presentation
             PixieSite<GameSlot>.Bind(PaintBinding.Game(typeof(GameMap), nameof(GameMap.addUpdatePixie), false, typeof(void), PaintCalls.PixieSignature));
             FlySite<GameSlot>.Bind(PaintBinding.Game(typeof(GameMap), nameof(GameMap.addUpdateFly), false, typeof(void), PaintCalls.FlySignature));
             OrgSite<GameSlot>.Bind(PaintBinding.Game(typeof(GameMap), nameof(GameMap.addUpdateOrg), false, typeof(void), PaintCalls.OrgSignature));
-            BuildingAnimSite<GameSlot>.Bind(PaintBinding.Game(typeof(GameMap), nameof(GameMap.addUpdateBuildingAnim), false, typeof(void), PaintCalls.BuildingAnimSignature));
+            BuildingAnimSite<GameSlot>.Bind(PaintBinding.Game(typeof(GameMap), nameof(GameMap.addUpdateBuildingAnim), false, typeof(void), PaintCalls.BuildingAnimSignature),
+                GameLayerVisuals.BuildingAnimation);
+            WallFillinSite<GameSlot>.Bind(PaintBinding.Game(typeof(GameMap), nameof(GameMap.addUpdateWallFillin), false, typeof(void), PaintCalls.WallFillinSignature),
+                GameLayerVisuals.WallFillin);
         }
 
         /// <summary>Registers an after-paint callback for <c>SpriteMapping.SetBodySprite</c> (see the class remarks).</summary>
@@ -171,6 +174,7 @@ namespace APIShared.Presentation
                 case PaintSite.FlyLayer: return LayerRegistry(PaintLayer.Fly);
                 case PaintSite.OrgLayer: return LayerRegistry(PaintLayer.Org);
                 case PaintSite.BuildingAnimLayer: return LayerRegistry(PaintLayer.BuildingAnim);
+                case PaintSite.WallFillinLayer: return LayerRegistry(PaintLayer.WallFillin);
                 default: return null;
             }
         }
@@ -183,6 +187,7 @@ namespace APIShared.Presentation
                 case PaintLayer.Fly: return FlySite<GameSlot>.Registry;
                 case PaintLayer.Org: return OrgSite<GameSlot>.Registry;
                 case PaintLayer.BuildingAnim: return BuildingAnimSite<GameSlot>.Registry;
+                case PaintLayer.WallFillin: return WallFillinSite<GameSlot>.Registry;
                 default: return null;
             }
         }
@@ -197,5 +202,7 @@ namespace APIShared.Presentation
         { try { NativeApiLog.Info(Log, "PAINT_SITE_READY site=" + site + ",target=" + target.DeclaringType?.Name + "." + target.Name + "," + entry); } catch { } }
         internal static void Refused(string site, string reason)
         { try { NativeApiLog.Warning(Log, "PAINT_SITE_REFUSED site=" + site + ": " + reason + "; consumers keep their own paths."); } catch { } }
+        internal static void VisualUnavailable(string field, Exception error)
+        { try { NativeApiLog.Warning(Log, "PAINT_VISUAL_UNAVAILABLE field=" + field + ": " + error.Message); } catch { } }
     }
 }

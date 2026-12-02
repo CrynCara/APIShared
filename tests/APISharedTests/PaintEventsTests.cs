@@ -11,6 +11,7 @@ using Mono.Cecil.Cil;
 using MonoMod.Cil;
 using MonoMod.RuntimeDetour;
 using MonoMod.Utils;
+using SHCDESE.Interop;
 using UnityEngine;
 
 namespace APISharedTests
@@ -47,6 +48,11 @@ namespace APISharedTests
         private struct FlySlot { }
         private struct OrgSlot { }
         private struct BuildingSlot { }
+        private struct WallFillinSlot { }
+        private struct WallFillinScopeSlot { }
+        private struct WallFillinBodySlot { }
+        private struct WallVisualSlot { }
+        private struct WallBodyClaimSlot { }
         private struct WrongShapeSlot { }
         private struct UnboundSlot { }
         private struct RefusedSlot { }
@@ -79,6 +85,33 @@ namespace APISharedTests
         [MethodImpl(MethodImplOptions.NoInlining)] private static void Fly(GameMap map, int objectId, int x, int y, int tileX, int tileY, float height, int file, int image, int colour, int transparency, int delay, int gameObjectType, int infoType, int infoData) => Trace.Add("fly");
         [MethodImpl(MethodImplOptions.NoInlining)] private static void Org(GameMap map, int objectId, int x, int y, float height, int file, int image, int colour, int transparency) => Trace.Add("org");
         [MethodImpl(MethodImplOptions.NoInlining)] private static void BuildingAnim(GameMap map, int objectId, int x, int y, int tileX, int tileY, int animLayer, int file, int image, int colour, int transparency, int delay, bool hasSubSpecial, int halfPixelX, int halfPixelY) => Trace.Add("building");
+        [MethodImpl(MethodImplOptions.NoInlining)] private static void BodyInWallFillin(SpriteRenderer r, int file, int image, int colour, bool alt, int chop, int transparency) => Trace.Add("body");
+        // Duplicated stand-in: separate slots must hook separate methods, or both hooks fire for every call.
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        private static void WallFillin(GameMap map, int objectId, int x, int y, float height, int image, int xoffset)
+        {
+            Trace.Add("wall");
+            if (objectId < 0) throw new InvalidOperationException("original failed");
+            BodyInWallFillin(null, 54, image, 0, false, 0, 0);
+        }
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        private static void WallFillinScoped(GameMap map, int objectId, int x, int y, float height, int image, int xoffset)
+        {
+            Trace.Add("wall");
+            if (objectId < 0) throw new InvalidOperationException("original failed");
+            BodyInWallFillin(null, 54, image, 0, false, 0, 0);
+        }
+
+        private static SpriteRenderer bodyForWallVisual;
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        private static void BodyClaimInsideWall(SpriteRenderer renderer, int file, int image, int colour, bool alternate, int chop, int transparency) { }
+
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        private static void UpdateWallVisual(GameMap map, int objectId, int x, int y, float height, int image, int xoffset)
+        {
+            if (!ReferenceEquals(bodyForWallVisual, null))
+                BodyClaimInsideWall(bodyForWallVisual, (int)GM.GM_CASTLE_ANIMS, image, 0, false, 0, 0);
+        }
 
         [TestInitialize] public void Clear() => Trace.Clear();
 
@@ -335,6 +368,84 @@ namespace APISharedTests
                 "fly", "Fly,1,2,3,4,5,6.5,7,8,9,10,11,False,12,13,14,0,False,0,0",
                 "org", "Org,1,2,3,0,0,4.5,5,6,7,8,0,False,0,0,0,0,False,0,0",
                 "building", "BuildingAnim,1,2,3,4,5,0,7,8,9,10,11,False,0,0,0,6,True,13,14" }, Trace);
+        }
+
+        [TestMethod]
+        public void WallFillinLayerRunsAfterOriginalAndReportsTilemapPositionAndImage()
+        {
+            WallFillinSite<WallFillinSlot>.Bind(PaintBinding.StandIn(() => Target(nameof(WallFillin)), typeof(void), PaintCalls.WallFillinSignature));
+            PaintRegistry<LayerPaint> wall = WallFillinSite<WallFillinSlot>.Registry;
+            Assert.IsTrue(wall.TryRegister("o", "wall", (ref LayerPaint p) => Trace.Add(string.Join(",", p.Layer, p.ObjectId, p.X, p.Y, p.TileX, p.TileY,
+                p.Height.ToString(System.Globalization.CultureInfo.InvariantCulture), p.File, p.Image, p.Colour, p.Transparency, p.Delay,
+                PaintEvents.CurrentLayer.IsActive)), 0, new[] { 54 }, true, out string reason), reason);
+            Assert.IsTrue(wall.TryRegister("o", "other-file", (ref LayerPaint p) => Trace.Add("other-file"), 0, new[] { 53 }, true, out reason), reason);
+            WallFillin(null, 7, 11, 12, 1.5f, 33, 4);
+            CollectionAssert.AreEqual(new[] { "wall", "body", "WallFillin,7,11,12,0,0,1.5,54,33,0,0,0,False" },
+                Trace.Where(t => !t.StartsWith("body:")).ToArray(), "Nested body-paint notifications of other tests are not part of this assertion.");
+        }
+
+        [TestMethod]
+        public void WallFillinScopeReachesNestedBodyPaint()
+        {
+            PaintRegistry<BodySpritePaint> body = Body<WallFillinBodySlot>(nameof(BodyInWallFillin));
+            Assert.IsTrue(body.TryRegister("medium", "rack", (ref BodySpritePaint p) =>
+                Trace.Add("body:" + p.Layer.Layer + ":" + p.Layer.ObjectId + ":" + p.Layer.File + ":" + p.Layer.Image + ":" + PaintEvents.CurrentLayer.IsActive), 0, null, false, out _));
+            WallFillinSite<WallFillinScopeSlot>.Bind(PaintBinding.StandIn(() => Target(nameof(WallFillinScoped)), typeof(void), PaintCalls.WallFillinSignature));
+            Assert.IsTrue(WallFillinSite<WallFillinScopeSlot>.Registry.TryRegister("o", "scope", null, 0, null, true, out string reason), reason);
+            WallFillinScoped(null, 21, 1, 2, 0f, 9, 0);
+            Assert.ThrowsExactly<InvalidOperationException>(() => WallFillinScoped(null, -1, 1, 2, 0f, 9, 0));
+            Assert.IsFalse(PaintEvents.CurrentLayer.IsActive, "An exception from the original unwinds the scope.");
+            CollectionAssert.AreEqual(new[] { "wall", "body", "body:WallFillin:21:54:9:True", "wall" }, Trace);
+        }
+
+        [TestMethod]
+        public void BuildingAnimationKeepsItsLayerClaimAfterAMatchingBodyClaim()
+        {
+            var registry = new PaintRegistry<LayerPaint>("building-animation-claim", () => null);
+            Assert.IsTrue(registry.TryRegister("layer-mod", "layer", (ref LayerPaint paint) =>
+            {
+                Trace.Add($"{paint.HasBodyClaim}:{paint.IsClaimed}:{paint.ClaimedBy}:{paint.TryClaim()}:{paint.ClaimedBy}");
+            }, 0, new[] { 54 }, false, out string reason), reason);
+            var entries = registry.ForFile(54);
+            var value = new LayerPaint(PaintLayer.BuildingAnim, null, 1, 2, 3, 4, 5, 0, 54, 6, 0, 0, 0,
+                entries, bodyClaimOwner: "body-mod");
+
+            registry.Notify(entries, ref value);
+
+            CollectionAssert.AreEqual(new[] { "True:False::True:layer-mod" }, Trace);
+        }
+
+        [TestMethod]
+        public void WallVisualIsAvailableOnRetainedFramesAndInheritsOnlyItsOwnBodyClaim()
+        {
+            GameMap map = Fake<GameMap>();
+            var visual = new WallFillin { sprRenderer = Fake<SpriteRenderer>() };
+            FieldInfo field = typeof(GameMap).GetField("wallFillins", BindingFlags.Instance | BindingFlags.NonPublic);
+            Assert.IsNotNull(field, "The installed game's private draw-list binding must be available.");
+            field.SetValue(map, new Dictionary<int, WallFillin> { { 41, visual } });
+
+            PaintRegistry<BodySpritePaint> body = Body<WallBodyClaimSlot>(nameof(BodyClaimInsideWall));
+            Assert.IsTrue(body.TryRegister("other-mod", "body", (ref BodySpritePaint p) => p.TryClaim(), 0, null, false, out _));
+            WallFillinSite<WallVisualSlot>.Bind(
+                PaintBinding.StandIn(() => Target(nameof(UpdateWallVisual)), typeof(void), PaintCalls.WallFillinSignature),
+                GameLayerVisuals.WallFillin);
+            Assert.IsTrue(WallFillinSite<WallVisualSlot>.Registry.TryRegister("layer-mod", "layer", (ref LayerPaint p) =>
+            {
+                Trace.Add($"{ReferenceEquals(visual, p.Visual)}:{ReferenceEquals(visual.sprRenderer, p.Renderer)}:{p.ClaimedBy}:{p.TryClaim()}");
+            }, 0, null, true, out string refusal), refusal);
+
+            try
+            {
+                bodyForWallVisual = visual.sprRenderer;
+                UpdateWallVisual(map, 41, 1, 2, 0, 9, 0);
+                bodyForWallVisual = null; // Vanilla retains the previous image and renderer on a stationary update.
+                UpdateWallVisual(map, 41, 1, 2, 0, 9, 0);
+                bodyForWallVisual = Fake<SpriteRenderer>();
+                UpdateWallVisual(map, 41, 1, 2, 0, 9, 0);
+                UpdateWallVisual(map, 42, 1, 2, 0, 9, 0);
+            }
+            finally { bodyForWallVisual = null; }
+            CollectionAssert.AreEqual(new[] { "True:True:other-mod:False", "True:True::True", "True:True::True", "False:False::True" }, Trace);
         }
 
         [TestMethod]

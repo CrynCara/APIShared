@@ -1,0 +1,5 @@
+{
+  "description": "Example: generated placeholder blocks for building tiles of the custom lord Bischof and the vanilla AI lord SK_ABBOT.",
+  "customLords": ["Bischof"],
+  "aiLords": ["SK_ABBOT"]
+}
