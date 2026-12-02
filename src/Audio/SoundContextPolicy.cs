@@ -12,7 +12,7 @@ namespace APIShared.Audio
         // Readiness is one input of the native demand bytes; republish them on every change.
         internal static void SetReady(bool value) { Volatile.Write(ref ready, value ? 1 : 0); SoundNativeDemand.Refresh(); }
         internal static bool MatchesSource(SoundSource source, int type, int state, short unitX, short unitY, short x, short y, int sound, int flag)
-            => source != null && source.UnitType == type && source.Flag == flag && source.Situation(sound) != SoundSituation.Unknown &&
+            => source != null && !source.IsMeleePain && source.UnitType == type && source.Flag == flag && source.Situation(sound) != SoundSituation.Unknown &&
                 unitX == x && unitY == y && (source.ReturnRva != 0x1700D2 || state == 1);
         internal static bool TryMark(Span<short> record, SoundSource source)
         {
@@ -35,7 +35,8 @@ namespace APIShared.Audio
                 !spatial ? SoundPlaybackKind.Explicit : buffer[offset + 13] == 0 ? SoundPlaybackKind.Spatial : SoundPlaybackKind.SpatialUnattenuated,
                 known ? source.Situation(sound) : SoundSituation.Unknown,
                 spatial ? buffer[offset + 1] : (int?)null, spatial ? buffer[offset + 2] : (int?)null,
-                known ? source.Evidence(sound) : SituationEvidence.Unknown, known ? source.UnitType : (int?)null, known ? source.Key : null);
+                known ? source.Evidence(sound) : SituationEvidence.Unknown,
+                known && !source.IsMeleePain ? source.UnitType : (int?)null, known ? source.Key : null);
         }
     }
 }

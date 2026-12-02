@@ -947,6 +947,14 @@ patches (entry detour, context hook at 0x199444) and other installed hooks stay
 outside the pinned range and the CALL sites, and that their trampolines keep RBP,
 RSP and [rsp+0x70]. A mismatch disables kill attribution only.
 
+Melee pain playback validates the whole audio-only producer at 0x196D30
+through 0x196F7D (589 bytes). Re-derive its health and silent gates,
+the wood and special-contact tail jumps, and the voice branch partitions
+behind the two spatial CALLs returning at 0x196E17 and 0x196F68.
+The live producer must match `NativeContract.MeleePainHash`. A foreign
+patch or changed branch disables pain attribution independently. Keep the
+direct wrapper targets and per-call effect sets in `SoundSources` exact.
+
 Audit all 91 source calls, allowed dynamic effect selections, type and coordinate
 origin, pre-emission state changes, incoming edges, pending copies, all six pools
 and slot reuse. Negative markers encode source/effect only; unknown sources stay

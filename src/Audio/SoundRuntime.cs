@@ -37,7 +37,7 @@ namespace APIShared.Audio
         private bool publicationStarted;
         private int* currentUnit;
         private int confirmed, killConfirmed, error, rejectionLogged, killRejectionLogged;
-        private bool killReady;
+        private bool killReady, meleePainReady;
         private long rejections;
         internal static long ContextRejections => processContext == null ? 0 : Interlocked.Read(ref processContext.rejections);
         // DLL_RunTick receives short[14,700,000]. The pending native buffer is
@@ -59,6 +59,7 @@ namespace APIShared.Audio
         internal static string PlaybackStatus => Volatile.Read(ref playbackStatus);
         internal static string ContextStatus => Volatile.Read(ref contextStatus);
         internal static string KillStatus => Volatile.Read(ref killStatus);
+        internal static bool MeleePainReady => processContext?.meleePainReady == true;
 
         // Managed and native availability are independent. Roots precede publication; no retry
         // can repatch a partially installed chain. Native failure leaves generic events usable.
@@ -181,12 +182,16 @@ namespace APIShared.Audio
             ValidatePrologue(live, NativeContract.EmitRva, NativeContract.EmitBytes);
             foreach (var source in SoundSources.All)
             {
+                if (source.IsMeleePain) continue; // Optional producer proof below covers both CALLs.
                 int call = source.ReturnRva - 5;
                 if (call < 0 || source.ReturnRva > live.Length || live[call] != 0xE8 ||
                     APIShared.Internal.NativePatternResolver.ResolveRelativeTarget(live, call + 1, source.ReturnRva) !=
                     (source.Flag == 0 ? NativeContract.WrapperRva : NativeContract.FlagWrapperRva))
                     throw new InvalidOperationException("Catalog callsite changed: " + source.Key);
             }
+            meleePainReady = NativeContract.MatchesMeleePainProducer(live);
+            if (!meleePainReady)
+                Info(log, "Melee pain playback attribution unavailable: the native audio producer changed or is occupied.");
             // Melee kill cues are an independent optional part: a mismatch leaves the soldier catalog usable.
             try { ValidateKillSites(live); killReady = true; }
             catch (Exception ex) { Volatile.Write(ref killStatus, "Unavailable: " + ex.Message); Error(log, "AUDIO_KILL_CONTEXT_UNAVAILABLE: soldier sources remain available: " + ex.Message); }
@@ -234,7 +239,7 @@ namespace APIShared.Audio
             // The emitter enters managed code only while a matched soldier source has armed it.
             SoundReturnAddressBridge.ValidateScratchFree(NativeContract.WrapperBytes);
             SoundReturnAddressBridge.ValidateScratchFree(NativeContract.FlagWrapperBytes);
-            returnFilter = SoundReturnFilter.ForCatalog(moduleBase);
+            returnFilter = SoundReturnFilter.ForCatalog(moduleBase, meleePainReady);
             wrapperBridge = new SoundReturnAddressBridge(wrapperCallback, SoundNativeDemand.Wrapper, returnFilter);
             flagWrapperBridge = new SoundReturnAddressBridge(flagWrapperCallback, SoundNativeDemand.Wrapper, returnFilter);
             emitCallback = OnEmit;
@@ -301,6 +306,14 @@ namespace APIShared.Audio
             int rva = (int)(origin - moduleBase);
             if (SoundSources.TryGet(rva, out var source))
             {
+                if (source.IsMeleePain)
+                {
+                    if (meleePainReady && playback && SoundNativeDemand.PlaybackWants(source.Index) &&
+                        !flagged && source.Accepts(sound))
+                        MarkSpatialCall(hook, source, unused, x, y, sound);
+                    else hook.Original(unused, x, y, sound);
+                    return;
+                }
                 // Per-source demand: the native filter is only a prefilter, and a source whose bit
                 // was set for one channel must not run the other channel's work.
                 playback = playback && SoundNativeDemand.PlaybackWants(source.Index);
@@ -346,6 +359,11 @@ namespace APIShared.Audio
             }
             catch (Exception ex) { Fail(ex); }
             if (!mark) { hook.Original(unused, x, y, final); return; }
+            MarkSpatialCall(hook, source, unused, x, y, sound);
+        }
+
+        private static void MarkSpatialCall(NativeDetour<Wrapper> hook, SoundSource source, IntPtr unused, int x, int y, int sound)
+        {
             // The emitter consumes this scope inside the original; restore it even if the original throws.
             var saved = scope; int oldSound = scopeSound, oldX = scopeX, oldY = scopeY; bool oldConsumed = scopeConsumed;
             scope = source; scopeSound = sound; scopeX = (short)x; scopeY = (short)y; scopeConsumed = false;

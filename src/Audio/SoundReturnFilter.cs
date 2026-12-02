@@ -31,7 +31,7 @@ namespace APIShared.Audio
 
         // Starts empty and follows SoundNativeDemand: only sources some enabled registration needs
         // have their bit set. Attaching publishes the current demand before the bridges exist.
-        internal static SoundReturnFilter ForCatalog(ulong moduleBase)
+        internal static SoundReturnFilter ForCatalog(ulong moduleBase, bool meleePainReady = false)
         {
             int count = SoundSourceSelection.Count;
             var addresses = new ulong[count];
@@ -46,6 +46,8 @@ namespace APIShared.Audio
             var slotOf = new int[count]; var maskOf = new byte[count];
             for (int i = 0; i < count; i++)
             {
+                if (!meleePainReady && i < SoundSources.All.Length && SoundSources.All[i].IsMeleePain)
+                { slotOf[i] = -1; continue; }
                 ulong bit = addresses[i] - min, offset = bit >> 3;
                 if (!slots.TryGetValue(offset, out int slot)) { slot = slotByte.Count; slots.Add(offset, slot); slotByte.Add(checked((int)offset)); }
                 slotOf[i] = slot; maskOf[i] = (byte)(1 << (int)(bit & 7));
@@ -92,7 +94,7 @@ namespace APIShared.Audio
             if (slotOf == null) return;
             Array.Clear(scratch, 0, scratch.Length);
             for (int i = 0; i < slotOf.Length; i++)
-                if (SoundNativeDemand.Wanted(playback, source, i)) scratch[slotOf[i]] |= maskOf[i];
+                if (slotOf[i] >= 0 && SoundNativeDemand.Wanted(playback, source, i)) scratch[slotOf[i]] |= maskOf[i];
             byte* raw = (byte*)Bitmap.ToPointer();
             for (int slot = 0; slot < scratch.Length; slot++) Volatile.Write(ref raw[slotByte[slot]], scratch[slot]);
         }

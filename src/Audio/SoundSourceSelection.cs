@@ -4,7 +4,7 @@ using System.Collections.Generic;
 namespace APIShared.Audio
 {
     /// <summary>Immutable set of attributable catalog sources a sound registration needs: the soldier
-    /// sources (<c>UnitNN.SourceNN</c>) and melee kill cues (<c>MeleeKill.SourceNN</c>). Pass it to the
+    /// sources (<c>UnitNN.SourceNN</c>), playback pain cues and native melee kill cues. Pass it to the
     /// <c>TryRegister</c> overloads of <see cref="SoundEvents"/> and <see cref="SoundSourceEvents"/> so native
     /// attribution work runs only for sources some enabled registration needs.</summary>
     /// <remarks>Registrations without a selection use <see cref="All"/>, the behavior of earlier packages.
@@ -13,7 +13,7 @@ namespace APIShared.Audio
     /// <c>Unit55.Source05</c>) are never published and cannot be selected.</remarks>
     public sealed class SoundSourceSelection
     {
-        // Demand index: catalog soldier index 0..90, then kill cues at SoundSources.All.Length + i.
+        // Demand index: playback catalog first, then kill cues at SoundSources.All.Length + i.
         internal static readonly int Count = SoundSources.All.Length + SoundSources.Kills.Length;
         private static readonly string[] keys = BuildKeys();
         private static readonly bool[] selectable = BuildSelectable();
@@ -43,7 +43,8 @@ namespace APIShared.Audio
         /// one of the listed situations. Either argument may be null. Any thread.</summary>
         /// <remarks>A situation selects each soldier source with at least one effect of that situation;
         /// <see cref="SoundSituation.MeleeKill"/> selects the four kill cues. Unity playback never carries
-        /// kill context, so a <see cref="SoundEvents"/> registration ignores selected kill cues.</remarks>
+        /// kill context, so a <see cref="SoundEvents"/> registration ignores selected kill cues.
+        /// <see cref="SoundSituation.MeleePain"/> selects the two playback-only pain cues.</remarks>
         /// <returns>False with a reason, and no selection, for an unknown or unattributable key, for
         /// <see cref="SoundSituation.Unknown"/> or a situation no catalog source reports, and for an empty union.</returns>
         public static bool TryCreate(IEnumerable<string> sourceKeys, IEnumerable<SoundSituation> situations,
@@ -81,10 +82,16 @@ namespace APIShared.Audio
         }
 
         internal bool Has(int index) => members[index];
-        // Playback can serve only soldier sources; a kill-only selection has no playback demand.
-        internal bool HasSoldierSource()
+        // A kill-only selection has no playback demand.
+        internal bool HasPlaybackSource()
         {
             for (int i = 0; i < SoundSources.All.Length; i++) if (members[i]) return true;
+            return false;
+        }
+        internal bool HasNativeSource()
+        {
+            for (int i = 0; i < Count; i++)
+                if (members[i] && (i >= SoundSources.All.Length || !SoundSources.All[i].IsMeleePain)) return true;
             return false;
         }
 
