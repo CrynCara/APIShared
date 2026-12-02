@@ -2,6 +2,7 @@ using APIShared;
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Reflection;
 using System.Threading;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 
@@ -150,6 +151,71 @@ namespace APISharedTests
             reentrant.Ready(reentrantId, Seed(MissionStartKind.NewGame));
             Assert.IsTrue(order.SequenceEqual(new[] { "first:Start", "second:Start", "first:End", "second:End" }),
                 "reentrant End overtook Start for another observer");
+        }
+
+        [TestMethod, DoNotParallelize]
+        public void UnityQuittingUsesTheOwnedEndPathAndOverlappingSignalsEndEachSessionOnce()
+        {
+            const BindingFlags shared = BindingFlags.Static | BindingFlags.NonPublic;
+            // Invoke Unity's actual managed event dispatcher, never Application.Quit/native exit.
+            // Isolate and restore its process-wide event so unrelated test subscriptions cannot run.
+            // These private Unity members are the installed-assembly fixture boundary, not service names.
+            var handlers = typeof(UnityEngine.Application).GetField("quitting", shared);
+            var quit = typeof(UnityEngine.Application).GetMethod("Internal_ApplicationQuit", shared);
+            Assert.IsNotNull(handlers); Assert.IsNotNull(quit);
+            object previousHandlers = handlers.GetValue(null);
+            try
+            {
+                handlers.SetValue(null, null);
+                for (int signal = 0; signal < 3; signal++) // Unity first, existing retirement first, Unity during Start.
+                {
+                    int failures = 0;
+                    var state = new MissionLifecycleState(_ => failures++);
+                    var service = new MissionLifecycleService(null, state);
+                    IMissionLifecycleCapability capability = service.Bind("quit-fixture");
+                    var notifications = new List<MissionLifecycleNotification>();
+                    var cleared = new List<bool>();
+                    Action raiseQuit = () => quit.Invoke(null, null);
+                    Action retire = () => state.End(MissionEndReason.ApplicationExit);
+                    Action<MissionLifecycleNotification> first = e =>
+                    {
+                        notifications.Add(e);
+                        if (e.Kind == MissionLifecycleKind.Start && signal == 2) raiseQuit();
+                        if (e.Kind != MissionLifecycleKind.End) return;
+                        cleared.Add(state.Context == null && capability.Current == null && state.NativeClock == null);
+                        raiseQuit(); retire(); state.End(MissionEndReason.Unloaded);
+                        throw new InvalidOperationException("A failing observer must not escape Unity's quitting callback.");
+                    };
+                    Assert.IsTrue(capability.TryRegisterObserver("first", first, first, null, out _));
+                    Assert.IsTrue(capability.TryRegisterObserver("second", notifications.Add, notifications.Add, null, out _));
+                    try
+                    {
+                        service.Subscribe();
+                        var seed = Seed(MissionStartKind.NewGame);
+                        long id = state.Begin(seed);
+                        state.BeginNativeLoad(id); state.CompleteNativeLoad(id, true);
+                        state.Ready(id, seed);
+                        if (signal == 1) retire(); else raiseQuit();
+                        Assert.IsNull(capability.Current,
+                            "Unity's actual quitting dispatcher did not retire the active mission.");
+                        raiseQuit(); retire(); state.End(MissionEndReason.Unloaded);
+                        Assert.IsTrue(notifications.Select(e => e.Kind).SequenceEqual(new[] {
+                            MissionLifecycleKind.Start, MissionLifecycleKind.Start,
+                            MissionLifecycleKind.End, MissionLifecycleKind.End }),
+                            "Overlapping/reentrant quit signals duplicated End or overtook a queued Start.");
+                        Assert.IsTrue(notifications.All(e => e.Context.SessionId == id));
+                        Assert.IsTrue(notifications.Where(e => e.Kind == MissionLifecycleKind.End)
+                            .All(e => e.EndReason == MissionEndReason.ApplicationExit && e.HasStarted));
+                        Assert.IsTrue(cleared.SequenceEqual(new[] { true }),
+                            "Quit observers saw a retained session/native clock or the failing observer was repeated.");
+                        Assert.AreEqual(1, failures, "The failing observer was lost or delivered more than once.");
+                        Assert.IsNull(state.Context);
+                    }
+                    finally { service.RollbackSubscriptions(); }
+                    Assert.IsNull(handlers.GetValue(null), "The fixture retained its Unity quit subscription.");
+                }
+            }
+            finally { handlers.SetValue(null, previousHandlers); }
         }
 
         [TestMethod]

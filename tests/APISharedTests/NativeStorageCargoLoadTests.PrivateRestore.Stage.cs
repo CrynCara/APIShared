@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Threading;
+using APIShared;
 using APIShared.Economy;
 using APIShared.Goods;
 using APIShared.Savegames;
@@ -103,6 +104,61 @@ namespace APISharedTests
             }
         }
 
+        // The created-world authorization is save-only. A matching protected empty
+        // pair proves provenance, not a retired catalog identity or private stock.
+        [TestMethod]
+        public void BlankEditorCheckpointCannotAuthorizeRetiredPrivateState()
+        {
+            using (var stage = new PrivateRestoreStageFixture(editorCreated: true))
+            using (new PrivateRestoreEngineScope(stage.Binding.Gate))
+            {
+                var fixture = stage.Binding;
+                object createdWorld;
+                (byte[] Native, byte[] Consumer) first;
+                lock (fixture.Gate)
+                {
+                    createdWorld = MissionLifecycleService.NativeWorld;
+                    Assert.IsFalse(fixture.Retirement.TryPrepare(out _, out _), "Created authority only saves.");
+                    Assert.IsTrue(fixture.Registry.TryAuthorizeCriticalCreatedWorld(stage.Participant.PreparedSource,
+                        createdWorld, fixture.Session, out string reason), reason);
+
+                    first = stage.CaptureProtectedPair(editorMap: true);
+                    NativeStorageState selected = fixture.CurrentState;
+                    var decoded = VersionedSaveRecordCodec.Decode(first.Native, 3);
+                    Assert.AreEqual(VersionedSaveRecordCodec.DecodeStatus.Valid, decoded.Status);
+                    Assert.IsTrue(decoded.Entries.TryGet("ledger", out byte[] ledger));
+                    Assert.IsTrue(decoded.Entries.TryGet("stores", out byte[] stores));
+                    Assert.IsTrue(NativeStorageState.TryRestore(Array.Empty<NativeStorageGoodRegistration>(),
+                        ledger, stores, out var empty, out reason), reason);
+                    Assert.AreEqual(0, empty.RowCount);
+                    Assert.IsFalse(empty.TryValidateRetiredTarget(fixture.Good, out _),
+                        "A blank editor checkpoint must not invent the retirement target's catalog identity.");
+
+                    var repeated = stage.CaptureProtectedPair(editorMap: true);
+                    CollectionAssert.AreEqual(first.Native, repeated.Native);
+                    CollectionAssert.AreEqual(first.Consumer, repeated.Consumer);
+                    Assert.AreSame(selected, fixture.CurrentState);
+                    Assert.IsFalse(fixture.Retirement.TryPrepare(out _, out _), "Repeated saves do not grant archive mutation.");
+                    Assert.IsNull(stage.Restore, "Saving a created world cannot select private state.");
+                }
+
+                NativeStorageState atPrepared = null;
+                stage.BeforeStage = () => atPrepared = fixture.CurrentState;
+                stage.Reopen(first.Native, first.Consumer, editorMap: true);
+                Assert.AreNotSame(createdWorld, MissionLifecycleService.NativeWorld);
+                Assert.IsNotNull(stage.Delivered, "The matching saved private record reached Prepared.");
+                Assert.IsNotNull(stage.ObservedFingerprint,
+                    "The exact empty protected pair still has readable provenance.");
+                CollectionAssert.AreEqual(stage.Delivered.Entries["fingerprint"], stage.ObservedFingerprint);
+                Assert.IsFalse(stage.EngineHeldDuringStage, "Prepared staging remains independent of engine ownership.");
+                Assert.IsNull(stage.Restore, "Catalog absence must not yield a private publication token.");
+                Assert.IsFalse(string.IsNullOrEmpty(stage.StageReason));
+                Assert.IsNotNull(atPrepared);
+                Assert.AreSame(atPrepared, fixture.CurrentState, "A refused private stage publishes no replacement.");
+                Assert.AreEqual(0, fixture.CurrentState.RowCount);
+            }
+        }
+
         private sealed class PrivateRestoreStageFixture : IDisposable
         {
             private const string RecordId = "private-restore-stage";
@@ -118,9 +174,10 @@ namespace APISharedTests
             private byte[] captureFingerprint;
             private string captureReason;
 
-            internal PrivateRestoreStageFixture(bool physicalStock = false, bool cargo = false, bool foreignOwner = false)
+            internal PrivateRestoreStageFixture(bool physicalStock = false, bool cargo = false, bool foreignOwner = false,
+                bool editorCreated = false)
             {
-                Binding = new RuntimeBinding(false, cargo, protectedStorage: true, activate: false, retirementOnly: true,
+                Binding = new RuntimeBinding(editorCreated, cargo, protectedStorage: true, activate: false, retirementOnly: true,
                     checkpointAvailable: true, seedStock: (state, good) =>
                     {
                         if (physicalStock) RetirementStock(state, good, 10, 4);
@@ -157,11 +214,11 @@ namespace APISharedTests
                     });
             }
 
-            internal (byte[] Native, byte[] Consumer) CaptureProtectedPair()
+            internal (byte[] Native, byte[] Consumer) CaptureProtectedPair(bool editorMap = false)
             {
                 lock (Binding.Gate)
                 {
-                    var context = new VersionedSaveContext(true, false, "causal.sav");
+                    var context = new VersionedSaveContext(!editorMap, editorMap, editorMap ? "editor.map" : "causal.sav");
                     using (var frame = Binding.Registry.BeginCriticalWriterFrame(context))
                     using (var preparation = Binding.Registry.BeginParticipantPreparation(context))
                     {
@@ -170,7 +227,7 @@ namespace APISharedTests
                         {
                             Assert.IsTrue(preparation.Prepare(), captureReason);
                             frame.CompleteOwnedPreparation(); frame.PrepareOwnedCapture(context); frame.Capture(context);
-                            byte[] native = Binding.SaveCurrent();
+                            byte[] native = Binding.Save(context);
                             byte[] consumer = Binding.Saves[RecordId](context);
                             Assert.IsTrue(frame.TryGetWrittenCapture(out _, out string reason), reason);
                             Assert.IsNotNull(native);
@@ -182,12 +239,13 @@ namespace APISharedTests
                 }
             }
 
-            internal void Reopen(byte[] native, byte[] consumer)
+            internal void Reopen(byte[] native, byte[] consumer, bool editorMap = false)
             {
                 Restore = null; Delivered = null; ObservedFingerprint = null; StageReason = null;
                 Binding.BeforePrepare = () => Binding.Loads[RecordId](consumer);
-                Binding.Begin(APIShared.MissionStartKind.LoadedSave);
-                Binding.Read(native, Binding.Session);
+                Binding.Begin(editorMap ? APIShared.MissionStartKind.EditorLoaded : APIShared.MissionStartKind.LoadedSave);
+                Binding.Read(native, Binding.Session,
+                    editorMap ? VersionedSaveLoadSource.EditorMap : VersionedSaveLoadSource.SaveGame);
                 Binding.Ready();
             }
 
