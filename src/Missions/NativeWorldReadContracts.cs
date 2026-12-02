@@ -1,5 +1,7 @@
 using APIShared.GameModes;
+using SHCDESE.API;
 using System;
+using System.Collections.Generic;
 
 namespace APIShared
 {
@@ -27,9 +29,9 @@ namespace APIShared
         public GameModeSnapshot Mode => Mission?.Mode ?? default;
     }
 
-    /// <summary>Protected observations of the existing mission owner's native-world publication. No hooks,
-    /// polling, dispatch or native memory access are added. This client is process-lived and not disposable.</summary>
-    public sealed class NativeWorldReadClient
+    /// <summary>Protected observations of the current native world. No hooks,
+    /// polling or dispatch are added. This client is process-lived and not disposable.</summary>
+    public sealed partial class NativeWorldReadClient
     {
         private readonly NativeWorldReadReader reader;
         internal NativeWorldReadClient(NativeWorldReadReader reader)
@@ -57,5 +59,34 @@ namespace APIShared
         public bool TryReadCurrent(NativeWorldReadSnapshot expectedWorld,
             out NativeWorldReadSnapshot current, out string reason) =>
             reader.TryRead(expectedWorld, true, out current, out reason);
+
+        /// <summary>Reads copied data for one playable game tile. The caller must already hold <see cref="SyncRoot"/>.
+        /// Returns false with a default result when the tile is invalid, the world is unavailable or its publication
+        /// changes before the read completes. Inspect the result for object and owner availability.</summary>
+        public bool TryReadTile(int x, int y, out WorldTileInfo tile)
+        {
+            tile = default;
+            if (!TryReadCurrent(out var expected, out _) ||
+                !WorldTileQueries.TryRead(GameTileManagerAPI.Instance, x, y, out var observed) ||
+                !TryReadCurrent(expected, out _, out _)) return false;
+            tile = observed;
+            return true;
+        }
+
+        /// <summary>Finds live building records on playable tiles within a square radius, including the origin.
+        /// Distance is the larger of the two axis offsets to the nearest occupied tile. Results contain each
+        /// resolved record once, sorted by distance then by ID. Radius zero checks the origin alone.</summary>
+        /// <remarks>The caller must already hold <see cref="SyncRoot"/>. Work is bounded by the map area and
+        /// runs synchronously on demand. A successful empty result is distinct from failure. Failure returns
+        /// null on invalid input, loss of a coherent world or an unavailable read.</remarks>
+        public bool TryFindBuildingsNearTile(int x, int y, int radius, out IReadOnlyList<NearbyBuildingInfo> buildings)
+        {
+            buildings = null;
+            if (radius < 0 || !TryReadCurrent(out var expected, out _) ||
+                !WorldTileQueries.TryFindBuildings(GameTileManagerAPI.Instance, x, y, radius, out var observed) ||
+                !TryReadCurrent(expected, out _, out _)) return false;
+            buildings = observed;
+            return true;
+        }
     }
 }

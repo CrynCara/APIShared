@@ -2806,13 +2806,21 @@ APIShared.NativeSites.NativeSiteSpan | public int Rva { get; }
 APIShared.NativeSites.NativeSiteSpan | public override string ToString()
 APIShared.NativeSites.NativeSiteSpan | public string ExpectedOriginalSha256 { get; }
 APIShared.NativeWorldReadClient | public sealed class APIShared.NativeWorldReadClient
+APIShared.NativeWorldReadClient | public bool TryFindBuildingsNearTile(int x, int y, int radius, out System.Collections.Generic.IReadOnlyList<APIShared.NearbyBuildingInfo> buildings)
 APIShared.NativeWorldReadClient | public bool TryReadCurrent(APIShared.NativeWorldReadSnapshot expectedWorld, out APIShared.NativeWorldReadSnapshot current, out string reason)
 APIShared.NativeWorldReadClient | public bool TryReadCurrent(out APIShared.NativeWorldReadSnapshot current, out string reason)
+APIShared.NativeWorldReadClient | public bool TryReadTile(int x, int y, out APIShared.WorldTileInfo tile)
+APIShared.NativeWorldReadClient | public bool TryReadWallCorner(int x, int y, out APIShared.WorldWallCorner corner)
 APIShared.NativeWorldReadClient | public object SyncRoot { get; }
 APIShared.NativeWorldReadSnapshot | public struct APIShared.NativeWorldReadSnapshot
 APIShared.NativeWorldReadSnapshot | public APIShared.GameModes.GameModeSnapshot Mode { get; }
 APIShared.NativeWorldReadSnapshot | public APIShared.MissionContext Mission { get; }
 APIShared.NativeWorldReadSnapshot | public long WorldId { get; }
+APIShared.NearbyBuildingInfo | public struct APIShared.NearbyBuildingInfo
+APIShared.NearbyBuildingInfo | public SHCDESE.Interop.eStructs BuildingType { get; }
+APIShared.NearbyBuildingInfo | public int BuildingId { get; }
+APIShared.NearbyBuildingInfo | public int DistanceInTiles { get; }
+APIShared.NearbyBuildingInfo | public int OwnerPlayerId { get; }
 APIShared.Networking.AuthenticatedChoreChannel<T> | public sealed class APIShared.Networking.AuthenticatedChoreChannel<T> where T : class
 APIShared.Networking.AuthenticatedChoreChannel<T> | public APIShared.Networking.NetworkSendResult Send(T packet)
 APIShared.Networking.AuthenticatedChoreChannel<T> | public bool IsAvailable { get; }
@@ -4828,3 +4836,19 @@ APIShared.WorldMutations.WorldMutationSource | MoatDig = 2048
 APIShared.WorldMutations.WorldMutationSource | MoatFill = 4096
 APIShared.WorldMutations.WorldMutationSource | None = 0
 APIShared.WorldMutations.WorldMutationSource | WallRemoval = 16384
+APIShared.WorldTileInfo | public struct APIShared.WorldTileInfo
+APIShared.WorldTileInfo | public SHCDESE.Interop.Enums.TilePropertyFlag Flags { get; }
+APIShared.WorldTileInfo | public SHCDESE.Interop.eStructs BuildingType { get; }
+APIShared.WorldTileInfo | public bool IsFreeStandingWall { get; }
+APIShared.WorldTileInfo | public bool IsStockpileConnection { get; }
+APIShared.WorldTileInfo | public int BuildingId { get; }
+APIShared.WorldTileInfo | public int OwnerPlayerId { get; }
+APIShared.WorldTileInfo | public int RegisteredBuildingId { get; }
+APIShared.WorldTileInfo | public int TileId { get; }
+APIShared.WorldWallCorner | public struct APIShared.WorldWallCorner
+APIShared.WorldWallCorner | public APIShared.WorldWallCornerTile First { get; }
+APIShared.WorldWallCorner | public APIShared.WorldWallCornerTile Second { get; }
+APIShared.WorldWallCornerTile | public struct APIShared.WorldWallCornerTile
+APIShared.WorldWallCornerTile | public int OwnerPlayerId { get; }
+APIShared.WorldWallCornerTile | public int X { get; }
+APIShared.WorldWallCornerTile | public int Y { get; }

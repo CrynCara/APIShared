@@ -53,8 +53,8 @@ lock (reads.SyncRoot)
 Log($"World {observed.WorldId}, mission {observed.Mission.SessionId}, mode {observed.Mode.Kind}");
 ```
 
-Every read requires the calling thread to hold the exact `SyncRoot`. Reads do not
-acquire a lock, dispatch, call consumers or look up units/native game state. They
+Every read requires the calling thread to hold the exact `SyncRoot`. Metadata reads do not
+acquire a lock, dispatch or call consumers. They
 compare the existing owner's volatile native-load receipt with its exact
 managed-ready context and recheck both publications before returning.
 
@@ -90,6 +90,35 @@ snapshot. Default snapshots fail. `WorldId` and `Mission.SessionId` are diagnost
 process-local numbers; they are not persistence, wire or cross-process tokens,
 and numeric equality cannot replace the opaque check. Historical snapshots remain
 immutable and may be retained as values.
+
+## Read tiles, nearby buildings and wall corners
+
+`TryReadTile` copies the flags, building registration, resolved building type
+and owner for one playable tile. A live stockpile sector can be resolved from
+a connector even when the ordinary building grid is empty. The raw grid entry
+and resolved ID are separate fields. A tower or gatehouse carrying the wall flag
+retains its building association. A free-standing wall supplies the player ID
+stored on the tile. Owner zero means neutral or unavailable.
+
+`TryFindBuildingsNearTile` resolves distinct live building records within a square
+radius, measured in tiles. The distance is the minimum over occupied tiles of
+the larger absolute X or Y offset. A multi-tile building counts once; a stockpile
+sector counts as its own native record. Results sort by distance then record ID.
+Radius zero checks the query tile. A successful empty result contains no matches;
+failure leaves the result null.
+
+`TryReadWallCorner` reports the two game-map tiles contributing to a verified
+corner filler on the audited native build. Each wall has its own owner value.
+Mixed ownership and unavailable owners remain visible to the caller. A false
+result leaves the output at its default value.
+
+
+These calls run on demand with the same caller-held monitor. They use the
+Script Extender's checked map access, keep native pointers inside the calls,
+and recheck the same opaque world before publishing values. Nearby lookup
+scans a map-clamped area synchronously, so use a radius appropriate to the
+work rather than calling it from a frequent callback. Each caller chooses
+how to use the returned facts.
 
 ## Limits and native ownership
 
