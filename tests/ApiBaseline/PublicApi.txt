@@ -324,6 +324,7 @@ APIShared.Audio.UnitVoiceTargetKind | Resource = 2
 APIShared.Audio.UnitVoiceTargetKind | Vanilla = 1
 APIShared.Automation.AutomationClient | public sealed class APIShared.Automation.AutomationClient
 APIShared.Automation.AutomationClient | public APIShared.Automation.AutomationRun Start(System.Guid runId, System.Collections.Generic.IEnumerable<APIShared.Automation.AutomationStep> steps, BepInEx.Logging.ManualLogSource logger, System.Action<APIShared.Automation.AutomationResult> completed = null, bool quitWhenDone = false)
+APIShared.Automation.AutomationClient | public APIShared.Automation.AutomationRun StartManual(System.Guid runId, System.Collections.Generic.IEnumerable<APIShared.Automation.AutomationStep> steps, BepInEx.Logging.ManualLogSource logger, System.Action<APIShared.Automation.AutomationResult> completed = null, bool quitWhenDone = false)
 APIShared.Automation.AutomationResult | public sealed class APIShared.Automation.AutomationResult
 APIShared.Automation.AutomationResult | public APIShared.Automation.AutomationStatus Status { get; }
 APIShared.Automation.AutomationResult | public System.Guid RunId { get; }
@@ -342,6 +343,7 @@ APIShared.Automation.AutomationRun | public System.Collections.Generic.IEnumerab
 APIShared.Automation.AutomationRun | public System.Collections.Generic.IEnumerable<APIShared.Automation.AutomationWait> StartSkirmish(string map, System.Collections.Generic.IEnumerable<SHCDESE.Interop.AILords> opponents, int? peaceTimeMinutes, System.Action beforeLaunch, bool spectator)
 APIShared.Automation.AutomationRun | public System.Collections.Generic.IEnumerable<APIShared.Automation.AutomationWait> ZoomStep(APIShared.MissionContext mission, bool zoomIn, System.Action<float> actualScale)
 APIShared.Automation.AutomationRun | public T InSimulation<T>(APIShared.MissionContext mission, System.Func<T> action)
+APIShared.Automation.AutomationRun | public bool AdvanceFrame()
 APIShared.Automation.AutomationRun | public bool TryCaptureScreenshot(string path, out string reason)
 APIShared.Automation.AutomationRun | public bool TryGetDrawnTileSprite(int gameX, int gameY, APIShared.Automation.DrawnSpriteLayer layer, out APIShared.Automation.DrawnSpriteInfo info, out string reason)
 APIShared.Automation.AutomationRun | public bool TryGetDrawnTileSprite(int gameX, int gameY, out APIShared.Automation.DrawnSpriteInfo info, out string reason)

@@ -203,6 +203,7 @@ See [Safe managed IL patches](THIRD_PARTY_GUIDE.md#safe-managed-il-patches).
 | Entry point | Contract |
 | --- | --- |
 | `ModApiClient.Automation.Start` | Explicit Unity-thread test run, one active run per process, frame-driven steps and monotonic timeouts |
+| `AutomationClient.StartManual`, `AutomationRun.AdvanceFrame` | Existing Unity Update drivers can advance the shared run once per frame, with pending mission PlayState observation before the test step |
 | `AutomationRun.LoadSave`, `StartSkirmish` | Local game transitions with a matching managed mission receipt |
 | `StartSkirmish(SkirmishStartOptions)` | Local player or spectator setup with a map, teams, authored start positions, built-in or custom lords, AIV/AIC selection and starting rules including Extreme Troops |
 | `StartSkirmish(map, opponents, peaceTimeMinutes, beforeLaunch)` | One synchronous Unity preparation after lobby setup, followed by live room/map revalidation before ordinary Play; existing overload remains unchanged |

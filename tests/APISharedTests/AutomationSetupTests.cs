@@ -111,6 +111,115 @@ namespace APISharedTests
                 Assert.ThrowsExactly<ArgumentOutOfRangeException>(()=>AutomationRun.SkirmishLobbyLordType(lord));
         }
 
+        [TestMethod, DoNotParallelize]
+        public void ManualFrameChecksReadinessAndIgnoresDuplicateReentrantAndRenderAdvances()
+        {
+            const System.Reflection.BindingFlags staticPrivate =
+                System.Reflection.BindingFlags.Static | System.Reflection.BindingFlags.NonPublic;
+            var active = typeof(AutomationClient).GetField("active", staticPrivate);
+            var render = typeof(AutomationClient).GetMethod("Drive", staticPrivate);
+            Assert.IsNull(active.GetValue(null));
+            var trace = new List<string>();
+            AutomationRun run = null;
+            AutomationResult result = null;
+            int cleanups = 0;
+            bool nestedAccepted = false;
+            bool callbackKeptSlot = false;
+            IEnumerable<AutomationWait> Step()
+            {
+                try { trace.Add("step"); yield return AutomationWait.NextFrame; trace.Add("resume"); }
+                finally { cleanups++; }
+            }
+
+            run = new AutomationRun(Guid.NewGuid(), new[]
+            {
+                new AutomationStep("manual", TimeSpan.FromMinutes(1), _ => Step())
+            }, null, null, new BepInEx.Logging.ManualLogSource("AutomationManualFixture"), value =>
+            {
+                result = value;
+                callbackKeptSlot = ReferenceEquals(run, active.GetValue(null));
+            }, false, () =>
+            {
+                trace.Add("readiness");
+                nestedAccepted |= run.AdvanceManualFrame(100);
+            });
+
+            try
+            {
+                active.SetValue(null, run);
+                // UiWork can still have a captured callback from the previous render-driven run.
+                render.Invoke(null, null);
+                Assert.AreEqual(0, trace.Count);
+                Assert.IsTrue(run.AdvanceManualFrame(0));
+                Assert.IsTrue(run.AdvanceManualFrame(0));
+                CollectionAssert.AreEqual(new[] { "readiness", "step" }, trace);
+                Assert.IsTrue(nestedAccepted);
+                Assert.IsTrue(run.AdvanceManualFrame(1));
+                CollectionAssert.AreEqual(new[] { "readiness", "step", "readiness", "resume" }, trace);
+                Assert.AreEqual(1, cleanups);
+                Assert.IsFalse(run.AdvanceManualFrame(2));
+                Assert.AreEqual(AutomationStatus.Passed, result.Status);
+                Assert.IsTrue(callbackKeptSlot);
+                Assert.IsNull(active.GetValue(null));
+                var successor = new AutomationRun(Guid.NewGuid(), Array.Empty<AutomationStep>(), null, null, null, null, false);
+                active.SetValue(null, successor);
+                Assert.IsFalse(run.AdvanceManualFrame(3));
+                Assert.AreSame(successor, active.GetValue(null));
+                Assert.ThrowsExactly<InvalidOperationException>(() => successor.AdvanceManualFrame(3));
+            }
+            finally { active.SetValue(null, null); }
+        }
+
+        [TestMethod, DoNotParallelize]
+        public void CancelledManualRunDisposesOnceOnItsNextFrame()
+        {
+            const System.Reflection.BindingFlags staticPrivate =
+                System.Reflection.BindingFlags.Static | System.Reflection.BindingFlags.NonPublic;
+            var active = typeof(AutomationClient).GetField("active", staticPrivate);
+            var context = typeof(APIShared.Internal.UnityMainThreadDispatch).GetField("unityContext", staticPrivate);
+            var thread = typeof(APIShared.Internal.UnityMainThreadDispatch).GetField("unityThreadId", staticPrivate);
+            object oldContext = context.GetValue(null), oldThread = thread.GetValue(null);
+            Assert.IsNull(active.GetValue(null));
+            int cleanups = 0, readinessChecks = 0, reports = 0;
+            AutomationStatus status = AutomationStatus.Passed;
+            IEnumerable<AutomationWait> Step()
+            {
+                try { yield return AutomationWait.NextFrame; }
+                finally { cleanups++; }
+            }
+            var run = new AutomationRun(Guid.NewGuid(), new[]
+            {
+                new AutomationStep("cancellable", TimeSpan.FromMinutes(1), _ => Step())
+            }, null, null, new BepInEx.Logging.ManualLogSource("AutomationManualFixture"), result =>
+            {
+                reports++;
+                status = result.Status;
+            }, false, () => readinessChecks++);
+            try
+            {
+                context.SetValue(null, new System.Threading.SynchronizationContext());
+                thread.SetValue(null, System.Threading.Thread.CurrentThread.ManagedThreadId);
+                active.SetValue(null, run);
+                Assert.IsTrue(run.AdvanceManualFrame(4));
+                run.Cancel();
+                run.Cancel();
+                Assert.IsTrue(run.AdvanceManualFrame(4));
+                Assert.AreEqual(0, cleanups);
+                Assert.IsFalse(run.AdvanceManualFrame(5));
+                Assert.IsFalse(run.AdvanceManualFrame(6));
+                Assert.AreEqual(1, cleanups);
+                Assert.AreEqual(1, readinessChecks);
+                Assert.AreEqual(1, reports);
+                Assert.AreEqual(AutomationStatus.Cancelled, status);
+            }
+            finally
+            {
+                active.SetValue(null, null);
+                thread.SetValue(null, oldThread);
+                context.SetValue(null, oldContext);
+            }
+        }
+
         [TestMethod]
         public void PreparationRunsOnceBeforeValidationAndPlayUsesValidatedReceiver()
         {

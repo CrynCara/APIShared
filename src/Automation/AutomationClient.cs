@@ -23,7 +23,21 @@ namespace APIShared.Automation
         /// completion, cancellation or failure. Callers must keep iterator cleanup safe if the mission has ended.
         /// An explicit quit request flushes the result and exits the process after completion.</remarks>
         public AutomationRun Start(Guid runId, IEnumerable<AutomationStep> steps, ManualLogSource logger,
-            Action<AutomationResult> completed = null, bool quitWhenDone = false)
+            Action<AutomationResult> completed = null, bool quitWhenDone = false) =>
+            StartCore(runId, steps, logger, completed, quitWhenDone, manual: false);
+
+        /// <summary>Starts one process-wide test run for an existing Unity Update driver to advance explicitly.</summary>
+        /// <remarks>Use after APIShared initialization on the validated Unity thread. Call the returned run's
+        /// <see cref="AutomationRun.AdvanceFrame"/> from Update until it returns false, including after requesting
+        /// cancellation or receiving a result with <paramref name="quitWhenDone"/> enabled. This mode leaves
+        /// before-render work to its existing scheduler. A concurrent run, invalid input or missing prerequisite
+        /// throws as in <see cref="Start"/>. Render-dependent actions still need a rendered game view.</remarks>
+        public AutomationRun StartManual(Guid runId, IEnumerable<AutomationStep> steps, ManualLogSource logger,
+            Action<AutomationResult> completed = null, bool quitWhenDone = false) =>
+            StartCore(runId, steps, logger, completed, quitWhenDone, manual: true);
+
+        private AutomationRun StartCore(Guid runId, IEnumerable<AutomationStep> steps, ManualLogSource logger,
+            Action<AutomationResult> completed, bool quitWhenDone, bool manual)
         {
             RequireUnity();
             if (runId == Guid.Empty) throw new ArgumentException("A run identity is required.", nameof(runId));
@@ -38,13 +52,17 @@ namespace APIShared.Automation
                 throw new InvalidOperationException(diagnostic.Reason);
             if (!owner.TryGetMissionPlayStateReadiness(out var readiness, out diagnostic))
                 throw new InvalidOperationException(diagnostic.Reason);
-            if (driver == null && !ApiShared.ForMod(APISharedPlugin.PluginGuid).Ui.TryRegisterBeforeRender(
+            Action prepareManualFrame = null;
+            if (manual)
+                prepareManualFrame = MissionPlayStateReadinessService.BindAutomationPump(readiness);
+            else if (driver == null && !ApiShared.ForMod(APISharedPlugin.PluginGuid).Ui.TryRegisterBeforeRender(
                 "ingame-test-automation", Drive, out driver, out var reason, 1000))
                 throw new InvalidOperationException(reason);
 
-            var run = new AutomationRun(runId, sequence, missions, readiness, logger, completed, quitWhenDone);
+            var run = new AutomationRun(runId, sequence, missions, readiness, logger, completed, quitWhenDone,
+                prepareManualFrame);
             active = run;
-            driver.SetContinuous(true);
+            if (!manual) driver.SetContinuous(true);
             return run;
         }
 
@@ -56,9 +74,20 @@ namespace APIShared.Automation
 
         private static void Drive()
         {
-            if (active == null || !active.Drive()) return;
+            var current = active;
+            // A callback captured by the render scheduler can still arrive after its demand is turned off.
+            if (current == null || current.IsManuallyDriven || !current.Drive()) return;
             active = null;
             driver.SetContinuous(false);
+        }
+
+        internal static bool IsCurrent(AutomationRun run) => ReferenceEquals(active, run);
+
+        internal static bool DriveManualRun(AutomationRun run)
+        {
+            if (!run.Drive()) return true;
+            active = null;
+            return false;
         }
     }
 
@@ -72,6 +101,7 @@ namespace APIShared.Automation
         private readonly ManualLogSource log;
         private Action<AutomationResult> completed;
         private readonly bool quitWhenDone;
+        private readonly Action prepareManualFrame;
         private readonly Stopwatch clock = new Stopwatch();
         private int index = -1;
         private TimeSpan waitSince;
@@ -79,13 +109,47 @@ namespace APIShared.Automation
         private AutomationWait wait;
         private long boundSession;
         private bool cancelled, finished;
+        private int? lastManualFrame;
+        private bool advancingManualFrame;
 
         internal AutomationRun(Guid id, AutomationStep[] steps, IMissionLifecycleCapability missions,
             IMissionPlayStateReadinessCapability readiness, ManualLogSource log,
             Action<AutomationResult> completed, bool quitWhenDone)
+            : this(id, steps, missions, readiness, log, completed, quitWhenDone, null) { }
+
+        internal AutomationRun(Guid id, AutomationStep[] steps, IMissionLifecycleCapability missions,
+            IMissionPlayStateReadinessCapability readiness, ManualLogSource log,
+            Action<AutomationResult> completed, bool quitWhenDone, Action prepareManualFrame)
         {
             this.id = id; this.steps = steps; this.missions = missions; this.readiness = readiness;
             this.log = log; this.completed = completed; this.quitWhenDone = quitWhenDone;
+            this.prepareManualFrame = prepareManualFrame;
+        }
+
+        internal bool IsManuallyDriven => prepareManualFrame != null;
+
+        /// <summary>Advances an active manual run at most once per Unity frame and returns whether it still owns the run slot.</summary>
+        /// <remarks>Call only on the validated Unity thread from the Update phase of an existing test driver.
+        /// Throws for a render-driven run. A stale manual run returns false. Repeated or nested calls while
+        /// active leave the current advance in place. Pending shared PlayState readiness is checked before the
+        /// test advance. Steps, waits, cleanup, result delivery and the optional quit grace use the existing
+        /// run semantics. Keep advancing until false even when a result was already reported.</remarks>
+        public bool AdvanceFrame()
+        {
+            AutomationClient.RequireUnity();
+            return AdvanceManualFrame(UnityEngine.Time.frameCount);
+        }
+
+        internal bool AdvanceManualFrame(int frame)
+        {
+            if (!IsManuallyDriven) throw new InvalidOperationException("This test run is driven before rendering.");
+            if (!AutomationClient.IsCurrent(this)) return false;
+            if (advancingManualFrame || lastManualFrame == frame) return true;
+            lastManualFrame = frame;
+            // Mark before readiness and test callbacks. Neither may recursively move the active iterator.
+            advancingManualFrame = true;
+            try { return AutomationClient.DriveManualRun(this); }
+            finally { advancingManualFrame = false; }
         }
 
         /// <summary>Requests cancellation at the next runner advance on Unity. Repeated calls are harmless.</summary>
@@ -112,6 +176,7 @@ namespace APIShared.Automation
 
             try
             {
+                if (!cancelled) prepareManualFrame?.Invoke();
                 if (cancelled) return Finish(AutomationStatus.Cancelled, "Cancellation requested.");
                 if (iterator == null)
                 {

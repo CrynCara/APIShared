@@ -30,7 +30,7 @@ namespace APIShared.Automation
         private AutomationWait(string description, TimeSpan delay, Func<bool> condition)
         { Description = description; Duration = delay; Condition = condition; }
 
-        /// <summary>Resumes on a later rendered frame, including while the simulation is paused.</summary>
+        /// <summary>Resumes on a later frame of the selected Unity driver, including while the simulation is paused.</summary>
         public static AutomationWait NextFrame { get; } = new AutomationWait("next frame", TimeSpan.Zero, null);
 
         /// <summary>Resumes on a later frame at or after the nonnegative monotonic delay.</summary>
