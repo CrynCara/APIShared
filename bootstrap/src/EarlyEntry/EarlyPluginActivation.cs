@@ -87,7 +87,7 @@ namespace APIShared.DependencyBootstrap
         internal static bool BeginSelection() => broker.BeginSelection();
         internal static void BindSelected(IEnumerable<EarlyPluginIdentity> identities,EarlyProviderCatalog providers=null)
         {providers?.Register(broker);broker.BindSelected(identities);}
-        internal static void BeforePlugin(Type type,ISet<string> failed,bool validPair) => broker.BeforePlugin(type,failed,validPair);
+        internal static void BeforePlugin(Type type,ISet<string> failed,Func<bool> validatePair) => broker.BeforePlugin(type,failed,validatePair);
         internal static void Unavailable(string reason) => broker.Unavailable(reason);
         internal static void CompleteStartup() => broker.CompleteStartup();
     }
@@ -101,7 +101,7 @@ namespace APIShared.DependencyBootstrap
         private EarlyPluginActivationRegistration[] ordered=Array.Empty<EarlyPluginActivationRegistration>();
         private Dictionary<string,EarlyPluginIdentity> selected;
         private IReadOnlyList<EarlyPluginIdentity> selectedView;
-        private readonly HashSet<string> passed=new HashSet<string>(StringComparer.Ordinal);
+        private readonly HashSet<string> awaitingTargets=new HashSet<string>(StringComparer.Ordinal);
         private bool closed,finished;
         private string unavailable;
         internal EarlyPluginActivationBroker(Action<string> report){this.report=report;}
@@ -154,21 +154,25 @@ namespace APIShared.DependencyBootstrap
                     Array.Sort(ordered,(a,b)=>{int c=a.Order.CompareTo(b.Order);if(c!=0)return c;
                         c=StringComparer.Ordinal.Compare(a.OwnerGuid,b.OwnerGuid);return c!=0?c:StringComparer.Ordinal.Compare(a.Id,b.Id);});
                     foreach(var item in ordered)
+                    {
                         item.Set(!selected.ContainsKey(item.OwnerGuid)?EarlyPluginActivationState.OwnerNotSelected:
                             !selected.ContainsKey(item.TargetGuid)?EarlyPluginActivationState.TargetNotSelected:EarlyPluginActivationState.AwaitingTarget,
                             !selected.ContainsKey(item.OwnerGuid)?"Owner was not selected.":
                             !selected.ContainsKey(item.TargetGuid)?"Target was not selected.":"Waiting for the selected target's AddComponent boundary.");
+                        if(item.State==EarlyPluginActivationState.AwaitingTarget)awaitingTargets.Add(item.TargetGuid);
+                    }
                 }
                 catch {SetUnavailable("Invalid selected-winner snapshot.");}
             }
         }
-        internal void BeforePlugin(Type type,ISet<string> failed,bool validPair)
+        internal void BeforePlugin(Type type,ISet<string> failed,Func<bool> validatePair)
         {
             EarlyPluginActivationRegistration[] snapshot;EarlyPluginIdentity target=null;
             lock(sync)
             {
                 if(registrations.Count==0 || finished || unavailable!=null)return;
-                if(!validPair || selected==null){SetUnavailable("Bootstrap pair or selection unavailable before activation.");return;}
+                if(selected==null){SetUnavailable("Bootstrap pair or selection unavailable before activation.");return;}
+                if(awaitingTargets.Count==0)return;
                 try
                 {
                     if(type==null || failed==null)throw new ArgumentException();
@@ -176,12 +180,18 @@ namespace APIShared.DependencyBootstrap
                     foreach(var identity in selected.Values)
                         if(identity.EntryTypeName==type.FullName && PathEquals(identity.AssemblyPath,actual))
                         {if(target!=null)throw new ArgumentException();target=identity;}
-                    if(target==null)return; // No selected entry, so no authority to notify a consumer.
-                    if(!passed.Add(target.Guid))return;
+                    // Only a selected, unconsumed observer target needs a file and ownership check.
+                    if(target==null || !awaitingTargets.Remove(target.Guid))return;
                     snapshot=ordered;
                 }
                 catch {SetUnavailable("Loaded plugin identity cannot be matched to the selected entry.");return;}
             }
+            // The target was claimed under sync. Hash files outside it, using a fresh result at
+            // each target. The dispatch loop rechecks the broker state before running callbacks.
+            bool validPair;
+            try { validPair=validatePair!=null && validatePair(); }
+            catch { validPair=false; }
+            if(!validPair){Unavailable("Bootstrap pair or selection unavailable before activation.");return;}
             foreach(var item in snapshot)
             {
                 EarlyPluginActivationContext context;

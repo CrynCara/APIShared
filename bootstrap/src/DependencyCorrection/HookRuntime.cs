@@ -19,6 +19,7 @@ namespace APIShared.DependencyBootstrap
     {
         private static PairActivation activation;
         private static ILHook chainHook;
+        private static readonly Func<bool> validateActivationPair = ValidateActivationPair;
         public const string CoreHash = "8255B28902886085C578B9E427D3073C97002DB85176D2090CDEDA90EF14CE70";
 
         // Reached only through the listener after Chainloader ready, never from Finish.
@@ -173,9 +174,11 @@ namespace APIShared.DependencyBootstrap
         private static void BeforePlugin(Type type, object failed)
         {
             if (!EarlyPluginActivation.HasRegistrations) return;
-            try { EarlyPluginActivation.BeforePlugin(type, failed as ISet<string>, activation != null && activation.IsAccepted()); }
+            try { EarlyPluginActivation.BeforePlugin(type, failed as ISet<string>, validateActivationPair); }
             catch { EarlyPluginActivation.Unavailable("Early activation boundary failed."); }
         }
+
+        private static bool ValidateActivationPair() => activation != null && activation.IsAccepted();
 
         private static bool HashMatches(string path, string expected)
         {

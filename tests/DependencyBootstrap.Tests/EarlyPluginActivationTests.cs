@@ -51,11 +51,11 @@ namespace APIShared.DependencyBootstrap
             Check(broker.BeginSelection(),"Registered demand lost");
             broker.BindSelected(identities);identities.Clear();
             Check(first.State==EarlyPluginActivationState.AwaitingTarget,"Selection did not arm target");
-            broker.BeforePlugin(typeof(EarlyPluginActivationTests),new HashSet<string>(),true);
+            broker.BeforePlugin(typeof(EarlyPluginActivationTests),new HashSet<string>(),()=>true);
             Check(calls.SequenceEqual(new[]{"priority","a","b","z"}),"Nondeterministic observer order or exception blocked siblings");
             Check(first.State==EarlyPluginActivationState.CallbackFailed && second.State==EarlyPluginActivationState.Completed &&
                 z.State==EarlyPluginActivationState.Completed && priority.State==EarlyPluginActivationState.Completed && reports==1,"Completion/error isolation failed");
-            broker.BeforePlugin(typeof(EarlyPluginActivationTests),new HashSet<string>(),true);
+            broker.BeforePlugin(typeof(EarlyPluginActivationTests),new HashSet<string>(),()=>true);
             Check(calls.Count==4,"Boundary replayed");
             broker.CompleteStartup();Check(z.State==EarlyPluginActivationState.Completed,"Completion overwritten at end");
 
@@ -71,19 +71,19 @@ namespace APIShared.DependencyBootstrap
             var failed=new EarlyPluginActivationBroker(null);
             var deadOwner=Add(failed,"owner","a","target",_=>{throw new Exception();});
             failed.BindSelected(new[]{Identity("owner",type:"Owner"),Identity("target")});
-            failed.BeforePlugin(typeof(EarlyPluginActivationTests),new HashSet<string>{"owner"},true);
+            failed.BeforePlugin(typeof(EarlyPluginActivationTests),new HashSet<string>{"owner"},()=>true);
             Check(deadOwner.State==EarlyPluginActivationState.OwnerFailed,"Failed selected owner called");
 
             var mismatch=new EarlyPluginActivationBroker(null);int wrongCalls=0;
             var wrong=Add(mismatch,"owner","a","target",_=>wrongCalls++);
             mismatch.BindSelected(new[]{Identity("owner",type:"Owner"),Identity("target",path:Path.Combine(Path.GetTempPath(),"other.dll"))});
-            mismatch.BeforePlugin(typeof(EarlyPluginActivationTests),new HashSet<string>(),true);
+            mismatch.BeforePlugin(typeof(EarlyPluginActivationTests),new HashSet<string>(),()=>true);
             mismatch.CompleteStartup();Check(wrongCalls==0 && wrong.State==EarlyPluginActivationState.TargetSkipped,"Wrong loaded assembly path accepted");
 
             var invalidPair=new EarlyPluginActivationBroker(null);
             var refused=Add(invalidPair,"owner","a","target",_=>{throw new Exception();});
             invalidPair.BindSelected(new[]{Identity("owner",type:"Owner"),Identity("target")});
-            invalidPair.BeforePlugin(typeof(EarlyPluginActivationTests),new HashSet<string>(),false);
+            invalidPair.BeforePlugin(typeof(EarlyPluginActivationTests),new HashSet<string>(),()=>false);
             Check(refused.State==EarlyPluginActivationState.Unavailable,"Unverified bootstrap pair authorized callback");
 
             var empty=new EarlyPluginActivationBroker(null);
@@ -98,8 +98,57 @@ namespace APIShared.DependencyBootstrap
             var noBoundary=new EarlyPluginActivationBroker(null);
             var never=Add(noBoundary,"owner","a","target",_=>{});noBoundary.CompleteStartup();
             Check(never.State==EarlyPluginActivationState.Unavailable,"Missing selection boundary not explicit");
+            ValidatePairOnlyAtObservedPluginBoundaries();
             Console.WriteLine("PASS: early plugin activation "+checks+" checks; actual coordinator/type/MVID, identity/order/lifetime/late-boundary/error contracts; no plugin Awake or game invocation.");
         }
+
+        private static void ValidatePairOnlyAtObservedPluginBoundaries()
+        {
+            var broker = new EarlyPluginActivationBroker(null);
+            var firstType = typeof(EarlyPluginActivationTests);
+            var secondType = typeof(EarlyProviderTests);
+            var thirdType = typeof(PairTests);
+            var unrelated = typeof(ContractTests);
+            int callbacks = 0, validations = 0;
+            var first = Add(broker, "owner", "first", "first-target", _ => callbacks++);
+            var sibling = Add(broker, "owner", "sibling", "first-target", _ => callbacks++);
+            var second = Add(broker, "owner", "second", "second-target", _ => callbacks++);
+            var third = Add(broker, "owner", "third", "third-target", _ => callbacks++);
+            broker.BindSelected(new[] {
+                Identity("owner", type: "Owner"), Identity("first-target", type: firstType.FullName),
+                Identity("second-target", type: secondType.FullName), Identity("third-target", type: thirdType.FullName),
+                Identity("unrelated", type: unrelated.FullName)
+            });
+
+            var failed = new HashSet<string>();
+            bool accepted = true, validatorOutsideLock = false;
+            Func<bool> validate = () => {
+                validations++;
+                var registration = Task.Run(() => broker.TryRegister("owner", "late", "first-target", _ => {}, out _, out _));
+                validatorOutsideLock = registration.Wait(2000) && !registration.Result;
+                return accepted;
+            };
+            broker.BeforePlugin(unrelated, failed, validate);
+            Check(validations == 0 && first.State == EarlyPluginActivationState.AwaitingTarget,
+                "Unobserved selected plugin revalidated the package");
+            broker.BeforePlugin(firstType, failed, validate);
+            Check(validations == 1 && callbacks == 2 && validatorOutsideLock &&
+                first.State == EarlyPluginActivationState.Completed && sibling.State == EarlyPluginActivationState.Completed,
+                "A target must validate once outside the registry lock before dispatching its observers");
+            broker.BeforePlugin(firstType, failed, validate);
+            Check(validations == 1 && callbacks == 2, "A duplicate boundary revalidated or replayed callbacks");
+
+            accepted = false;
+            broker.BeforePlugin(unrelated, failed, validate);
+            Check(validations == 1 && second.State == EarlyPluginActivationState.AwaitingTarget,
+                "An unrelated boundary changed a pending registration");
+            broker.BeforePlugin(secondType, failed, validate);
+            broker.BeforePlugin(thirdType, failed, validate);
+            Check(validations == 2 && callbacks == 2 && second.State == EarlyPluginActivationState.Unavailable &&
+                third.State == EarlyPluginActivationState.Unavailable && first.State == EarlyPluginActivationState.Completed,
+                "A later target reused earlier validation or failed to retire pending observers on rejection");
+        }
+
         private sealed class UnformattableException : Exception
         {
             public override string Message=>throw new Exception("Message must not be read");
