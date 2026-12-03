@@ -3,13 +3,19 @@
   "Author": "Serpens66",
   "Name": "APIShared",
   "Description": "Shared typed native infrastructure and extensible lobby ModSettings preset API for Serps and third-party mods.",
-  "Version": "0.85.0",
+  "Version": "0.86.0",
   "Website": "https://github.com/SHCDE-APIShared/APIShared",
   "MinimumScriptExtenderVersion": "2.14.0",
   "MaximumScriptExtenderVersion": "",
   "Manifest": 1,
   "NetworkMode": 1,
   "SerpChangelog": [
+    {
+      "Version": "0.86.0",
+      "Changes": [
+        "Support complete native-domain multiplayer repair snapshots with individually declared records up to 16 MiB and a 64 MiB cohort; preserve bounded chunks. Use per-peer inactivity deadlines and validated host progress notifications so slow transfers do not time out while advancing."
+      ]
+    },
     {
       "Version": "0.85.0",
       "Changes": [
