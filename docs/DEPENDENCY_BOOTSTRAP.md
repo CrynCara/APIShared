@@ -27,8 +27,9 @@ Historical packages without the companion and pair manifest remain readable.
 A complete pair and an audited loader are required. The actual selected APIShared
 winner must match the runtime path, version and hash. The initially read manifest
 is hash-bound too. Ownership and the complete pair are rechecked at selection and
-before dispatching early callbacks. A failed check disables dispatch for the
-rejected pair. Duplicate/renamed own
+once before dispatch at each selected target with an awaiting observer. Package
+changes are assessed at those boundaries. A failed check disables dispatch for
+the rejected pair. Duplicate/renamed own
 bootstraps and the known dependency diagnostic probe block hook installation.
 Unrelated patchers are not removed. Unknown or unreadable patcher metadata refuses
 early callback dispatch.
