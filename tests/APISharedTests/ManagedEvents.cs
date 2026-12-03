@@ -12,6 +12,88 @@ namespace APISharedTests
     public partial class RuntimeTests
     {
         [TestMethod]
+        public void BuildingPanelSetupObservesTheCompletedTwoArgumentOriginalWithoutChangingIt()
+        {
+            var events = new InterceptionEvent<PresentationPreEventArgs, PresentationPostEventArgs>();
+            var receiver = (CrusaderDE.MainViewModel)System.Runtime.Serialization.FormatterServices.GetUninitializedObject(
+                typeof(CrusaderDE.MainViewModel));
+            var target = typeof(CrusaderDE.MainViewModel).GetMethod(nameof(CrusaderDE.MainViewModel.setUpInbuilding),
+                BindingFlags.Public | BindingFlags.Instance, null, new[] { typeof(int), typeof(int) }, null);
+            TestAssert.AreEqual(typeof(void), target?.ReturnType);
+            TestAssert.IsFalse(PresentationEvents.TryRegister(PresentationOperation.BuildingPanelSetup,
+                "test", "would-veto", _ => { }, _ => { }, out var reason));
+            StringAssert.Contains(reason, "Post observers only");
+            TestAssert.IsFalse(PresentationEvents.TryRegisterViewInputGuard(PresentationOperation.BuildingPanelSetup,
+                "test", "would-guard", (_, _) => false, out _));
+            TestAssert.IsFalse(PresentationEvents.TryRegisterToggleable(PresentationOperation.BuildingPanelSetup,
+                "test", "would-veto", _ => { }, _ => { }, false, out var refused, out _));
+            TestAssert.IsNull(refused);
+
+            int observations = 0, originalCalls = 0;
+            PresentationPostEventArgs observed = null;
+            Action<CrusaderDE.MainViewModel, int, int> original = (self, panel, type) =>
+            {
+                TestAssert.AreSame(receiver, self);
+                TestAssert.AreEqual(originalCalls == 0 ? -4 : 7, panel);
+                TestAssert.AreEqual(originalCalls == 0 ? 12 : 33, type);
+                originalCalls++;
+            };
+            TestAssert.IsTrue(events.TryRegister("a", "faulty-post", null, _ => throw new InvalidOperationException(), out _));
+            TestAssert.IsTrue(events.TryRegister("b", "observe", null, args =>
+            {
+                observed = args;
+                observations++;
+                if (observations == 1)
+                    PresentationEvents.ExecuteBuildingPanelSetup(events, receiver, 7, 33, original);
+            }, out _));
+
+            PresentationEvents.ExecuteBuildingPanelSetup(events, receiver, -4, 12, original);
+
+            TestAssert.AreEqual(2, originalCalls);
+            TestAssert.AreEqual(1, observations);
+            TestAssert.AreEqual(1L, events.CallbackFailures);
+            TestAssert.AreSame(receiver, observed.ViewModel);
+            TestAssert.AreEqual(PresentationOperation.BuildingPanelSetup, observed.Operation);
+            TestAssert.IsTrue(observed.OriginalCompleted);
+            TestAssert.IsNull(observed.Parameter);
+            TestAssert.IsNull(observed.State);
+        }
+
+        [TestMethod]
+        public void BuildingPanelSetupRetainsTheOriginalExceptionAndAllocatesNothingWhenDormant()
+        {
+            var events = new InterceptionEvent<PresentationPreEventArgs, PresentationPostEventArgs>();
+            var registration = new PresentationRegistration(false);
+            PresentationPostEventArgs observed = null;
+            TestAssert.IsTrue(events.TryRegister("test", "observe", null, args => observed = args, out _,
+                isActive: registration.ReadEnabled));
+            int calls = 0;
+            Action<CrusaderDE.MainViewModel, int, int> original = (_, panel, type) => calls += panel + type;
+            for (int i = 0; i < 128; i++) PresentationEvents.ExecuteBuildingPanelSetup(events, null, 1, 1, original);
+            long before = GC.GetAllocatedBytesForCurrentThread();
+            for (int i = 0; i < 1_000; i++) PresentationEvents.ExecuteBuildingPanelSetup(events, null, 1, 1, original);
+            long bytes = GC.GetAllocatedBytesForCurrentThread() - before;
+            TestAssert.AreEqual(0L, bytes);
+            TestAssert.AreEqual(2 * (128 + 1_000), calls);
+            TestAssert.IsNull(observed);
+
+            var failure = new ArgumentException("Original failed.");
+            registration.SetEnabled(true);
+            var thrown = TestAssert.ThrowsExactly<ArgumentException>(() =>
+                PresentationEvents.ExecuteBuildingPanelSetup(events, null, 0, 0, (_, _, _) =>
+                {
+                    registration.SetEnabled(false);
+                    throw failure;
+                }));
+            TestAssert.AreSame(failure, thrown);
+            TestAssert.AreSame(failure, observed.OriginalException);
+            TestAssert.IsFalse(observed.OriginalCompleted);
+            observed = null;
+            PresentationEvents.ExecuteBuildingPanelSetup(events, null, 0, 0, original);
+            TestAssert.IsNull(observed);
+        }
+
+        [TestMethod]
         public void GameActionValidatorChecksFinalInputsAndOwnStateAfterEqualPriorityPre()
         {
             var events = new InterceptionEvent<GameActionPreEventArgs, GameActionPostEventArgs>();

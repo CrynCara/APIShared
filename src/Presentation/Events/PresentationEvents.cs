@@ -31,7 +31,9 @@ namespace APIShared.Presentation
         /// <summary>MainViewModel.ButtonNewTradeType(object); changes the market UI's trade view.</summary>
         MarketChangeTradeType = 10,
         /// <summary>MainViewModel.ButtonExtendedFeaturesFunction(object); shared extended-features button, not limited to the market.</summary>
-        ExtendedFeaturesAction = 11
+        ExtendedFeaturesAction = 11,
+        /// <summary>MainViewModel.setUpInbuilding(int, int) completion. Post observers only.</summary>
+        BuildingPanelSetup = 12
     }
     /// <summary>Immediate HUD inputs. The original object parameter is preserved. Never retain UI objects across panel/map replacement.</summary>
     public sealed class PresentationPreEventArgs : InterceptionPreEventArgs
@@ -79,13 +81,13 @@ namespace APIShared.Presentation
         public PresentationOperation Operation { get; }
         /// <summary>Exact receiver. Use only synchronously; panel lifetime is not extended by this contract.</summary>
         public object Instance { get; }
-        /// <summary>UI receiver for recruitment, troop-panel hover, recharge and market actions; otherwise null.</summary>
+        /// <summary>UI receiver for building panel setup, recruitment, troop-panel hover, recharge and market actions; otherwise null.</summary>
         public MainViewModel ViewModel => Instance as MainViewModel;
         /// <summary>Building rollover receiver; otherwise null.</summary>
         public HUD_Main BuildingHud => Instance as HUD_Main;
         /// <summary>GUI-check receiver; otherwise null.</summary>
         public FatControler Controller => Instance as FatControler;
-        /// <summary>Final UI parameter passed to the original or selected replacement.</summary>
+        /// <summary>Final object parameter passed to the original or selected replacement, or null for building panel setup.</summary>
         public object Parameter { get; }
         /// <summary>True when a Pre observer or final input guard vetoed the complete managed operation.</summary>
         public bool WasSkipped { get; }
@@ -113,15 +115,37 @@ namespace APIShared.Presentation
         private static readonly Action<Action<object>, object> InvokeAction = (original, parameter) => original(parameter);
         private static readonly Site[] sites = CreateSites();
         /// <summary>Registers during Unity startup for the process lifetime. Callbacks run synchronously on the HUD caller thread, outside locks, ordered by order then ordinal owner/ID. No replay or automatic dispatch. Pre may veto the whole operation; vetoes are sticky. Failed Pre changes roll back. Post also reports vetoes and original exceptions; it cannot cancel completed writes. Added registrations join the next invocation. Nested operations from notifications run their originals without recursive notification. Observe in Post when augmenting Vanilla UI, and leave other mods' controls untouched. Duplicate identities or unsupported signatures return false with a reason.</summary>
+        /// <remarks><see cref="PresentationOperation.BuildingPanelSetup"/> accepts Post only. Its two native inputs pass through unchanged and the callback receives the current <see cref="PresentationPostEventArgs.ViewModel"/> with a null object parameter. Check <see cref="PresentationPostEventArgs.OriginalCompleted"/> before using the resulting panel.</remarks>
         public static bool TryRegister(PresentationOperation operation, string ownerGuid, string registrationId,
             Action<PresentationPreEventArgs> pre, Action<PresentationPostEventArgs> post,
             out string reason, int order = 0)
             => TryRegisterWhenActive(operation, ownerGuid, registrationId, pre, post, out reason, order, null);
 
+        /// <summary>Registers during Unity startup using the same ordering and completion contract as
+        /// <see cref="TryRegister"/>. A disabled registration takes part in neither phase. Change its logical
+        /// activation through the returned handle without removing the shared hook. A failed registration
+        /// returns a null handle and the reason.</summary>
+        public static bool TryRegisterToggleable(PresentationOperation operation, string ownerGuid, string registrationId,
+            Action<PresentationPreEventArgs> pre, Action<PresentationPostEventArgs> post, bool initiallyEnabled,
+            out PresentationRegistration registration, out string reason, int order = 0)
+        {
+            var entry = new PresentationRegistration(initiallyEnabled);
+            if (!TryRegisterWhenActive(operation, ownerGuid, registrationId, pre, post, out reason, order, entry.ReadEnabled))
+            { registration = null; return false; }
+            registration = entry;
+            return true;
+        }
+
         internal static bool TryRegisterWhenActive(PresentationOperation operation, string ownerGuid, string registrationId,
             Action<PresentationPreEventArgs> pre, Action<PresentationPostEventArgs> post,
             out string reason, int order, Func<bool> isActive)
         {
+            if (operation == PresentationOperation.BuildingPanelSetup)
+            {
+                if (pre != null) { reason = "Building panel setup accepts Post observers only."; return false; }
+                return BuildingPanelSetupSite.Events.TryRegister(ownerGuid, registrationId, null, post, out reason,
+                    order, isActive: isActive);
+            }
             int index = (int)operation;
             if (index < 0 || index >= sites.Length) { reason = "Unknown presentation operation."; return false; }
             return sites[index].Events.TryRegister(ownerGuid, registrationId, pre, post, out reason, order, isActive: isActive);
@@ -150,6 +174,7 @@ namespace APIShared.Presentation
         /// <summary>Total isolated callback errors at this named site; zero for an unknown operation.</summary>
         public static long GetCallbackFailures(PresentationOperation operation)
         {
+            if (operation == PresentationOperation.BuildingPanelSetup) return BuildingPanelSetupSite.Events.CallbackFailures;
             int index = (int)operation;
             if (index < 0 || index >= sites.Length) return 0;
             return sites[index].Events.CallbackFailures + (sites[index].Guards?.Failures ?? 0);
@@ -223,6 +248,39 @@ namespace APIShared.Presentation
             internal readonly Exception Error;
             internal Completion(PresentationPreEventArgs pre, Exception error) { Pre = pre; Error = error; }
         }
+
+        private static class BuildingPanelSetupSite
+        {
+            private static readonly ManagedInterceptionHook<Action<MainViewModel, int, int>> Hook =
+                new ManagedInterceptionHook<Action<MainViewModel, int, int>>();
+            internal static readonly InterceptionEvent<PresentationPreEventArgs, PresentationPostEventArgs> Events =
+                new InterceptionEvent<PresentationPreEventArgs, PresentationPostEventArgs>(Install);
+
+            private static void Install() => Hook.Install(typeof(MainViewModel), nameof(MainViewModel.setUpInbuilding),
+                typeof(void), new[] { typeof(int), typeof(int) }, Dispatch, nameof(MainViewModel.setUpInbuilding));
+
+            private static void Dispatch(MainViewModel self, int overridePanel, int overrideType) =>
+                ExecuteBuildingPanelSetup(Events, self, overridePanel, overrideType, Hook.Original);
+        }
+
+        internal static void ExecuteBuildingPanelSetup(InterceptionEvent<PresentationPreEventArgs, PresentationPostEventArgs> events,
+            MainViewModel receiver, int overridePanel, int overrideType, Action<MainViewModel, int, int> original)
+        {
+            // Keep the uninterested path free of completion and parameter allocations. The native arguments
+            // are not menu actions that observers may replace or cancel.
+            if (!events.CanNotify) { original(receiver, overridePanel, overrideType); return; }
+            var args = new PresentationPreEventArgs(PresentationOperation.BuildingPanelSetup, receiver, null);
+            var invocation = events.Begin(args);
+            Exception error = null;
+            try { original(receiver, overridePanel, overrideType); }
+            catch (Exception ex) { error = ex; throw; }
+            finally
+            {
+                if (invocation.HasPostObservers)
+                    invocation.Complete(new Completion(args, error), PostFactory);
+            }
+        }
+
         private sealed class Site
         {
             internal readonly InterceptionEvent<PresentationPreEventArgs, PresentationPostEventArgs> Events;
@@ -354,5 +412,18 @@ namespace APIShared.Presentation
                 { Key = key; Allows = allows; }
             }
         }
+    }
+
+    /// <summary>Process-lifetime logical activation for one shared HUD registration.</summary>
+    public sealed class PresentationRegistration
+    {
+        private volatile bool enabled;
+        internal PresentationRegistration(bool enabled) { this.enabled = enabled; }
+        /// <summary>The current activation setting.</summary>
+        public bool IsEnabled => enabled;
+        /// <summary>Enables or disables future invocation snapshots. In-flight callbacks stay paired.
+        /// This operation does not run callbacks, remove hooks or dispatch to the UI thread.</summary>
+        public void SetEnabled(bool value) => enabled = value;
+        internal bool ReadEnabled() => enabled;
     }
 }

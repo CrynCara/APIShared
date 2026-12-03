@@ -374,7 +374,7 @@ Rounded fear coefficients and fixed contributions per signed level use [`Economy
 | `APIShared.ModSettings` | Settings base class, registration, presets, sources and search | Unity-thread UI/registration; host/per-player publication waits for the appropriate lobby/transport identity; personal persistence remains isolated ([guide](MOD_SETTINGS.md#presets-without-serpsmodshost)) |
 | `APIShared.Commands.GameActionEvents` | Managed command Pre, opt-in final validation, Accepted and Post | Startup-thread registration; actual caller thread; order/owner/ID sorting; process lifetime |
 | `APIShared.Presentation.AllyPanelButtonEvents` | Shared ally-panel button interception; first claim wins and later Pre can veto | Startup-thread registration; actual caller thread; [contract](ALLY_GOODS_PANEL.md#coordinating-button-actions) |
-| `APIShared.Presentation.PresentationEvents` | Named HUD Pre/Post; parameter changes, veto and deferred replacement actions | Startup-thread registration; actual presentation caller thread; owner-private State; process lifetime |
+| `APIShared.Presentation.PresentationEvents` | Named HUD interception and Post-only building panel setup with optional logical activation | Startup-thread registration, actual presentation caller thread, owner-private State and process lifetime |
 | `ModApiClient.Ui` | Owner-bound deferred Unity posts and coalesced before-render refresh demand | Managed initialization; pause-capable, thread-safe request/delay/cancel/continuous handles; [contract](THIRD_PARTY_GUIDE.md#deferred-unity-work-and-refresh-demand) |
 | `APIShared.Presentation.VisibleMapRenderEvents` | Ordered native render preparation and reverse cleanup, original exactly once, native dormant guard | Register after native library initialization; caller thread; [contract](THIRD_PARTY_GUIDE.md#shared-render-and-pause-menu-presentation) |
 | `APIShared.Presentation.IngameMenuActions` | Named two-slot ESC rows, inline custom controls (`TryRegisterContent`), explicit takeovers, original-button overrides (`TryOverrideVanillaAction`) and conditional hiding on both pages (`TryRegisterVanillaSuppression`), cached occupancy, optional tooltips and a scrollable additional-actions page | Unity-thread registration/query/providers/commands; event-driven invalidation, permanent registrations; [contract](THIRD_PARTY_GUIDE.md#esc-menu-rows-and-additional-actions) |
@@ -1404,6 +1404,8 @@ so that presenters and other mods can run them for the owner (see
 type, coexisting with other owners' variants by a fixed precedence; `TryGetRecruitmentAreaStatus`
 explains the effective owner for settings presentation (see
 [recruitment-area replacements](BUILDING_PANELS.md#recruitment-area-replacements)).
+`PresentationOperation.BuildingPanelSetup` lets an existing panel owner observe the exact
+ViewModel immediately after Vanilla configures it. See [observing native panel setup](BUILDING_PANELS.md#observing-native-panel-setup).
 
 `APIShared.Buildings.BuildingStates` stores 1 to 12 small values per building identity (ID and
 GlobalId). Owners change values through one tick-synchronous authenticated Chore validated on every
