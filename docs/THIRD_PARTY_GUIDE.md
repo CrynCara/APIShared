@@ -1481,6 +1481,14 @@ follows the button's HUD scale even when Noesis opens it in a separate view.
 See the [catalog](API_CATALOG.md#side-hud-buttons) for layout, refresh, failure,
 tooltip and notification contracts.
 
+### Troop selection categories
+
+Use the owner-bound `TryGetUnitHudPresentation` capability to register a category
+on `UnitHudSurface.TroopSelection`. The shared HUD applies a group click to one
+complete selection readback. If a selected unit can no longer be resolved, the
+click leaves the selection unchanged. A custom group that has no current members
+also leaves it unchanged and emits no category interaction.
+
 ### Side-HUD overlays
 
 With APIShared 0.37.0 or later, call `APIShared.Presentation.SideHudVisibility.TryGetState` with the current
