@@ -111,13 +111,7 @@ namespace APIShared.Automation
             Array.Copy(starts, setup.start_keep_location_order, starts.Length);
             GameData.Instance.setKeepOrder(setup.start_keep_location_order);
             foreach (var selection in ai) selection.Apply();
-            setup.peacetime = plan.PeaceTimeMinutes ?? setup.peacetime;
-            setup.starting_gamespeed = plan.GameSpeed ?? setup.starting_gamespeed;
-            setup.autosave = plan.AutosaveMinutes ?? setup.autosave;
-            if (plan.StartingGoods.HasValue) setup.starting_goods_level = (int)plan.StartingGoods.Value;
-            if (plan.AutoTrade.HasValue) setup.allow_autotrading = plan.AutoTrade.Value ? 1 : 0;
-            if (plan.PrebuiltCastles.HasValue)
-                setup.advopt_pre_build = plan.PrebuiltCastles.Value ? 1 : 0;
+            plan.ApplyRules(setup);
         }
 
         internal void Verify(FRONT_Multiplayer lobby)
@@ -134,13 +128,7 @@ namespace APIShared.Automation
                     (teams[i].HasValue && room.getTeam(participants[i]) != teams[i].Value))
                     throw new InvalidOperationException("A Skirmish player ID or team changed before Play.");
             foreach (var selection in ai) selection.Verify(lobby);
-            if ((plan.PeaceTimeMinutes.HasValue && plan.PeaceTimeMinutes != setup.peacetime) ||
-                (plan.GameSpeed.HasValue && plan.GameSpeed != setup.starting_gamespeed) ||
-                (plan.AutosaveMinutes.HasValue && plan.AutosaveMinutes != setup.autosave) ||
-                (plan.StartingGoods.HasValue && (int)plan.StartingGoods != setup.starting_goods_level) ||
-                (plan.PrebuiltCastles.HasValue && plan.PrebuiltCastles != (setup.advopt_pre_build != 0)) ||
-                (plan.AutoTrade.HasValue && plan.AutoTrade != (setup.allow_autotrading != 0)))
-                throw new InvalidOperationException("A requested Skirmish rule changed before Play.");
+            plan.VerifyRules(setup);
         }
 
         private static Member[] Members(FRONT_Multiplayer lobby) =>

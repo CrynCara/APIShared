@@ -46,6 +46,7 @@ namespace APIShared.Automation
         internal readonly int? PeaceTimeMinutes, GameSpeed, AutosaveMinutes;
         internal readonly bool? PrebuiltCastles, AutoTrade;
         internal readonly SkirmishStartingGoods? StartingGoods;
+        private readonly int? extremeTroopsFlag;
         internal readonly Action BeforeLaunch;
 
         internal SkirmishSetupPlan(SkirmishStartOptions options)
@@ -60,6 +61,9 @@ namespace APIShared.Automation
             PrebuiltCastles = options.PrebuiltCastles;
             AutoTrade = options.AutoTrade;
             StartingGoods = options.StartingGoods;
+            bool? extremeTroops = options.ExtremeTroops;
+            if (extremeTroops.HasValue)
+                extremeTroopsFlag = extremeTroops.Value ? 1 : 0;
             BeforeLaunch = options.BeforeLaunch;
             int humans = Spectator ? 0 : 1;
             if (Spectator && Human != null) throw new ArgumentException("Spectator mode has no human slot.", nameof(options));
@@ -81,6 +85,31 @@ namespace APIShared.Automation
                 .Where(slot => slot.HasValue).ToArray();
             if (positions.Distinct().Count() != positions.Length)
                 throw new ArgumentException("Two participants request the same start position.", nameof(options));
+        }
+
+        internal void ApplyRules(EngineInterface.MultiplayerSetupData setup)
+        {
+            if (extremeTroopsFlag.HasValue)
+                setup.extreme_troops = extremeTroopsFlag.Value;
+            setup.peacetime = PeaceTimeMinutes ?? setup.peacetime;
+            setup.starting_gamespeed = GameSpeed ?? setup.starting_gamespeed;
+            setup.autosave = AutosaveMinutes ?? setup.autosave;
+            if (StartingGoods.HasValue) setup.starting_goods_level = (int)StartingGoods.Value;
+            if (AutoTrade.HasValue) setup.allow_autotrading = AutoTrade.Value ? 1 : 0;
+            if (PrebuiltCastles.HasValue)
+                setup.advopt_pre_build = PrebuiltCastles.Value ? 1 : 0;
+        }
+
+        internal void VerifyRules(EngineInterface.MultiplayerSetupData setup)
+        {
+            if ((extremeTroopsFlag.HasValue && extremeTroopsFlag != setup.extreme_troops) ||
+                (PeaceTimeMinutes.HasValue && PeaceTimeMinutes != setup.peacetime) ||
+                (GameSpeed.HasValue && GameSpeed != setup.starting_gamespeed) ||
+                (AutosaveMinutes.HasValue && AutosaveMinutes != setup.autosave) ||
+                (StartingGoods.HasValue && (int)StartingGoods != setup.starting_goods_level) ||
+                (PrebuiltCastles.HasValue && PrebuiltCastles != (setup.advopt_pre_build != 0)) ||
+                (AutoTrade.HasValue && AutoTrade != (setup.allow_autotrading != 0)))
+                throw new InvalidOperationException("A requested Skirmish rule changed before Play.");
         }
     }
 

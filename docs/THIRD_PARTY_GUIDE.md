@@ -278,6 +278,10 @@ Spectator mode takes two or more AI players and omits the human placement.
 An omitted rule keeps its current lobby value. An explicit peace time
 uses the local engine setup even when the game hides the peace time control.
 Enabling prebuilt castles requires advanced Skirmish rules to be enabled in the lobby.
+Set `ExtremeTroops` to select or clear the stock Extreme Troops rule. An omitted
+value keeps the lobby's setting. Automation verifies an explicit value after
+`BeforeLaunch` and before Play. The mission's effective capacity still depends
+on the engine and map. Measure the running mission when capacity matters.
 
 To specify an AIV, pass a shipped variant (one-based within its Default,
 Community or Historical set) or the exact catalog name or absolute

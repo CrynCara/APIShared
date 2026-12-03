@@ -51,6 +51,34 @@ namespace APISharedTests
         }
 
         [TestMethod]
+        [DataRow(null, 0, 0)]
+        [DataRow(null, 1, 1)]
+        [DataRow(false, 1, 0)]
+        [DataRow(true, 0, 1)]
+        public void ExtremeTroopsPreservesTheStockDefaultOrVerifiesTheExactExplicitFlag(
+            bool? requested, int lobbyFlag, int expected)
+        {
+            var options = new SkirmishStartOptions("map", new[] { new SkirmishAiSlot(AILords.SK_RAT) })
+            {
+                ExtremeTroops = requested
+            };
+            var plan = new SkirmishSetupPlan(options);
+            options.ExtremeTroops = expected == 0;
+            var setup = new EngineInterface.MultiplayerSetupData { extreme_troops = lobbyFlag };
+
+            plan.ApplyRules(setup);
+            Assert.AreEqual(expected, setup.extreme_troops);
+            plan.VerifyRules(setup);
+
+            // The normal BeforeLaunch callback may modify the same live setup before Verify.
+            setup.extreme_troops = 1 - expected;
+            if (requested.HasValue)
+                Assert.ThrowsExactly<InvalidOperationException>(() => plan.VerifyRules(setup));
+            else
+                plan.VerifyRules(setup);
+        }
+
+        [TestMethod]
         public void FixedVariantAndRotationEncodeVanillasNativeSelectors()
         {
             Assert.AreEqual(0, -1 - SkirmishSetupRules.LobbyRotation(0, null));

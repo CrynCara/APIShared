@@ -37,6 +37,10 @@ namespace APIShared.Automation
         public int? AutosaveMinutes { get; set; }
         /// <summary>Starting goods as shown by the lobby. Null uses the lobby value.</summary>
         public SkirmishStartingGoods? StartingGoods { get; set; }
+        /// <summary>Sets the stock Extreme Troops option for this local Skirmish. Null keeps the lobby value.
+        /// Explicit values are applied during Unity-thread lobby setup and verified after <see cref="BeforeLaunch"/>
+        /// before Play. The engine and map still determine the mission's effective unit capacity.</summary>
+        public bool? ExtremeTroops { get; set; }
         /// <summary>Optional synchronous Unity callback after setup and before final validation and Play.</summary>
         public Action BeforeLaunch { get; set; }
     }
