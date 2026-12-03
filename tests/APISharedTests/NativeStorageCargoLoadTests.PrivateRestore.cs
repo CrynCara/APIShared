@@ -521,6 +521,129 @@ namespace APISharedTests
             }
         }
 
+        // Drive the real runtime maintenance read from the final destination probe.
+        // The registry, selected state and exchange owner are production code;
+        // only native probe/wallet leaves use the existing owned-buffer fixture.
+        [TestMethod]
+        [DataRow("commit")]
+        [DataRow("rollback")]
+        [DataRow("probe-fault")]
+        public void NativeStorageReentrantMaintenanceRefusalDoesNotPoisonWorld(string outcome)
+        {
+            using (var fixture = BindPrivateRestoreMembers(out var primary, out var alternate,
+                electArmory: true, armoryCatalog: true))
+            lock (fixture.Gate)
+            using (new PrivateRestoreEngineScope(fixture.Gate))
+            {
+                var destination = new NativeStorageProbe(true, 12, 120, 1, StoragePool.Armory, 45, 50);
+                primary.ArmoryClaims = new[] { new NativeStorageArmoryClaim(12, 120, 1, 4) };
+                OpenPrivateRestoreArchive(fixture, primary, alternate, CheckpointRetiredStock(fixture, primary, alternate));
+                MarkArmoryCapacityReady(fixture);
+                RetirementProbes(fixture, slot => slot == destination.Slot ? destination : RetirementBuilding(slot));
+                Assert.IsTrue(primary.Token.TryPublish(out _, out string reason), reason);
+                // Publishing the private selection does not bind the current shared
+                // archive. Use the same real activation as the existing transaction fixture.
+                Assert.IsTrue(fixture.Runtime.TryGetNativeOccupied(destination, out int occupied));
+                Assert.AreEqual(4, occupied);
+                var state = fixture.CurrentState;
+                var good = new CustomGoodId("reentrant.maintenance", "armory-output");
+                Assert.IsTrue(state.TryRegister(good, StoragePool.Armory, out reason), reason);
+                state.Capture(out byte[] originalGoods, out byte[] originalStores);
+                object world = MissionLifecycleService.NativeWorld;
+                int calls = 0;
+                bool armed = true, failExistingProbe = false;
+                bool nestedSequence = true, stockReadable = false, worldReady = false;
+                bool nestedPrepared = false, nestedPreparedAfter = false;
+                bool nestedStateBefore = false, nestedStateAfter = false;
+                long nestedSequenceValue = -1;
+                GoodsBalance stock = default;
+                string nestedReason = null;
+                RetirementProbes(fixture, slot =>
+                {
+                    if (failExistingProbe && slot == 11)
+                        throw new InvalidOperationException("Controlled failure of an existing published store probe.");
+                    if (slot != destination.Slot) return RetirementBuilding(slot);
+                    if (!armed) return destination;
+                    calls++;
+                    nestedPrepared = state.HasPreparedPublication;
+                    nestedStateBefore = ReferenceEquals(state, fixture.CurrentState);
+                    nestedSequence = fixture.Runtime.TryGetSequence(good.OwnerGuid, out nestedSequenceValue, out nestedReason);
+                    nestedStateAfter = ReferenceEquals(state, fixture.CurrentState);
+                    nestedPreparedAfter = state.HasPreparedPublication;
+                    stockReadable = fixture.Runtime.TryGetStock(PrivateRestoreForeignGood, 1, out stock, out _);
+                    worldReady = fixture.Runtime.IsCurrentWorldReady;
+                    if (outcome == "probe-fault") throw new InvalidOperationException("Controlled final probe failure.");
+                    return outcome == "rollback"
+                        ? new NativeStorageProbe(true, 12, 120, 1, StoragePool.Armory, 46, 50)
+                        : destination;
+                });
+                using (var wallet = new ArmoryTransactionWallet(fixture.Gate, world))
+                {
+                    var exchange = new NativeStorageExchangeEngine(wallet);
+                    var expected = new NativeStorageSnapshot(world, destination, occupied);
+                    var witness = NativeStorageRuntime.ArmoryTransaction.Capture(fixture.Runtime, world, StoragePool.Armory);
+                    Assert.IsTrue(witness.IsElected && witness.CanPrepare,
+                        "The actual current protected Armory witness must own this operation.");
+                    bool applied = exchange.TryExchange(state, good, expected, destination, 1, 1, -10,
+                        out var status, out reason, witness);
+                    armed = false;
+                    Assert.AreEqual(1, calls, "The nested read must run in the actual final destination probe.");
+                    // Assert outside the exchange's preparation catch: a swallowed
+                    // fixture assertion must not masquerade as a valid rollback.
+                    Assert.IsTrue(nestedPrepared && nestedPreparedAfter,
+                        "The final probe must observe the same in-flight prepared owner before and after the nested read.");
+                    Assert.IsTrue(nestedStateBefore && nestedStateAfter,
+                        "The runtime must remain bound to the exact state prepared by the exchange.");
+                    Assert.IsFalse(nestedSequence);
+                    Assert.AreEqual(0L, nestedSequenceValue);
+                    Assert.IsFalse(string.IsNullOrEmpty(nestedReason));
+                    Assert.IsTrue(stockReadable, "Committed stock reads retain their existing behavior during preparation.");
+                    Assert.AreEqual(9L, stock.Quantity);
+                    Assert.IsTrue(worldReady, "A transient overlap must not block the current world.");
+                    Assert.AreSame(state, fixture.CurrentState);
+                    Assert.AreEqual(outcome == "commit", applied, reason);
+                    Assert.AreEqual(outcome == "commit" ? GoodsTransactionStatus.Applied : GoodsTransactionStatus.InvalidRequest, status);
+                    Assert.AreEqual(outcome == "commit" ? 90 : 100, wallet.Gold);
+                    Assert.AreEqual(outcome == "commit" ? 1 : 0, state.GetQuantity(good, destination));
+                    Assert.IsFalse(state.HasPreparedPublication, "Both commit and rollback release the prepared owner.");
+                    if (!applied)
+                    {
+                        state.Capture(out byte[] unchangedGoods, out byte[] unchangedStores);
+                        CollectionAssert.AreEqual(originalGoods, unchangedGoods);
+                        CollectionAssert.AreEqual(originalStores, unchangedStores);
+                    }
+                    Assert.IsTrue(fixture.Runtime.TryGetSequence(good.OwnerGuid, out long sequence, out reason), reason);
+                    Assert.AreEqual(applied ? 1L : 0L, sequence);
+
+                    // A further real operation proves that neither terminal path
+                    // leaves a hidden prepared owner behind. A rollback retries
+                    // the unused sequence; a success makes the matching withdrawal.
+                    var next = new NativeStorageSnapshot(world, destination, occupied + state.GetQuantity(good, destination));
+                    witness = NativeStorageRuntime.ArmoryTransaction.Capture(fixture.Runtime, world, StoragePool.Armory);
+                    Assert.IsTrue(exchange.TryExchange(state, good, next, destination, sequence + 1,
+                        applied ? -1 : 1, 0, out status, out reason, witness), reason);
+                    Assert.AreEqual(GoodsTransactionStatus.Applied, status);
+                    Assert.IsFalse(state.HasPreparedPublication);
+                    Assert.AreEqual(9, state.GetOccupied(11, 111, 1, StoragePool.Granary));
+
+                    if (outcome == "probe-fault")
+                    {
+                        // Once the transient interval has ended, a genuine
+                        // reconciliation failure must still block this world.
+                        state.Capture(out byte[] beforeFaultGoods, out byte[] beforeFaultStores);
+                        failExistingProbe = true;
+                        Assert.IsFalse(fixture.Runtime.TryGetSequence(good.OwnerGuid, out _, out _));
+                        Assert.IsFalse(fixture.Runtime.IsCurrentWorldReady);
+                        Assert.IsFalse(fixture.Runtime.TryGetStock(PrivateRestoreForeignGood, 1, out _, out _));
+                        Assert.IsFalse(state.HasPreparedPublication);
+                        state.Capture(out byte[] afterFaultGoods, out byte[] afterFaultStores);
+                        CollectionAssert.AreEqual(beforeFaultGoods, afterFaultGoods);
+                        CollectionAssert.AreEqual(beforeFaultStores, afterFaultStores);
+                    }
+                }
+            }
+        }
+
         private static NativeStoredGood ForeignArmoryImportGood(RuntimeBinding fixture)
         {
             const BindingFlags flags = BindingFlags.Instance | BindingFlags.NonPublic;
