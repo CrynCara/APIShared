@@ -1067,6 +1067,10 @@ declared `SimulationRelevant` are compared across players before a multiplayer s
 `VersionedSaveWriter.UseVersion` selects a compatible envelope version and reader floor
 for one capture. Usage, the record-version migration policy, the comparison boundary, limits and
 implementation are in [Save data](SAVE_DATA.md).
+`VersionedSaveData.GetAtomicWriteBinding(PreCaptureSaveRoute, out reason)` inspects one
+route without starting a save. It distinguishes an owned framework binding from a
+conditional optional SE provider; see [required atomic records](SAVE_DATA.md#required-atomic-simulation-records)
+for the binding-only contract and unchanged failure behavior.
 The readonly `VersionedSaveLoad.MissionSessionId` associates synchronous archive
 callbacks with queued lifecycle notifications; see the [association contract](SAVE_DATA.md#associating-archive-callbacks-with-a-mission-attempt).
 The registry's internal [tracked-origin and enrolled-capture protocol](SAVE_DATA.md#tracked-origins-and-enrolled-captures)

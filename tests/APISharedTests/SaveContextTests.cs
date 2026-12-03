@@ -41,6 +41,65 @@ namespace APISharedTests
             Assert.AreEqual(savesAndMaps, support.Supports(VersionedSaveScope.SaveGamesAndMaps));
         }
 
+        // These exercise the same production binding classifier used by the public query.
+        // They assert binding facts only, never simulated native authority or current context.
+        [TestMethod]
+        [DataRow(false, true, true, true, true, true, PreCaptureSaveRoute.NormalSave, AtomicSaveRouteBinding.Unavailable)]
+        [DataRow(true, false, true, true, true, true, PreCaptureSaveRoute.NormalSave, AtomicSaveRouteBinding.Unavailable)]
+        [DataRow(true, true, true, false, false, true, PreCaptureSaveRoute.NormalSave, AtomicSaveRouteBinding.FrameworkBound)]
+        [DataRow(true, true, true, false, false, false, PreCaptureSaveRoute.EditorMap, AtomicSaveRouteBinding.FrameworkBound)]
+        [DataRow(true, true, false, true, false, false, PreCaptureSaveRoute.Trail, AtomicSaveRouteBinding.FrameworkBound)]
+        [DataRow(true, true, false, false, true, false, PreCaptureSaveRoute.Synchronized, AtomicSaveRouteBinding.FrameworkBound)]
+        [DataRow(true, true, false, true, true, false, PreCaptureSaveRoute.NormalSave, AtomicSaveRouteBinding.Unavailable)]
+        [DataRow(true, true, false, true, true, false, PreCaptureSaveRoute.EditorMap, AtomicSaveRouteBinding.Unavailable)]
+        [DataRow(true, true, true, false, true, false, PreCaptureSaveRoute.Trail, AtomicSaveRouteBinding.Unavailable)]
+        [DataRow(true, true, true, true, false, false, PreCaptureSaveRoute.Synchronized, AtomicSaveRouteBinding.Unavailable)]
+        [DataRow(true, true, false, false, false, true, PreCaptureSaveRoute.NormalSave, AtomicSaveRouteBinding.OptionalProviderBound)]
+        [DataRow(true, true, false, false, false, true, PreCaptureSaveRoute.EditorMap, AtomicSaveRouteBinding.OptionalProviderBound)]
+        [DataRow(true, true, false, false, false, true, PreCaptureSaveRoute.Trail, AtomicSaveRouteBinding.OptionalProviderBound)]
+        [DataRow(true, true, false, false, false, true, PreCaptureSaveRoute.Synchronized, AtomicSaveRouteBinding.OptionalProviderBound)]
+        [DataRow(true, true, true, true, true, true, PreCaptureSaveRoute.Unknown, AtomicSaveRouteBinding.Unavailable)]
+        [DataRow(true, true, true, true, true, true, (PreCaptureSaveRoute)99, AtomicSaveRouteBinding.Unavailable)]
+        public void AtomicRoutePreflightRequiresWriterFactoryAndItsOwnProducer(bool writer, bool factory,
+            bool normal, bool trail, bool synchronized, bool extender, PreCaptureSaveRoute route, AtomicSaveRouteBinding expected)
+        {
+            var support = new PreCaptureSaveSupport(factory, normal, trail, synchronized, extender);
+            Assert.AreEqual(expected, support.GetBinding(writer, route, out string reason));
+            Assert.AreEqual(expected == AtomicSaveRouteBinding.FrameworkBound, string.IsNullOrEmpty(reason));
+        }
+
+        [TestMethod]
+        public void AtomicRoutePreflightPreservesIndependentRegistrationSupportWhenNormalIsUnavailable()
+        {
+            var synchronizedOnly = new PreCaptureSaveSupport(true, false, false, true, false);
+            Assert.IsTrue(synchronizedOnly.Supports(VersionedSaveScope.SaveGames));
+            Assert.IsTrue(synchronizedOnly.Supports(VersionedSaveScope.SaveGamesAndMaps));
+            Assert.AreEqual(AtomicSaveRouteBinding.Unavailable,
+                synchronizedOnly.GetBinding(true, PreCaptureSaveRoute.NormalSave, out _));
+            Assert.AreEqual(AtomicSaveRouteBinding.Unavailable,
+                synchronizedOnly.GetBinding(true, PreCaptureSaveRoute.EditorMap, out _));
+            Assert.AreEqual(AtomicSaveRouteBinding.FrameworkBound,
+                synchronizedOnly.GetBinding(true, PreCaptureSaveRoute.Synchronized, out _));
+
+            var trailOnly = new PreCaptureSaveSupport(true, false, true, false, false);
+            Assert.IsFalse(trailOnly.Supports(VersionedSaveScope.SaveGames));
+            Assert.IsTrue(trailOnly.Supports(VersionedSaveScope.SaveGamesAndMaps));
+            Assert.AreEqual(AtomicSaveRouteBinding.FrameworkBound,
+                trailOnly.GetBinding(true, PreCaptureSaveRoute.Trail, out _));
+            Assert.AreEqual(AtomicSaveRouteBinding.Unavailable,
+                trailOnly.GetBinding(true, PreCaptureSaveRoute.NormalSave, out _));
+        }
+
+        [TestMethod]
+        public void PublicAtomicRoutePreflightWorksBeforeWriterPublication()
+        {
+            // The managed fixture has not published the native writer.
+            Assert.IsFalse(WorkerProductionCriticalSaveRuntime.IsAvailable);
+            Assert.AreEqual(AtomicSaveRouteBinding.Unavailable,
+                VersionedSaveData.GetAtomicWriteBinding(PreCaptureSaveRoute.Synchronized, out string reason));
+            Assert.IsFalse(string.IsNullOrEmpty(reason));
+        }
+
         private ResolveEventHandler resolve;
         [TestInitialize]
         public void ResolveInstalledExtenderDependencies()
