@@ -1,6 +1,7 @@
 using System;
 using System.Reflection;
 using APIShared.Commands;
+using APIShared.Economy;
 using APIShared.Events;
 using APIShared.Presentation;
 using APIShared.Recruitment;
@@ -429,6 +430,247 @@ namespace APISharedTests
             TestAssert.IsNull(firstPost.CompletionException);
             TestAssert.AreEqual(0L, events.CallbackFailures);
         }
+
+        [TestMethod]
+        public void MarketSelectionAcknowledgesTheAnchorThenDeliversOnlyTheCurrentOwnersTaggedClicks()
+        {
+            var fixture = new MarketSelectionFixture();
+            int fishTrades = 0;
+            MarketSelectionTrade trade = default;
+            var medium = fixture.Register("medium", value => { trade = value; return true; });
+            var fish = fixture.Register("fish", _ => { fishTrades++; return true; });
+            TestAssert.IsFalse(fixture.Broker.TryRegister("fish", "good", _ => true, out _, out _));
+
+            TestAssert.IsTrue(medium.TryBegin(fixture.Receiver, 24, out var mediumLease));
+            TestAssert.AreEqual(MarketSelectionStatus.Pending, mediumLease.GetStatus(out _));
+            TestAssert.IsFalse(mediumLease.TrySubmit(MarketPriceDirection.Buy, 5));
+
+            fixture.Observe(23, 6, 90);
+            TestAssert.AreEqual(MarketSelectionStatus.Pending, mediumLease.GetStatus(out _));
+            fixture.Frame = fixture.CreateFrame(24, 6, 90);
+            TestAssert.AreEqual(MarketSelectionStatus.Pending, mediumLease.GetStatus(out _));
+            fixture.GuiCheck();
+            TestAssert.AreEqual(MarketSelectionStatus.Active, mediumLease.GetStatus(out var context));
+            TestAssert.AreEqual(1, context.PlayerId);
+            TestAssert.AreEqual(6, context.BuildingId);
+            TestAssert.AreEqual(90u, context.BuildingGlobalId);
+            TestAssert.AreEqual(24, context.NativeAnchor);
+            int reads = fixture.Reads;
+            fixture.GuiCheck();
+            TestAssert.AreEqual(reads, fixture.Reads);
+            TestAssert.IsTrue(mediumLease.TrySubmit(MarketPriceDirection.Sell, 25));
+            TestAssert.AreEqual(MarketPriceDirection.Sell, trade.Direction);
+            TestAssert.AreEqual(25, trade.Quantity);
+            TestAssert.AreEqual(90u, trade.Context.BuildingGlobalId);
+
+            // Fish and Medium both open their resource over a stock anchor. Clicking an old control
+            // still references the old selection, even if both were opened over the very same good.
+            TestAssert.IsTrue(fish.TryBegin(fixture.Receiver, 24, out var fishLease));
+            mediumLease.Close();
+            TestAssert.AreEqual(MarketSelectionStatus.Closed, mediumLease.GetStatus(out context));
+            TestAssert.AreEqual(0u, context.BuildingGlobalId);
+            TestAssert.IsFalse(mediumLease.TrySubmit(MarketPriceDirection.Buy, 5));
+            TestAssert.IsTrue(fishLease.TrySubmit(MarketPriceDirection.Buy, 5));
+            TestAssert.AreEqual(1, fishTrades);
+        }
+
+        [TestMethod]
+        public void PendingMarketSelectionCannotAcknowledgeTheAnchorOnAReplacementBuilding()
+        {
+            var fixture = new MarketSelectionFixture();
+            var owner = fixture.Register("medium", _ => true);
+            TestAssert.IsTrue(owner.TryBegin(fixture.Receiver, 24, out var lease));
+            fixture.Observe(24, 6, 91);
+            TestAssert.AreEqual(MarketSelectionStatus.Closed, lease.GetStatus(out _));
+            TestAssert.IsFalse(lease.TrySubmit(MarketPriceDirection.Buy, 5));
+            TestAssert.IsFalse(fixture.Broker.HasPendingDemand());
+        }
+
+        [TestMethod]
+        [DataRow("world")]
+        [DataRow("view-model")]
+        [DataRow("hud")]
+        [DataRow("player")]
+        [DataRow("slot")]
+        [DataRow("global-id")]
+        [DataRow("anchor")]
+        [DataRow("panel-closed")]
+        public void MarketSelectionRevalidatesEveryIdentityBeforeDeliveringAnActiveClick(string change)
+        {
+            var fixture = new MarketSelectionFixture();
+            int trades = 0;
+            var owner = fixture.Register("medium", _ => { trades++; return true; });
+            fixture.Observe(24, 6, 90);
+            TestAssert.IsTrue(owner.TryBegin(fixture.Receiver, 24, out var lease));
+            TestAssert.IsTrue(lease.TrySubmit(MarketPriceDirection.Buy, 5));
+            switch (change)
+            {
+                case "world": fixture.World = new object(); break;
+                case "view-model": fixture.Receiver = NewMarketReceiver(); break;
+                case "hud": fixture.Hud = new object(); break;
+                case "player": fixture.Player = 2; break;
+            }
+            fixture.Frame = fixture.CreateFrame(
+                change == "panel-closed" ? 0 : change == "anchor" ? 22 : 24,
+                change == "slot" ? 7 : 6, change == "global-id" ? 91u : 90u);
+
+            TestAssert.IsFalse(lease.TrySubmit(MarketPriceDirection.Buy, 5));
+            TestAssert.AreEqual(1, trades);
+            TestAssert.AreEqual(MarketSelectionStatus.Closed, lease.GetStatus(out _));
+            TestAssert.IsFalse(fixture.Broker.HasDemand());
+        }
+
+        [TestMethod]
+        public void MarketSelectionKeepsVetoesAndNativeForwardingWhileClearingRealNavigation()
+        {
+            var fixture = new MarketSelectionFixture();
+            var medium = fixture.Register("medium", _ => false);
+            var fish = fixture.Register("fish", _ => false);
+            fixture.Observe(24, 6, 90);
+            TestAssert.IsTrue(medium.TryBegin(fixture.Receiver, 24, out var lease));
+
+            // The same dispatcher is used for native calls. A real stock click remains an
+            // ordinary input even if a custom control happens to hold a live lease.
+            var buySell = new InterceptionEvent<PresentationPreEventArgs, PresentationPostEventArgs>();
+            PresentationPostEventArgs buyPost = null;
+            TestAssert.IsTrue(buySell.TryRegister("legacy", "post", null, args => buyPost = args, out _));
+            var guards = new PresentationEvents.ViewInputGuards();
+            object parameter = new object();
+            int nativeCalls = 0;
+            Action<CrusaderDE.MainViewModel, object> original = (receiver, value) =>
+            {
+                TestAssert.AreSame(fixture.Receiver, receiver);
+                TestAssert.AreSame(parameter, value);
+                nativeCalls++;
+            };
+            PresentationEvents.ExecuteView(buySell, guards, PresentationOperation.MarketBuySell, fixture.Receiver, parameter, original);
+            TestAssert.AreEqual(1, nativeCalls);
+            TestAssert.IsTrue(buyPost.OriginalCompleted);
+            TestAssert.AreEqual(MarketSelectionStatus.Active, lease.GetStatus(out _));
+
+            var select = fixture.CreateNavigationEvents();
+            bool veto = true;
+            bool replace = false;
+            MarketSelectionLease newerLease = null;
+            TestAssert.IsTrue(select.TryRegister("test", "veto-or-replace", args =>
+            {
+                args.SkipOriginalFunction = veto;
+                if (replace)
+                    args.Replacement = _ => TestAssert.IsTrue(fish.TryBegin(fixture.Receiver, 24, out newerLease));
+            }, null, out _));
+            PresentationEvents.ExecuteView(select, guards, PresentationOperation.MarketSelectGoods, fixture.Receiver, parameter, original);
+            TestAssert.AreEqual(1, nativeCalls);
+            TestAssert.AreEqual(MarketSelectionStatus.Active, lease.GetStatus(out _));
+
+            veto = false;
+            PresentationEvents.ExecuteView(select, guards, PresentationOperation.ExtendedFeaturesAction, fixture.Receiver, parameter, original);
+            TestAssert.AreEqual(2, nativeCalls);
+            TestAssert.AreEqual(MarketSelectionStatus.Active, lease.GetStatus(out _));
+
+            replace = true;
+            PresentationEvents.ExecuteView(select, guards, PresentationOperation.MarketSelectGoods, fixture.Receiver, parameter, original);
+            TestAssert.AreEqual(2, nativeCalls);
+            TestAssert.AreEqual(MarketSelectionStatus.Closed, lease.GetStatus(out _));
+            TestAssert.AreEqual(MarketSelectionStatus.Active, newerLease.GetStatus(out _));
+
+            replace = false;
+            // An ordinary selection of the same stock anchor still retires the virtual selection.
+            PresentationEvents.ExecuteView(select, guards, PresentationOperation.MarketSelectGoods, fixture.Receiver, parameter, original);
+            TestAssert.AreEqual(3, nativeCalls);
+            TestAssert.AreEqual(MarketSelectionStatus.Closed, newerLease.GetStatus(out _));
+        }
+
+        [TestMethod]
+        public void MarketSelectionClosesOnAcknowledgementTimeoutAndIsolatesRejectedAndReentrantTrades()
+        {
+            var fixture = new MarketSelectionFixture();
+            int attempts = 0;
+            MarketSelectionLease tag = null;
+            bool nestedAccepted = true;
+            var owner = fixture.Register("fish", _ =>
+            {
+                attempts++;
+                nestedAccepted = tag.TrySubmit(MarketPriceDirection.Sell, 5);
+                if (attempts == 1) return false;
+                throw new InvalidOperationException("test trade failure");
+            });
+            TestAssert.IsTrue(owner.TryBegin(fixture.Receiver, 24, out var pending));
+            for (int i = 0; i < 120; i++) fixture.GuiCheck();
+            TestAssert.AreEqual(MarketSelectionStatus.Closed, pending.GetStatus(out _));
+
+            fixture.Observe(24, 6, 90);
+            TestAssert.IsTrue(owner.TryBegin(fixture.Receiver, 24, out tag));
+            fixture.UnityThread = false;
+            tag.Close();
+            TestAssert.IsFalse(tag.TrySubmit(MarketPriceDirection.Buy, 5));
+            TestAssert.AreEqual(0, attempts);
+            fixture.UnityThread = true;
+            TestAssert.IsFalse(tag.TrySubmit(MarketPriceDirection.Buy, 0));
+            TestAssert.IsFalse(tag.TrySubmit((MarketPriceDirection)10, 5));
+            TestAssert.IsFalse(tag.TrySubmit(MarketPriceDirection.Buy, 5));
+            TestAssert.IsFalse(nestedAccepted);
+            TestAssert.AreEqual(MarketSelectionStatus.Active, tag.GetStatus(out _));
+            TestAssert.IsFalse(tag.TrySubmit(MarketPriceDirection.Buy, 5));
+            TestAssert.AreEqual(2, attempts);
+            TestAssert.AreEqual(MarketSelectionStatus.Closed, tag.GetStatus(out _));
+        }
+
+        private static CrusaderDE.MainViewModel NewMarketReceiver() => (CrusaderDE.MainViewModel)
+            System.Runtime.Serialization.FormatterServices.GetUninitializedObject(typeof(CrusaderDE.MainViewModel));
+
+        private sealed class MarketSelectionFixture
+        {
+            internal readonly MarketSelectionBroker Broker;
+            internal CrusaderDE.MainViewModel Receiver = NewMarketReceiver();
+            internal object World = new object(), Hud = new object();
+            internal bool UnityThread = true;
+            internal int Player = 1;
+            internal int Reads;
+            internal MarketSelectionFrame Frame;
+            private readonly InterceptionEvent<PresentationPreEventArgs, PresentationPostEventArgs> guiChecks =
+                new InterceptionEvent<PresentationPreEventArgs, PresentationPostEventArgs>();
+
+            internal MarketSelectionFixture()
+            {
+                Frame = CreateFrame(0, 6, 90);
+                Broker = new MarketSelectionBroker(() => UnityThread, Read);
+                TestAssert.IsTrue(guiChecks.TryRegister("test", "gui", null, Broker.AfterGuiChecks, out _, isActive: Broker.HasPendingDemand));
+            }
+
+            private bool Read(CrusaderDE.MainViewModel receiver, out MarketSelectionFrame frame)
+            {
+                Reads++;
+                frame = Frame;
+                return ReferenceEquals(Receiver, receiver);
+            }
+
+            internal MarketSelectionRegistration Register(string owner, Func<MarketSelectionTrade, bool> submit)
+            {
+                TestAssert.IsTrue(Broker.TryRegister(owner, "good", submit, out var registration, out _));
+                return registration;
+            }
+
+            internal InterceptionEvent<PresentationPreEventArgs, PresentationPostEventArgs> CreateNavigationEvents()
+            {
+                var events = new InterceptionEvent<PresentationPreEventArgs, PresentationPostEventArgs>();
+                TestAssert.IsTrue(events.TryRegister("test", "navigation", Broker.BeforeNavigation, Broker.AfterNavigation,
+                    out _, isActive: Broker.HasDemand));
+                return events;
+            }
+
+            internal MarketSelectionFrame CreateFrame(int good, int slot, uint globalId) =>
+                new MarketSelectionFrame(World, Hud, Player, good, slot, globalId);
+
+            internal void Observe(int good, int slot, uint globalId)
+            {
+                Frame = CreateFrame(good, slot, globalId);
+                GuiCheck();
+            }
+
+            internal void GuiCheck() => PresentationEvents.Execute(guiChecks,
+                new PresentationPreEventArgs(PresentationOperation.GuiChecks, null, null), _ => { });
+        }
+
 
         [TestMethod]
         public void InstalledManagedTargetsAndFullRecruitmentMaterialIlContractAreValid()

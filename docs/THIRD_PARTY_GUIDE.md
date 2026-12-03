@@ -1721,6 +1721,57 @@ false for a replacement. Exceptions from the original or replacement propagate
 after Post and do not retry Vanilla. Nested notification calls retain original
 passthrough. See the [compiled replacement example](../examples/ThirdPartyMod/InterceptionExample.cs).
 
+### Custom goods in the native Market panel
+
+Use `MarketSelections.TryRegister` after APIShared is ready on the Unity thread.
+Register one callback per owner GUID and owner-local good ID. The callback
+receives the fresh local player and building slot/GlobalId, the trade direction,
+and a positive quantity. Keep the actual item identity, prices, storage,
+multiplayer policy, and transaction in your mod.
+
+Open the normal trade screen with a valid Vanilla anchor first, then call
+`registration.TryBegin(viewModel, nativeAnchor, out lease)`. To enter from a
+cycle control over an already visible anchor, call `TryBegin` directly. Use one
+opening request and call this outside Presentation Pre/Post. A custom
+replacement action may start a selection after its synchronous native opener.
+The last successful `TryBegin` owns the panel. The anchor identifies the screen
+and may be the same for two registered goods.
+
+In your shared `GuiChecks` Post refresh, project custom images, quantity, prices
+and commands while your lease reports Active. Pending waits up to 120 successful
+GUI checks for the anchor on the same living local building selected at entry.
+If an opener navigates to a different building, acquire a new lease once that
+destination is selected. A reused building slot with a different GlobalId also
+invalidates a pending selection.
+
+The service observes stock navigation and validates active identity on demand,
+when your code reads a lease or submits its command. Loss of the original
+HUD, world, player, building or anchor retires the active lease on that
+validation. The service holds weak references to the UI between checks. Close
+the lease when hiding or detaching your own controls, and restore only controls
+still holding your own values.
+
+After a successful `TryBegin`, replace the stock buy and sell command bindings
+before leaving the opening handler, including while Pending. Keep those
+controls disabled until Active. Bind each custom command to the
+`MarketSelectionLease` that produced it, including when reusing the same control
+for a new selection. Capture that exact tag in the command and call its
+`TrySubmit` for the custom request. A
+rejected, pending, closed or stale tag must never forward to `ButtonBuySell`:
+that stock command would purchase or sell the anchor. The regular
+`MarketBuySell` Presentation event continues to govern ordinary Vanilla
+requests. The tagged method performs no native buy/sell action or fallback.
+
+`TrySubmit` revalidates the live UI identity immediately before delivery. The
+owner callback runs synchronously on the Unity thread with no engine monitor
+held by this service. Apply your usual transaction and state revalidation
+inside the callback. Return false for a refused trade. Exceptions close the
+failed lease and are reported with throttling. Your callback owns any rollback
+of work it already performed. Nested tagged submissions are rejected. A stale
+close or failed callback cannot release a newer selection.
+
+See the [compiled registration and tagged command example](../examples/ThirdPartyMod/InterceptionExample.cs).
+
 ### Validating final command inputs
 
 Use `GameActionEvents.TryRegisterWithFinalValidation` when a policy must verify
