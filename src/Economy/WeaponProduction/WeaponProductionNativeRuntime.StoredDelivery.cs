@@ -263,13 +263,15 @@ namespace APIShared.Economy
                     // its actor is not evidence that native template delivery is safe.
                     if (worker == null || worker->r_GlobalId == 0) return 2;
                     if (!WeaponProductionRuntime.TryGetWorkerBatch(unitId, worker->r_GlobalId,
-                        out WeaponProductionOption option, out int homeId, out uint homeGid) || option.StoredOutput == null)
+                        out WeaponProductionOption option, out int homeId, out uint homeGid, out bool hasIssuedCargo) ||
+                        option.StoredOutput == null)
                         return 0; // Proven absent/stale-generation or native-only custody.
                     custom = true;
-                    // Classify the exact carrier before testing its mutable native
-                    // home. A lost/reassigned home must retain custom cargo, never
-                    // reinterpret it as the template good. Saved home is no authority.
-                    if (!workerReady || worker->r_LinkedProductionBuildingId != homeId ||
+                    // Keep a custom batch on the refusal path until its issued phase,
+                    // native role and live link all agree. In particular a stale positive
+                    // cargo cell cannot turn a manufacturing or buffered lot into a receipt.
+                    if (!hasIssuedCargo || option.BuildingType != role.Building || !workerReady ||
+                        worker->r_LinkedProductionBuildingId != homeId ||
                         worker->r_LinkedProductionBuildingGlobalId != homeGid) return 2;
                     if (!StoredDeliveryRouteMatches(role.Building))
                     {

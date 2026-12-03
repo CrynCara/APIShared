@@ -381,9 +381,13 @@ namespace APISharedTests
         }
 
         [TestMethod]
-        [DataRow(false)]
-        [DataRow(true)]
-        public void WorkerBatchCustodyUsesTheExactWorkerGenerationWithoutRequiringItsHome(bool storedOutput)
+        [DataRow(false, WeaponProductionBatchPhase.Manufacturing, false)]
+        [DataRow(false, WeaponProductionBatchPhase.Cargo, true)]
+        [DataRow(true, WeaponProductionBatchPhase.Manufacturing, false)]
+        [DataRow(true, WeaponProductionBatchPhase.LocalProduct, false)]
+        [DataRow(true, WeaponProductionBatchPhase.Cargo, true)]
+        public void WorkerBatchCustodyUsesTheExactWorkerGenerationAndIssuedPhase(
+            bool storedOutput, WeaponProductionBatchPhase phase, bool issued)
         {
             // Insert one real private batch into the production store. No native actor,
             // building, wire publication or delivery authorization is synthesized here.
@@ -405,6 +409,7 @@ namespace APISharedTests
             void Set(string name, object value) => batchType.GetField(name, BindingFlags.Instance | BindingFlags.NonPublic).SetValue(batch, value);
             Set("UnitId", unitId); Set("UnitGlobalId", unitGid); Set("BuildingId", homeId);
             Set("BuildingGlobalId", homeGid); Set("Option", option);
+            Set("Phase", Enum.ToObject(runtime.GetNestedType("BatchPhase", BindingFlags.NonPublic), (int)phase));
             bool hadPrevious = workers.Contains(unitId);
             object previous = hadPrevious ? workers[unitId] : null;
             try
@@ -415,25 +420,30 @@ namespace APISharedTests
                     "A cleared native home cannot satisfy the strict saved-home lookup.");
                 Assert.IsFalse(WeaponProductionRuntime.TryGetBatch(homeId, homeGid + 1, unitId, unitGid, out _),
                     "A reassigned native home cannot borrow the saved batch.");
-                Assert.IsTrue(WeaponProductionRuntime.TryGetWorkerBatch(unitId, unitGid, out var found, out int savedHome, out uint savedHomeGid));
+                Assert.IsTrue(WeaponProductionRuntime.TryGetWorkerBatch(unitId, unitGid,
+                    out var found, out int savedHome, out uint savedHomeGid, out bool hasIssuedCargo));
                 Assert.AreSame(option, found);
                 Assert.AreEqual(homeId, savedHome); Assert.AreEqual(homeGid, savedHomeGid);
+                Assert.AreEqual(issued, hasIssuedCargo);
                 Assert.AreEqual(storedOutput, found.StoredOutput != null,
                     "The classifier preserves native-output options; its caller decides the disposition.");
                 foreach (var identity in new[] { (Id: -1, Gid: unitGid), (Id: 0, Gid: unitGid),
                     (Id: WeaponProductionNativeDefinition.MaxUnitId + 1, Gid: unitGid), (Id: unitId, Gid: 0u),
                     (Id: unitId, Gid: unitGid + 1), (Id: absentUnit, Gid: unitGid) })
                 {
-                    Assert.IsFalse(WeaponProductionRuntime.TryGetWorkerBatch(identity.Id, identity.Gid, out found, out savedHome, out savedHomeGid));
+                    Assert.IsFalse(WeaponProductionRuntime.TryGetWorkerBatch(identity.Id, identity.Gid,
+                        out found, out savedHome, out savedHomeGid, out hasIssuedCargo));
                     Assert.IsNull(found); Assert.AreEqual(0, savedHome); Assert.AreEqual(0u, savedHomeGid);
+                    Assert.IsFalse(hasIssuedCargo);
                 }
                 for (int i = 0; i < 256; i++)
-                    WeaponProductionRuntime.TryGetWorkerBatch(unitId, unitGid, out _, out _, out _);
+                    WeaponProductionRuntime.TryGetWorkerBatch(unitId, unitGid, out _, out _, out _, out _);
                 long before = GC.GetAllocatedBytesForCurrentThread();
                 bool exact = true;
                 for (int i = 0; i < 20000; i++)
-                    exact &= WeaponProductionRuntime.TryGetWorkerBatch(unitId, unitGid, out found, out savedHome, out savedHomeGid) &&
-                        ReferenceEquals(option, found) && savedHome == homeId && savedHomeGid == homeGid;
+                    exact &= WeaponProductionRuntime.TryGetWorkerBatch(unitId, unitGid,
+                        out found, out savedHome, out savedHomeGid, out hasIssuedCargo) &&
+                        ReferenceEquals(option, found) && savedHome == homeId && savedHomeGid == homeGid && hasIssuedCargo == issued;
                 long allocated = GC.GetAllocatedBytesForCurrentThread() - before;
                 Assert.IsTrue(exact);
                 Assert.AreEqual(0L, allocated, "The warm custody lookup must not allocate on a delivery path.");

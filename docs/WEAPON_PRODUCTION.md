@@ -117,8 +117,9 @@ not guarantee eventual delivery. No ingredients are refunded after manufacture.
 
 At an owned arrival gate, a retained stored-output carrier is checked independently
 of its former workshop's demand bit. Classification uses the exact worker slot and
-global identity before validating its mutable native home. A missing/reassigned
-home or other failed actor authorization refuses custom delivery and retains cargo;
+global identity before validating its mutable native home. Authorization requires
+the recipe's issued cargo phase and the matching native workshop role. A missing
+or reassigned home or another failed actor check refuses delivery and retains cargo;
 saved home metadata never authorizes a storage mutation. This forwarding guard does
 not establish that native AI reaches an arrival after workshop loss, or that such
 a carrier can complete delivery without a live authorized workshop.
