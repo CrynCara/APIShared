@@ -2979,6 +2979,11 @@ construction callback. Check the resulting quarry and pile records after constru
 Use the same engine monitor for these operations. The callbacks must not yield
 or start another quarry build.
 
+### Observing tile refreshes
+
+Use [TileRefreshBroker](PATHFINDING_RULES.md#observing-the-native-tile-refresh) when
+your mod needs to invalidate its own cache after the engine's tile-refresh helper.
+
 ### Refreshing path components
 
 `PathComponentRefresh.TryRefresh(force, out rebuilt, out reason)` requires the

@@ -266,6 +266,7 @@ namespace APIShared
             Group(Buildings.HumanConstructionRuntime.GoldCallsSite, Buildings.HumanConstructionRuntime.GoldCallSpans()),
             Group(PlayerControlInput, PlayerControlInputSpans()),
             Group(VisibleMapRender, VisibleMapRenderSpans()),
+            Group(Pathfinding.TileRefreshNative.Site, Pathfinding.TileRefreshNative.Spans()),
             Group(AllyTransferChatNative.Site, AllyTransferChatNative.Spans()),
             Group("Units.AiMilitary.Calls", Units.AiMilitary.Native.AiMilitaryNativeBindings.CallOnlySpans()),
             Group(Units.AiMilitary.Native.AiRaidAdmissionNative.SiteName, Units.AiMilitary.Native.AiRaidAdmissionNative.Spans()),
