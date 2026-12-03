@@ -21,8 +21,8 @@ namespace APIShared.Presentation
         /// <param name="teamMasks">Optional team-colour masks per sprite file, laid out like the atlas of that file's
         /// sprites. Needed for every file the game draws with team colour (most units, flags and many building
         /// animations); unit sprites and team-colour animation sprites are used only for files with a mask.</param>
-        /// <param name="ownerRadius">Legacy draft setting (0..10). Retained as metadata during migration.
-        /// Prepare area rules outside paint and supply their result through <paramref name="resolveOwner"/>.</param>
+        /// <param name="ownerRadius">Ground colouring radius (0..10). Above 0 and without <paramref name="resolveOwner"/>,
+        /// unoccupied ground uses the shared <see cref="GroundOwnerMap"/> of this radius, prepared outside paint.</param>
         /// <param name="priority">Lower values win within the same selector stage.</param>
         /// <param name="replaceExtenderOverrides">Allow replacement of confirmed Script Extender overrides.</param>
         /// <param name="resolveOwner">Optional Unity-thread lookup for an unoccupied tile's prepared area rule.
@@ -109,7 +109,8 @@ namespace APIShared.Presentation
         public IReadOnlyDictionary<(int file, int image), Sprite> Sprites { get; }
         /// <summary>Team-colour masks per sprite file; required for unit sprites and team-colour animation sprites.</summary>
         public IReadOnlyDictionary<int, Texture2D> TeamMasks { get; }
-        /// <summary>Legacy radius metadata from the draft. Painting performs no area search.</summary>
+        /// <summary>Ground colouring radius; above 0 the package reads the shared <see cref="GroundOwnerMap"/> of this
+        /// radius unless it supplies <see cref="ResolveOwner"/>. Painting itself performs no area search.</summary>
         public int OwnerRadius { get; }
         /// <summary>Ascending priority within the same selector stage.</summary>
         public int Priority { get; }

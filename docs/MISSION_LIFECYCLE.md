@@ -142,6 +142,40 @@ for global unit-stat tables. It does not restore consumer-written defaults or
 coordinate overlapping native table changes. Those need separately qualified
 ownership and native boundaries; queued lifecycle callbacks cannot supply them.
 
+## Prepared ground owner lookup
+
+Use `APIShared.GroundOwnerMap` when you need the nearest building owner for many game
+tiles, such as a landscape overlay around castles. Acquire once on the Unity main
+thread after APIShared is ready. Keep the handle while the feature is active and
+dispose it when disabling the feature or tearing down the consumer.
+
+```csharp
+if (!APIShared.GroundOwnerMap.TryAcquire(4, out var map, out var reason))
+{
+    Log(reason);
+    return;
+}
+
+// Keep map in the active feature and call this lookup whenever needed.
+int owner = map.OwnerAt(gameX, gameY);
+// When the feature is disabled, call map.Dispose().
+```
+
+The radius is 1 to 10 tiles. Distance is the larger of the two axis offsets to the
+nearest resolved tile of a live, owned building. Stockpile sectors count, including
+their verified connection tiles. Neutral buildings and free-standing walls do not
+supply an owner. Two different owners tied at the closest distance, unavailable
+results and tiles outside the requested radius give 0. Owners are one-based.
+
+`OwnerAt` uses only the last published table and is callable on any thread.
+`IsReady` describes this handle's current table, and `Version` changes when it
+receives or loses one. Work occurs in bounded frame slices while a mission has
+active requests. It resumes after building changes and coalesces changes during a
+scan. All radii share one calculation. An existing table stays readable during
+an ordinary refresh. Mission boundaries clear it while the new world is prepared.
+Acquisition failure returns a diagnostic. Disposing releases demand and clears the
+handle.
+
 ## Implementation and verification
 
 The existing mission lifecycle remains the sole native-world publisher and hook

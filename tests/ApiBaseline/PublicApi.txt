@@ -1537,6 +1537,14 @@ APIShared.GatehouseTimingValues | public const double VanillaAiDelaySeconds = 30
 APIShared.GatehouseTimingValues | public const double VanillaAiDistanceTiles = 25d
 APIShared.GatehouseTimingValues | public const double VanillaHumanDelaySeconds = 2.5d
 APIShared.GatehouseTimingValues | public const double VanillaHumanDistanceTiles = 17.5d
+APIShared.GroundOwnerMap | public sealed class APIShared.GroundOwnerMap : System.IDisposable
+APIShared.GroundOwnerMap | public bool IsReady { get; }
+APIShared.GroundOwnerMap | public const int MaxRadius = 10
+APIShared.GroundOwnerMap | public int OwnerAt(int x, int y)
+APIShared.GroundOwnerMap | public int Radius { get; }
+APIShared.GroundOwnerMap | public long Version { get; }
+APIShared.GroundOwnerMap | public static bool TryAcquire(int radius, out APIShared.GroundOwnerMap map, out string reason)
+APIShared.GroundOwnerMap | public void Dispose()
 APIShared.Health.HealthInitializationReason | public enum APIShared.Health.HealthInitializationReason : int
 APIShared.Health.HealthInitializationReason | Created = 1
 APIShared.Health.HealthInitializationReason | MissionStart = 0

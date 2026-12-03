@@ -67,19 +67,25 @@ namespace APIShared
         internal static bool TryRead(GameTileManagerAPI tiles, int x, int y, out WorldTileInfo result)
         {
             result = default;
-            if (tiles == null || tiles.GetTileManager() == IntPtr.Zero || !tiles.IsTileInsideMapBounds(x, y)) return false;
+            if (tiles == null || tiles.GetTileManager() == IntPtr.Zero ||
+                !TryReadBuilding(tiles, x, y, out result)) return false;
+            if (result.IsFreeStandingWall)
+                result = new WorldTileInfo(result.TileId, result.Flags, 0, 0, eStructs.STRUCT_NULL,
+                    DecodeOwner(tiles.GetTilePlayerOwnerId(result.TileId)));
+            return true;
+        }
+
+        // The row scanner has already validated the tile manager for its current slice.
+        internal static bool TryReadBuilding(GameTileManagerAPI tiles, int x, int y, out WorldTileInfo result)
+        {
+            result = default;
+            if (!tiles.IsTileInsideMapBounds(x, y)) return false;
             int id = tiles.GetTileId(x, y);
             if (!tiles.IsValidTileId(id)) return false;
 
             var flags = tiles.GetTilePropertyFlag(id);
             int registeredId = tiles.GetTileBuildingId(id);
             var unassigned = new WorldTileInfo(id, flags, registeredId, 0, eStructs.STRUCT_NULL, 0);
-            if (unassigned.IsFreeStandingWall)
-            {
-                result = new WorldTileInfo(id, flags, 0, 0, eStructs.STRUCT_NULL, DecodeOwner(tiles.GetTilePlayerOwnerId(id)));
-                return true;
-            }
-
             // Vanilla's connection cross has no StructureGrid ID. The alpha layer contains its
             // sector reference only in this context, and removal clears the flags and reference.
             int buildingId = unassigned.IsStockpileConnection ? tiles.GetAlphaGfxLayer()[id] : registeredId;

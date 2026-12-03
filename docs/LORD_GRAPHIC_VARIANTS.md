@@ -91,7 +91,7 @@ reject the package with a message.
 | `cultures` | array | `"European"` or `"NonEuropean"` (case-insensitive) |
 | `allAi` | bool | Applies to every AI player |
 | `includeHumans` | bool | Extends `allAi` and `cultures` to human players |
-| `ownerRadius` | integer 0 to 10 | Legacy PR metadata. Drawing performs no area search |
+| `ownerRadius` | integer 0 to 10 | Opt-in ground colouring: unoccupied ground within this many tiles of a building takes the nearest building owner, from the shared [ground owner map](#ground-owner-map). 0 or absent: ground stays vanilla |
 | `priority` | integer | Lower values are tried first within a selection stage, default 0 |
 | `replaceExtenderOverrides` | bool | Allows this package to replace confirmed Script Extender overrides, default false |
 | `description` | string | Free text for authors |
@@ -108,9 +108,9 @@ Rename the manifest to `package.json` and use these equivalent fields.
 | `alleSpieler` | `includeHumans` |
 | `beschreibung` | `description` |
 
-Migrate any previous PR package that used an ownership radius to a consumer-provided prepared
-ground assignment. Use the independent [world queries](MISSION_LIFECYCLE.md) outside paint
-and look up the prepared result via `resolveOwner` during paint.
+`ownerRadius` was metadata in the preceding `develop` implementation. A positive value now
+colours unoccupied ground near owned buildings, using the [prepared owner lookup](#ground-owner-map).
+Set it to 0 or omit it to retain vanilla ground.
 
 Packages built in code: the key of the `sprites` dictionary is now the actual slot in the GM
 file's sprite table (the index `spriteLoader.GetGMSprite` takes), not the number in the sprite
@@ -211,8 +211,25 @@ Within the same selector stage, priority, owner GUID and package name decide ord
 A code package's optional `resolveOwner` can return a prepared owner for unoccupied
 background tiles. The callback runs during paint. Compute area rules separately using
 world state and publish a lookup that can be read without waiting on the simulation.
+Without `resolveOwner`, a package with `ownerRadius` above 0 and ground or building tile
+images uses the shared [ground owner map](#ground-owner-map) of that radius.
 Building animations and wall fill-ins report current tilemap coordinates. The service
 converts these to game tiles for world reads.
+
+## Ground owner map
+
+An active package with a positive `ownerRadius` and ground or building tile art requests
+the shared [prepared ground owner lookup](MISSION_LIFECYCLE.md#prepared-ground-owner-lookup).
+A code package's `resolveOwner` takes precedence. Tile-fact packages use their own
+predicate. Switching a package owner off releases its request; switching it back on
+acquires a fresh request.
+
+The standard lookup covers unoccupied background. A tie between different owners,
+an out-of-range tile or a lookup awaiting its first table leaves the ground vanilla.
+Image changes appear when the game next repaints the tile. Completing a scan does not
+force a repaint. For custom territory rules, use
+[`TryFindBuildingsNearTile`](MISSION_LIFECYCLE.md#read-tiles-nearby-buildings-and-wall-corners) to collect
+world facts outside paint and publish a lookup for `resolveOwner`.
 
 ## Sprite index startup diagnostics
 
