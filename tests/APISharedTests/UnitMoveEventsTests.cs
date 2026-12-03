@@ -38,7 +38,8 @@ namespace APISharedTests
             internal readonly List<UnitMoveCompletion> Ends=new List<UnitMoveCompletion>();
             internal Action<UnitMoveContext> Before;
             internal Action<UnitMoveCompletion> After;
-            public IUnitMoveInvocation TryBegin(UnitMoveContext context){Begins.Add(context);Before?.Invoke(context);return this;}
+            internal bool Declines;
+            public IUnitMoveInvocation TryBegin(UnitMoveContext context){Begins.Add(context);Before?.Invoke(context);return Declines?null:this;}
             public void Complete(UnitMoveCompletion completion){Ends.Add(completion);After?.Invoke(completion);}
         }
         private sealed class Harness:IDisposable
@@ -181,6 +182,94 @@ namespace APISharedTests
                 Assert.IsFalse(UnitMoveEvents.TryRegister("tests","a",a,out _));
             }
         }
+        [TestMethod]
+        public void AcceptedReceiptsCompleteInReverseOrderAndStayIndependentAcrossMoves()
+        {
+            using (var h = new Harness())
+            {
+                var order = new List<string>();
+                var first = h.Observe("first", 0);
+                var declining = h.Observe("declining", 1);
+                var second = h.Observe("second", 2);
+                var third = h.Observe("third", 3);
+                declining.Declines = true;
+                first.After = _ => order.Add("first");
+                second.After = _ => order.Add("second");
+                third.After = _ => order.Add("third");
+
+                Assert.IsTrue(h.Run(out var accepted));
+                Assert.AreEqual(UnitMoveRunStatus.NativeSucceeded, accepted.Status);
+                CollectionAssert.AreEqual(new[] { "third", "second", "first" }, order);
+                Assert.AreEqual(1, declining.Begins.Count);
+                Assert.AreEqual(0, declining.Ends.Count);
+                var retained = first.Ends.Single();
+                Assert.AreSame(retained, second.Ends.Single());
+                Assert.AreSame(retained, third.Ends.Single());
+                Assert.AreSame(retained.Context, declining.Begins.Single());
+
+                h.NativeResult = 0;
+                Assert.IsFalse(h.Run(out var refused));
+                Assert.AreEqual(UnitMoveRunStatus.NativeRefused, refused.Status);
+                Assert.AreNotSame(retained, first.Ends[1]);
+                Assert.AreNotSame(retained.Context, first.Ends[1].Context);
+                Assert.AreEqual(1L, retained.NativeResult);
+                Assert.AreEqual(0L, first.Ends[1].NativeResult);
+            }
+        }
+
+        private sealed class AllocationObserver : IUnitMoveObserver, IUnitMoveInvocation
+        {
+            private readonly bool accepts;
+            internal AllocationObserver(bool accepts) { this.accepts = accepts; }
+            public IUnitMoveInvocation TryBegin(UnitMoveContext context) => accepts ? this : null;
+            public void Complete(UnitMoveCompletion completion) { }
+        }
+
+        [TestMethod]
+        [DataRow(0, false, false, 0)]
+        [DataRow(0, false, true, 320)]
+        [DataRow(1, false, false, 232)]
+        [DataRow(1, true, false, 280)]
+        [DataRow(3, true, false, 392)]
+        public void MoveBrokerAvoidsUnusedReceiptAndResultAllocations(
+            int observers, bool accepts, bool guarded, int bytesPerMove)
+        {
+            // Measure the production managed broker on the x64 Framework test host.
+            // The limits leave room for object-layout differences and exclude the
+            // ordinary SE event arguments and allocations inside consumer callbacks.
+            var broker = new UnitMoveBroker(() => new UnitMoveWorld(1, 2), null);
+            broker.SetAvailable(true);
+            for (int i = 0; i < observers; i++)
+                Assert.IsTrue(broker.Register("tests", i.ToString(), new AllocationObserver(accepts), null, i, out _));
+            long Invoke()
+            {
+                var frame = broker.EnterWrapper();
+                try
+                {
+                    if (!broker.BeforeOriginal(7, 10, 20, 0, out var invocation))
+                        throw new InvalidOperationException("The fixture move was refused.");
+                    broker.Complete(invocation, true, true, 1, null);
+                    return 1;
+                }
+                finally { broker.ExitWrapper(frame); }
+            }
+            Func<long> invoke = Invoke;
+            void Move()
+            {
+                if (!guarded) { invoke(); return; }
+                if (!broker.TryRun("caller", 7, 10, 20, 0, () => true, invoke, out var result, out _) ||
+                    result.NativeResult != 1 || result.WrapperResult != 1)
+                    throw new InvalidOperationException("The guarded fixture outcome changed.");
+            }
+            for (int i = 0; i < 2000; i++) Move();
+            const int count = 10000;
+            long before = GC.GetAllocatedBytesForCurrentThread();
+            for (int i = 0; i < count; i++) Move();
+            long allocated = GC.GetAllocatedBytesForCurrentThread() - before;
+            Assert.IsTrue(allocated <= (long)bytesPerMove * count,
+                $"The broker allocated {allocated / (double)count:F1} bytes per call, budget {bytesPerMove}.");
+        }
+
         [TestMethod]
         public void ExistingAiReceiptsRetainNativeResultAndCurrentWorldAdmission()
         {

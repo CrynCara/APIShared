@@ -97,6 +97,12 @@ allocations after warm-up: no frame, context, receipt, array or reflection call 
 created per move. SE itself still allocates its ordinary event arguments. Active
 cost scales with move invocations and interested observers, not all units/ticks.
 
+A guarded move creates one result object. The broker creates a begin context
+when the first enabled observer is reached. It keeps the first accepted receipt
+in the invocation and allocates storage for additional receipts only when needed.
+The completion object is prepared before the Original and shared by the matching
+receipts. Retained begin contexts and completions are never reused.
+
 `UnitMoveEventsTests` executes the production transform on the real installed SE
 wrapper, replacing only the external native delegate/event publisher with managed
 fixtures. It covers effective Pre inputs, actual Native versus mutable Post
