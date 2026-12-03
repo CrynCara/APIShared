@@ -570,6 +570,51 @@ namespace Core.Tests
         }
 
         [TestMethod]
+        public void RestoredStorageReconciliationReadsEachOccupiedSlotOnceInAscendingOrder()
+        {
+            var source = new NativeStorageState();
+            CustomGoodId first = Register(source, "z.owner"), second = Register(source, "a.owner");
+            NativeStorageProbe low = Probe(1, 10), middle = Probe(101, 20), high = Probe(3999, 30);
+            Apply(source, first, 1, high, 3);
+            Apply(source, first, 2, middle, 4);
+            Apply(source, second, 1, low, 5);
+            Apply(source, second, 2, high, 2);
+            var saved = Capture(source);
+            Assert.IsTrue(NativeStorageState.TryRestore(source.GetRegistrations(), saved.Goods, saved.Stores,
+                out var restored, out string reason), reason);
+
+            var calls = new List<int>();
+            bool reuseMiddleSlot = false;
+            NativeStorageProbe Read(int slot)
+            {
+                calls.Add(slot);
+                if (slot == low.Slot) return low;
+                if (slot == middle.Slot) return reuseMiddleSlot ? Probe(101, 21) : middle;
+                return high;
+            }
+
+            Assert.IsTrue(restored.Reconcile(Read, out var unchanged, out reason), reason);
+            Assert.AreSame(restored, unchanged);
+            CollectionAssert.AreEqual(new[] { 1, 101, 3999 }, calls);
+            calls.Clear();
+            reuseMiddleSlot = true;
+            Assert.IsTrue(restored.Reconcile(Read, out var candidate, out reason), reason);
+            Assert.AreNotSame(restored, candidate);
+            CollectionAssert.AreEqual(new[] { 1, 101, 3999 }, calls);
+            Assert.AreEqual(3, candidate.RowCount);
+            Assert.AreEqual(5, candidate.GetOccupied(high.Slot, high.GlobalId, high.PlayerId, high.Kind));
+            Assert.AreEqual(0, candidate.GetQuantity(first, middle));
+            Assert.AreEqual(3L, candidate.GetLastSequence(first.OwnerGuid));
+            Assert.AreEqual(2L, candidate.GetLastSequence(second.OwnerGuid));
+            EqualSnapshot(saved, restored);
+
+            calls.Clear();
+            Assert.IsTrue(candidate.Reconcile(Read, out unchanged, out reason), reason);
+            Assert.AreSame(candidate, unchanged);
+            CollectionAssert.AreEqual(new[] { 1, 3999 }, calls);
+        }
+
+        [TestMethod]
         public void ReconciliationBatchesLargeLossesAndLeavesTheOriginalWorldUntouchedOnFailure()
         {
             var source = new NativeStorageState();

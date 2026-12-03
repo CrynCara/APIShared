@@ -103,13 +103,13 @@ namespace APIShared.Economy
             if (activePlan != null || activeCargoPlan != null) { reason = "An exchange is prepared."; return false; }
             if (probe == null) { reason = "A native building probe is required."; return false; }
             Published before = published;
-            if (before.Rows.Length == 0) return true;
+            if (before.OccupiedCount == 0) return true;
             try
             {
-                for (int slot = 1; slot < before.Index.Length; slot++)
+                for (int i = 0; i < before.OccupiedCount; i++)
                 {
+                    int slot = before.OccupiedSlots[i];
                     BuildingIndex stored = before.Index[slot];
-                    if (stored.Quantity == 0) continue;
                     NativeStorageProbe current = probe(slot);
                     if (!current.IsLive || current.Slot != slot || !stored.Matches(current))
                         return ReconcileChanged(probe, slot, out candidate, out reason);
@@ -126,13 +126,14 @@ namespace APIShared.Economy
             candidate = this; reason = string.Empty;
             Published before = published;
             var retained = new bool[BuildingSlots];
-            for (int slot = 1; slot < firstLostSlot; slot++) retained[slot] = true;
             // firstLostSlot was already probed by the warm path. Do not query it again and
             // accidentally retain a different result from a stateful/throwing probe.
-            for (int slot = firstLostSlot + 1; slot < BuildingSlots; slot++)
+            for (int i = 0; i < before.OccupiedCount; i++)
             {
+                int slot = before.OccupiedSlots[i];
+                if (slot < firstLostSlot) { retained[slot] = true; continue; }
+                if (slot == firstLostSlot) continue;
                 BuildingIndex stored = before.Index[slot];
-                if (stored.Quantity == 0) continue;
                 NativeStorageProbe current = probe(slot);
                 retained[slot] = current.IsLive && current.Slot == slot && stored.Matches(current);
             }
