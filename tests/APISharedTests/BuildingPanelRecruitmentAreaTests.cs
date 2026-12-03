@@ -21,6 +21,8 @@ namespace APISharedTests
             internal readonly List<object> Children = new List<object>();
             internal readonly HashSet<object> Shown = new HashSet<object>();
             internal readonly HashSet<string> FailFactory = new HashSet<string>();
+            internal Action<int, int> BeforeVanillaWrite, AfterVanillaWrite;
+            internal Action<bool> BeforeShow, AfterShow;
             internal int Creates;
             public object Create(BuildingPanelRecruitmentAreaEntry entry, long generation)
             {
@@ -31,10 +33,20 @@ namespace APISharedTests
                 return element;
             }
             public void Remove(object element) => Children.Remove(element);
-            public void SetShown(object element, bool shown) { if (shown) Shown.Add(element); else Shown.Remove(element); }
+            public void SetShown(object element, bool shown)
+            {
+                BeforeShow?.Invoke(shown);
+                if (shown) Shown.Add(element); else Shown.Remove(element);
+                AfterShow?.Invoke(shown);
+            }
             public int VanillaCount => Vanilla.Length;
             public int GetVanilla(int index) => Vanilla[index];
-            public void SetVanilla(int index, int visibility) => Vanilla[index] = visibility;
+            public void SetVanilla(int index, int visibility)
+            {
+                BeforeVanillaWrite?.Invoke(index, visibility);
+                Vanilla[index] = visibility;
+                AfterVanillaWrite?.Invoke(index, visibility);
+            }
         }
 
         private sealed class Harness
@@ -241,6 +253,117 @@ namespace APISharedTests
             Assert.AreEqual(0, h.View.Shown.Count);
             Assert.IsFalse(h.Step(seven), "stays out of the failing context");
             Assert.AreEqual(1, h.View.Creates);
+        }
+
+        [TestMethod]
+        [TestCategory("Presentation")]
+        [DataRow(false)]
+        [DataRow(true)]
+        public void PartialVanillaHideRecoversAndLetsAnotherVariantShow(bool throwsAfterWrite)
+        {
+            var h = new Harness();
+            h.Add("a.mod", "failing");
+            var fallback = h.Add("b.mod", "fallback");
+            var context = Barracks(7);
+            var before = (int[])h.View.Vanilla.Clone();
+            Action<int, int> fail = (index, visibility) =>
+            {
+                if (index != 2 || visibility != Collapsed) return;
+                h.View.BeforeVanillaWrite = h.View.AfterVanillaWrite = null;
+                throw new InvalidOperationException("partial Vanilla visibility change");
+            };
+            if (throwsAfterWrite) h.View.AfterVanillaWrite = fail;
+            else h.View.BeforeVanillaWrite = fail;
+
+            Assert.IsFalse(h.Step(context));
+            Assert.IsNull(h.Areas.Active);
+            CollectionAssert.AreEqual(before, h.View.Vanilla);
+            Assert.AreEqual(0, h.View.Shown.Count);
+            Assert.AreEqual(0, h.Events.Count, "the first replacement never opened");
+            Assert.IsTrue(h.Step(context));
+            Assert.AreSame(fallback, h.Areas.Active);
+            Assert.IsFalse(h.Step(null));
+            CollectionAssert.AreEqual(before, h.View.Vanilla);
+            CollectionAssert.AreEqual(new[] { "open fallback@7", "close fallback@7" }, h.Events);
+        }
+
+        [TestMethod]
+        [TestCategory("Presentation")]
+        public void FailingReplacementVisibilityWriteDoesNotStartAShowing()
+        {
+            var h = new Harness();
+            h.Add("byz", "garrison");
+            var before = (int[])h.View.Vanilla.Clone();
+            h.View.AfterShow = shown =>
+            {
+                if (!shown) return;
+                h.View.AfterShow = null;
+                throw new InvalidOperationException("partial replacement visibility change");
+            };
+
+            Assert.IsFalse(h.Step(Barracks(7)));
+            Assert.IsNull(h.Areas.Active);
+            Assert.AreEqual(0, h.View.Shown.Count);
+            CollectionAssert.AreEqual(before, h.View.Vanilla);
+            Assert.AreEqual(0, h.Events.Count);
+        }
+
+        [TestMethod]
+        [TestCategory("Presentation")]
+        public void RetriedCleanupKeepsNewerVanillaValuesAndClosesOnlyOnce()
+        {
+            var h = new Harness();
+            h.Add("byz", "garrison");
+            var before = (int[])h.View.Vanilla.Clone();
+            Assert.IsTrue(h.Step(Barracks(7)));
+            h.View.BeforeVanillaWrite = (index, visibility) =>
+            {
+                if (index != 0 || visibility == Collapsed) return;
+                h.View.BeforeVanillaWrite = null;
+                throw new InvalidOperationException("failed restore");
+            };
+            h.View.BeforeShow = shown =>
+            {
+                if (shown) return;
+                h.View.BeforeShow = null;
+                throw new InvalidOperationException("failed hide");
+            };
+
+            Assert.IsFalse(h.Step(null));
+            Assert.IsNull(h.Areas.Active);
+            Assert.AreEqual(Collapsed, h.View.Vanilla[0], "this one restore remains pending");
+            Assert.AreEqual(Visible, h.View.Vanilla[6], "other panels were restored independently");
+            h.View.Vanilla[0] = Hidden;
+            before[0] = Hidden;
+            Assert.IsFalse(h.Step(null));
+            CollectionAssert.AreEqual(before, h.View.Vanilla);
+            Assert.AreEqual(0, h.View.Shown.Count);
+            CollectionAssert.AreEqual(new[] { "open garrison@7", "close garrison@7" }, h.Events);
+        }
+
+        [TestMethod]
+        [TestCategory("Presentation")]
+        public void FailedRehidePreservesTheNewerVanillaValue()
+        {
+            var h = new Harness();
+            h.Add("byz", "garrison");
+            var context = Barracks(7);
+            var before = (int[])h.View.Vanilla.Clone();
+            Assert.IsTrue(h.Step(context));
+            h.View.Vanilla[0] = Hidden;
+            before[0] = Hidden;
+            h.View.AfterVanillaWrite = (index, visibility) =>
+            {
+                if (index != 0 || visibility != Collapsed) return;
+                h.View.AfterVanillaWrite = null;
+                throw new InvalidOperationException("failed rehide");
+            };
+
+            Assert.IsFalse(h.Step(context));
+            Assert.IsNull(h.Areas.Active);
+            Assert.AreEqual(0, h.View.Shown.Count);
+            CollectionAssert.AreEqual(before, h.View.Vanilla);
+            CollectionAssert.AreEqual(new[] { "open garrison@7", "close garrison@7" }, h.Events);
         }
 
         [TestMethod]
