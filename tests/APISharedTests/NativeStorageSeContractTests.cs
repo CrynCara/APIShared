@@ -9,6 +9,7 @@ using Mono.Cecil;
 using MonoMod.Cil;
 using MonoMod.Utils;
 using R3;
+using RedBird.Core.Memory;
 using SHCDESE.EventAPI;
 using SHCDESE.Interop;
 using CilOpCodes = Mono.Cecil.Cil.OpCodes;
@@ -32,8 +33,7 @@ namespace APISharedTests
         [TestMethod]
         public void InstalledWrapperHasOneExactFinalArgumentOriginalBetweenSePreAndPost()
         {
-            MethodInfo method = NativeStorageSeContract.Resolve();
-            NativeStorageSeContract.Validate(method);
+            MethodInfo method = ProductionGoodsReceivedSeContract.Resolve();
             using (var definition = new DynamicMethodDefinition(method))
             using (var il = new ILContext(definition.Definition))
             {
@@ -53,11 +53,11 @@ namespace APISharedTests
         [TestMethod]
         public void PreparedForwarderPreservesManagerUnsignedIdentityBitsAndOpaqueInt64()
         {
-            MethodInfo method = NativeStorageSeContract.Resolve();
-            Type type = NativeStorageSeContract.OriginalDelegateType(method);
-            var forward = NativeStorageSeContract.CreateForwarder(type);
+            MethodInfo method = ProductionGoodsReceivedSeContract.Resolve();
+            Type type = ProductionGoodsReceivedSeContract.OriginalDelegateType(method);
+            var forward = ProductionGoodsReceivedSeContract.CreateForwarder(type);
             IntPtr manager = new IntPtr(unchecked((long)0x1234567887654321UL));
-            long result = forward(ManagedOriginal(type), manager, 7, unchecked((int)0xF1234567u), -1, -4, int.MaxValue, 9);
+            long result = forward(ManagedOriginal(type), new NativePointer<GameBuildingManager>(manager), 7, unchecked((int)0xF1234567u), (eGoods)(-1), -4, int.MaxValue, 9);
             Assert.AreEqual(OpaqueResult, result);
             Assert.AreEqual(manager, observedManager);
             CollectionAssert.AreEqual(new[] { 7, unchecked((int)0xF1234567u), -1, -4, int.MaxValue, 9 }, observedArguments);
@@ -67,12 +67,10 @@ namespace APISharedTests
         [TestMethod]
         public void AdapterSeesFinalSePreArgumentsClampsOnlyOriginalAndPreservesLegacyPost()
         {
-            Type type = NativeStorageSeContract.OriginalDelegateType(NativeStorageSeContract.Resolve());
-            var forward = NativeStorageSeContract.CreateForwarder(type);
             int[] effective = null, post = null; int posts = 0;
-            using (var wrapper = new Wrapper((original, manager, building, globalId, good, amount, capacity, add) => {
-                effective = new[] { building, globalId, good, amount, capacity, add };
-                return forward(original, manager, building, globalId, good, amount, Math.Min(capacity, 50), add);
+            using (var wrapper = new Wrapper((IntPtr manager, int building, int globalId, int good, int amount, ref int capacity) => {
+                effective = new[] { building, globalId, good, amount, capacity };
+                capacity = Math.Min(capacity, 50); return true;
             }))
             using (BuildingR3EventHooks.OnGoodsyardAddGood.Observable.Subscribe(args => {
                 if (args.Phase == EventHookPhase.Pre)
@@ -91,7 +89,7 @@ namespace APISharedTests
                 long result = wrapper.Call(manager, 10, 20, (int)eGoods.STORED_WOOD_PLANKS, 5, 100, 0);
                 Assert.AreEqual(OpaqueResult, result, "The opaque Int64 must survive SE Post without ==1 normalization.");
                 Assert.AreEqual(manager, observedManager);
-                CollectionAssert.AreEqual(new[] { 11, 21, (int)eGoods.STORED_STONE_BLOCKS, 7, 90, 1 }, effective);
+                CollectionAssert.AreEqual(new[] { 11, 21, (int)eGoods.STORED_STONE_BLOCKS, 7, 90 }, effective);
                 CollectionAssert.AreEqual(new[] { 11, 21, (int)eGoods.STORED_STONE_BLOCKS, 7, 50, 1 }, observedArguments);
                 CollectionAssert.AreEqual(new[] { 10, 20, (int)eGoods.STORED_WOOD_PLANKS, 5, 100, 0 }, post);
                 Assert.AreEqual(1, originalCalls); Assert.AreEqual(1, posts);
@@ -102,10 +100,10 @@ namespace APISharedTests
         public void RefusingFinalInvalidOrFullCallSkipsOriginalAndStillRunsSePost()
         {
             int posts = 0, adapters = 0;
-            using (var wrapper = new Wrapper((original, manager, building, globalId, good, amount, capacity, add) => {
+            using (var wrapper = new Wrapper((IntPtr manager, int building, int globalId, int good, int amount, ref int capacity) => {
                 adapters++;
                 Assert.IsTrue(amount <= 0 || capacity == 0);
-                return 0;
+                return false;
             }))
             using (BuildingR3EventHooks.OnGoodsyardAddGood.Observable.Subscribe(args => {
                 if (args.Phase == EventHookPhase.Pre)
@@ -125,45 +123,44 @@ namespace APISharedTests
         [TestMethod]
         public void WholeWrapperDepthCoversSePreOriginalPostAndNestedEntries()
         {
-            int depth = 0, entered = 0, left = 0;
             var phases = new List<string>();
-            Type type = NativeStorageSeContract.OriginalDelegateType(NativeStorageSeContract.Resolve());
-            var forward = NativeStorageSeContract.CreateForwarder(type);
+            Type type = ProductionGoodsReceivedSeContract.OriginalDelegateType(ProductionGoodsReceivedSeContract.Resolve());
+            var forward = ProductionGoodsReceivedSeContract.CreateForwarder(type);
             Wrapper wrapper = null;
-            using (wrapper = new Wrapper((original, manager, building, globalId, good, amount, capacity, add) => {
-                phases.Add("original:" + depth);
+            using (wrapper = new Wrapper(null, (original, manager, building, globalId, good, amount, capacity, add) => {
+                phases.Add("original:" + StockpileSeHook.Depth);
                 return forward(original, manager, building, globalId, good, amount, capacity, add);
-            }, () => { entered++; depth++; }, () => { left++; depth--; }))
+            }))
             using (BuildingR3EventHooks.OnGoodsyardAddGood.Observable.Subscribe(args => {
-                phases.Add((args.Phase == EventHookPhase.Pre ? "pre:" : "post:") + depth);
+                phases.Add((args.Phase == EventHookPhase.Pre ? "pre:" : "post:") + StockpileSeHook.Depth);
                 if (args.Phase == EventHookPhase.Pre && args.BuildingId == 10)
                     wrapper.Call(new IntPtr(0x1234), 11, 21, (int)eGoods.STORED_WOOD_PLANKS, 1, 100, 1);
             }))
             {
                 Assert.AreEqual(OpaqueResult, wrapper.Call(new IntPtr(0x1234), 10, 20, (int)eGoods.STORED_WOOD_PLANKS, 5, 100, 1));
                 CollectionAssert.AreEqual(new[] { "pre:1", "pre:2", "original:2", "post:2", "original:1", "post:1" }, phases);
-                Assert.AreEqual(2, originalCalls); Assert.AreEqual(2, entered); Assert.AreEqual(2, left);
-                Assert.AreEqual(0, depth);
+                Assert.AreEqual(2, originalCalls);
+                Assert.AreEqual(0, StockpileSeHook.Depth);
             }
         }
 
         [TestMethod]
         public void WholeWrapperFinallyRestoresDepthWhenOriginalAdapterThrows()
         {
-            int depth = 0, entered = 0, left = 0, preDepth = 0, originalDepth = 0, posts = 0;
-            using (var wrapper = new Wrapper((original, manager, building, globalId, good, amount, capacity, add) => {
-                originalDepth = depth;
+            int preDepth = 0, originalDepth = 0, posts = 0;
+            using (var wrapper = new Wrapper(null, (original, manager, building, globalId, good, amount, capacity, add) => {
+                originalDepth = StockpileSeHook.Depth;
                 throw new InvalidOperationException("Managed original fixture failed.");
-            }, () => { entered++; depth++; }, () => { left++; depth--; }))
+            }))
             using (BuildingR3EventHooks.OnGoodsyardAddGood.Observable.Subscribe(args => {
-                if (args.Phase == EventHookPhase.Pre) preDepth = depth;
+                if (args.Phase == EventHookPhase.Pre) preDepth = StockpileSeHook.Depth;
                 else posts++;
             }))
             {
                 Assert.ThrowsExactly<InvalidOperationException>(() =>
                     wrapper.Call(new IntPtr(0x1234), 10, 20, (int)eGoods.STORED_WOOD_PLANKS, 5, 100, 1));
                 Assert.AreEqual(1, preDepth); Assert.AreEqual(1, originalDepth); Assert.AreEqual(0, posts);
-                Assert.AreEqual(1, entered); Assert.AreEqual(1, left); Assert.AreEqual(0, depth);
+                Assert.AreEqual(0, StockpileSeHook.Depth);
             }
         }
 
@@ -192,19 +189,18 @@ namespace APISharedTests
         {
             private readonly ILContext context;
             private readonly Delegate entry;
-            private readonly Func<Delegate, IntPtr, int, int, int, int, int, int, long> forward;
-            internal Wrapper(Func<Delegate, IntPtr, int, int, int, int, int, int, long> adapter, Action enter = null, Action leave = null)
+            private readonly ProductionGoodsForward forward;
+            internal Wrapper(StockpileSeHook.Admission admit, ProductionGoodsForward originalOverride = null)
             {
-                MethodInfo method = NativeStorageSeContract.Resolve();
-                Type type = NativeStorageSeContract.OriginalDelegateType(method);
-                forward = NativeStorageSeContract.CreateForwarder(type);
+                MethodInfo method = ProductionGoodsReceivedSeContract.Resolve();
+                Type type = ProductionGoodsReceivedSeContract.OriginalDelegateType(method);
+                forward = ProductionGoodsReceivedSeContract.CreateForwarder(type);
                 Delegate original = ManagedOriginal(type);
                 using (var definition = new DynamicMethodDefinition(method))
                 {
                     context = new ILContext(definition.Definition) { ReferenceBag = RuntimeILReferenceBag.Instance };
                     context.Invoke(il => {
-                        if (enter == null && leave == null) NativeStorageSeContract.Apply(il, adapter);
-                        else NativeStorageSeContract.Apply(il, adapter, enter, leave);
+                        new StockpileSeHook(null, originalOverride ?? forward, admit ?? Permit).Apply(il);
                         // Supply the original only in this copy; the real SE handle stays untouched.
                         var load = il.Body.Instructions.Single(i => i.OpCode == CilOpCodes.Ldsfld &&
                             i.Operand is FieldReference field && field.Name == NativeStorageSeContract.HandleName);
@@ -216,7 +212,8 @@ namespace APISharedTests
                 }
             }
             internal long Call(IntPtr manager, int building, int globalId, int good, int amount, int capacity, int add) =>
-                forward(entry, manager, building, globalId, good, amount, capacity, add);
+                forward(entry, new NativePointer<GameBuildingManager>(manager), building, globalId, (eGoods)good, amount, capacity, add);
+            private static bool Permit(IntPtr manager, int building, int globalId, int good, int amount, ref int capacity) => true;
             public void Dispose() { context.Dispose(); GC.KeepAlive(entry); }
         }
     }

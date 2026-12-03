@@ -5,9 +5,6 @@ using System.Threading;
 using APIShared.Internal;
 using APIShared.NativeSites;
 using BepInEx.Logging;
-using MonoMod.Cil;
-using MonoMod.RuntimeDetour;
-using MonoMod.Utils;
 using RedBird.Abstractions.Hooks;
 using RedBird.Abstractions.Hooks.Transaction;
 using RedBird.Backends.NativeX64;
@@ -34,11 +31,10 @@ namespace APIShared.Economy
         private static ManualLogSource logger;
         private static Exception initializationFailure;
         private static Candidate candidate;
-        [ThreadStatic] private static int addDepth;
 
         internal static bool IsInstalled => Volatile.Read(ref candidate)?.Ready == true;
         internal static object EngineGate => GoodsWalletNative.Instance.EngineMonitor;
-        internal static int B6100Depth => addDepth;
+        internal static int B6100Depth => StockpileSeHook.Depth;
         // Native startup can publish a world before its mode/context is known. Do not apply
         // capacity policy to Vanilla's initialization writes in that intermediate state.
         internal static bool CanActivateWorld(bool knownMode, object clockWorld, object currentWorld) =>
@@ -150,8 +146,11 @@ namespace APIShared.Economy
             return true;
         }
 
-        private static void EnterAdd() => addDepth++;
-        private static void LeaveAdd() => addDepth--;
+        internal static bool TryAdmitAdd(IntPtr manager, int slot, int global, int good, int amount, ref int capacity)
+        {
+            var active = Volatile.Read(ref candidate);
+            return active == null || active.TryAdmitAdd(manager, slot, global, good, amount, ref capacity);
+        }
         private static ulong Address(IntPtr pointer) => unchecked((ulong)pointer.ToInt64());
 
         internal static void ValidateLayout()
@@ -286,44 +285,37 @@ namespace APIShared.Economy
             private readonly HookHandle<X64InlineHook> finder = new HookHandle<X64InlineHook>();
             [UnmanagedFunctionPointer(CallingConvention.Cdecl)] private delegate int AggregateFilter(IntPtr manager, int slot, int aggregate);
             private readonly AggregateFilter aggregateFilter;
-            private readonly Func<Delegate, IntPtr, int, int, int, int, int, int, long> addAdapter;
-            private Func<Delegate, IntPtr, int, int, int, int, int, int, long> forward;
             private HookTransaction transaction;
-            private ILHook managed;
+            private StockpileSeHook managed;
             private IntPtr demand;
             private bool claimed;
             private int faults;
             internal string Failure { get; private set; }
-            internal bool Ready => installation.Ready;
+            internal bool Ready => installation.Ready && managed.SupportsStorage;
             private bool Active
             {
                 get
                 {
-                    if (!Ready || demand == IntPtr.Zero || Volatile.Read(ref *(int*)demand) == 0) return false;
+                    // Keep the remaining native guards conservative if managed admission
+                    // is revoked: the storage runtime refuses occupancy reads in that case.
+                    if (!installation.Ready || demand == IntPtr.Zero || Volatile.Read(ref *(int*)demand) == 0) return false;
                     var clock = MissionLifecycleService.NativeClock;
                     return CanActivateWorld(clock != null && clock.Context.Mode.Kind != GameModes.GameModeKind.Unknown,
                         clock?.World, GoodsWalletNative.Instance.World);
                 }
             }
             internal Candidate(CrusaderLibraryLoadContext loaded, ManualLogSource log)
-            { this.loaded = loaded; this.log = log; aggregateFilter = FilterGranaryAggregate; addAdapter = AddGood; }
+            { this.loaded = loaded; this.log = log; aggregateFilter = FilterGranaryAggregate; }
             internal void SetDemand(bool active)
-            { if (demand != IntPtr.Zero) Volatile.Write(ref *(int*)demand, Ready && active ? 1 : 0); }
+            { if (demand != IntPtr.Zero) Volatile.Write(ref *(int*)demand, installation.Ready && active ? 1 : 0); }
 
             internal void Install()
             {
                 try
                 {
                     VerifyLive();
-                    var method = NativeStorageSeContract.Resolve();
-                    NativeStorageSeContract.Validate(method);
-                    NativeStorageSeContract.ValidateNativeOwner(method, loaded.ModuleHandle + NativeStorageNativeDefinition.AddGoodRva);
-                    forward = NativeStorageSeContract.CreateForwarder(NativeStorageSeContract.OriginalDelegateType(method));
-                    using (var definition = new DynamicMethodDefinition(method))
-                    using (var il = new ILContext(definition.Definition))
-                    { il.ReferenceBag = RuntimeILReferenceBag.Instance; il.Invoke(c => NativeStorageSeContract.Apply(c, addAdapter, EnterAdd, LeaveAdd)); definition.Generate(); }
-                    managed = new ILHook(method, il => NativeStorageSeContract.Apply(il, addAdapter, EnterAdd, LeaveAdd),
-                        new ILHookConfig { ManualApply = true, ID = "APIShared.Economy.NativeStorage.SEOriginal" });
+                    managed = StockpileSeHook.EnsureInstalled(loaded.ModuleHandle + NativeStorageNativeDefinition.AddGoodRva, log);
+                    managed.ValidateStorage();
                     demand = Marshal.AllocHGlobal(sizeof(int)); Marshal.WriteInt32(demand, 0);
                     ulong image = Address(loaded.ModuleHandle), callback = Address(Marshal.GetFunctionPointerForDelegate(aggregateFilter));
                     NativeStorageAssembly.ExpectedStub(image, image + NativeInlineStub.PreflightStubOffset, Address(demand), callback);
@@ -349,7 +341,7 @@ namespace APIShared.Economy
                         hookSize: NativeStorageNativeDefinition.GranaryFinderApertureLength);
                     installation.Install(transaction,
                         () => admission.Success && armoryFree.Success && granaryFree.Success && finder.Success,
-                        ValidatePrepared, () => managed.Apply(), () => managed.IsApplied, this,
+                        ValidatePrepared, managed.ValidateStorage, () => managed.SupportsStorage, this,
                         () => SetDemand(false), ClearUnpublished);
                     try { NativeApiLog.Info(log, "Native pooled-storage cohort installed; logical demand remains zero until world activation."); } catch { }
                 }
@@ -364,20 +356,13 @@ namespace APIShared.Economy
 
             private void ClearUnpublished()
             {
-                try
-                {
-                    if (managed != null) installation.Publication.RollbackUnpublished(null, managed.Dispose);
-                }
+                managed = null; // Shared process hook outlives this unpublished capacity candidate.
+                try { if (demand != IntPtr.Zero) Marshal.FreeHGlobal(demand); }
                 finally
                 {
-                    managed = null; forward = null;
-                    try { if (demand != IntPtr.Zero) Marshal.FreeHGlobal(demand); }
-                    finally
-                    {
-                        demand = IntPtr.Zero;
-                        try { if (claimed) ApiSharedNativeSites.Release(ApiSharedRuntime.ProcessInstance.NativeOwnership, SiteName); }
-                        finally { claimed = false; }
-                    }
+                    demand = IntPtr.Zero;
+                    try { if (claimed) ApiSharedNativeSites.Release(ApiSharedRuntime.ProcessInstance.NativeOwnership, SiteName); }
+                    finally { claimed = false; }
                 }
             }
 
@@ -455,41 +440,28 @@ namespace APIShared.Economy
                 }
                 catch (Exception error) { Report(error); return int.MaxValue; }
             }
-            private long AddGood(Delegate original, IntPtr manager, int slot, int global, int good, int amount, int capacity, int add)
+            internal bool TryAdmitAdd(IntPtr manager, int slot, int global, int good, int amount, ref int capacity)
             {
-                if (!Active || amount <= 0 || capacity <= 0) return forward(original, manager, slot, global, good, amount, capacity, add);
-                bool forwarding = false;
+                if (!Active || amount <= 0 || capacity <= 0) return true;
                 try
                 {
-                    if (!TryReadCore(manager, slot, out NativeStorageProbe probe, out bool unsupported))
-                    {
-                        if (!unsupported) return 0L;
-                        forwarding = true; return forward(original, manager, slot, global, good, amount, capacity, add);
-                    }
+                    if (!TryReadCore(manager, slot, out NativeStorageProbe probe, out bool unsupported)) return unsupported;
                     // The SE argument is signed Int32 but represents the native UInt32 bits.
-                    if (global == 0 || probe.GlobalId != unchecked((uint)global))
-                    { forwarding = true; return forward(original, manager, slot, global, good, amount, capacity, add); }
-                    if (!NativeStorageRuntime.Instance.TryGetNativeOccupied(probe, out int occupied) || occupied < 0) return 0L;
-                    if (occupied == 0)
-                    { forwarding = true; return forward(original, manager, slot, global, good, amount, capacity, add); }
-                    if (good < 0 || good >= NativeStorageNativeDefinition.NativeGoodsCount) return 0L;
+                    if (global == 0 || probe.GlobalId != unchecked((uint)global)) return true;
+                    if (!NativeStorageRuntime.Instance.TryGetNativeOccupied(probe, out int occupied) || occupied < 0) return false;
+                    if (occupied == 0) return true;
+                    if (good < 0 || good >= NativeStorageNativeDefinition.NativeGoodsCount) return false;
                     long available = Math.Max(0L, (long)probe.Capacity - probe.NativeUsed - occupied);
-                    if (amount > available) return 0L; // Preserve the whole lot; never shrink its amount.
+                    if (amount > available) return false; // Preserve the whole lot; never shrink its amount.
                     var building = (GameBuilding*)(Address(manager) + NativeStorageNativeDefinition.BuildingManagerArrayOffset +
                         (ulong)slot * NativeStorageNativeDefinition.BuildingStride);
                     uint selected = ((uint*)((byte*)building + NativeStorageNativeDefinition.LocalGoodsOffset))[good];
                     long ceiling = Math.Min((long)capacity, selected + available);
-                    if (ceiling <= 0 || ceiling > int.MaxValue) return 0L;
-                    forwarding = true;
-                    return forward(original, manager, slot, global, good, amount, (int)ceiling, add);
+                    if (ceiling <= 0 || ceiling > int.MaxValue) return false;
+                    capacity = (int)ceiling;
+                    return true;
                 }
-                catch (Exception error)
-                {
-                    // Never retry Original after an exception: it may already have mutated native state.
-                    Report(error);
-                    if (forwarding) throw;
-                    return 0L;
-                }
+                catch (Exception error) { Report(error); return false; }
             }
             private void Report(Exception error)
             {

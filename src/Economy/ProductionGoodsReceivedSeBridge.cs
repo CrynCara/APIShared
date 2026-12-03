@@ -33,7 +33,6 @@ namespace APIShared.Economy
         private readonly Action<Exception> report;
         private readonly Func<ProductionGoodsSource,bool> validateSource;
         [ThreadStatic] private static Frame current;
-        [ThreadStatic] private static int depth;
         private sealed class Frame
         {
             internal ProductionGoodsReceivedSeBridge Owner;
@@ -45,11 +44,9 @@ namespace APIShared.Economy
         internal ProductionGoodsReceivedSeBridge(ProductionGoodsEntry entry,ProductionGoodsForward forward,ProductionGoodsRead read,
             Action<ProductionGoodsReceipt> publish,Action<Exception> report,Func<ProductionGoodsSource,bool> validateSource=null)
         {this.entry=entry;this.forward=forward;this.read=read;this.publish=publish;this.report=report;this.validateSource=validateSource;}
-        internal void EnterWrapper()=>depth++;
-        internal void LeaveWrapper()=>depth--;
         internal long Execute(ProductionGoodsSource source,NativePointer<GameBuildingManager> manager,int building,int global,eGoods good,int amount,int capacity,int add)
         {
-            var frame=new Frame{Owner=this,Source=source,Depth=depth+1};var previous=current;current=frame;
+            var frame=new Frame{Owner=this,Source=source,Depth=StockpileSeHook.Depth+1};var previous=current;current=frame;
             try {return entry(manager,building,global,good,amount,capacity,add);}
             catch(Exception error){Report(error);return frame.Result;}
             finally
@@ -62,7 +59,7 @@ namespace APIShared.Economy
         internal long Invoke(Delegate original,NativePointer<GameBuildingManager> manager,int building,int global,eGoods good,int amount,int capacity,int add)
         {
             Frame frame=current;
-            if(frame==null||frame.Owner!=this||frame.Depth!=depth)
+            if(frame==null||frame.Owner!=this||frame.Depth!=StockpileSeHook.Depth)
                 return forward(original,manager,building,global,good,amount,capacity,add);
             frame.Invocations++;
             if(frame.Invocations!=1)frame.Receipt=null;

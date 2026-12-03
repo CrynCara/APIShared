@@ -40,6 +40,7 @@ namespace APISharedTests
             internal ProductionGoodsEntry Run;
             internal Action<ProductionGoodsReceipt> Observer;
             internal Func<ProductionGoodsSource,bool> SourceValidation=source=>true;
+            internal StockpileSeHook.Admission StorageAdmission;
             private ILContext copiedContext;
             internal Fixture()
             {
@@ -56,7 +57,9 @@ namespace APISharedTests
                     // lifetime as the generated body, matching a real permanent ILHook.
                     var il=copiedContext=new ILContext(definition.Definition);
                     il.ReferenceBag=RuntimeILReferenceBag.Instance;
-                    ProductionGoodsReceivedSeContract.Apply(il,Bridge.Invoke,Bridge.EnterWrapper,Bridge.LeaveWrapper);
+                    var hook=new StockpileSeHook(null,Forward,Admit);
+                    hook.BindReceipts(Bridge.Invoke);
+                    hook.Apply(il);
                     int handles=0,publishers=0,raises=0;
                     foreach(var instruction in il.Body.Instructions)
                     {
@@ -83,6 +86,8 @@ namespace APISharedTests
                     return (ProductionGoodsEntry)definition.Generate().CreateDelegate(typeof(ProductionGoodsEntry));
                 }
             }
+            private bool Admit(IntPtr manager,int building,int global,int good,int amount,ref int capacity) =>
+                StorageAdmission==null || StorageAdmission(manager,building,global,good,amount,ref capacity);
             private static string Key(int building,eGoods good)=>building+":"+(int)good;
             internal int Amount(int building,eGoods good)=>Stock.TryGetValue(Key(building,good),out int amount)?amount:0;
             private bool Read(NativePointer<GameBuildingManager> manager,int building,int global,eGoods good,out ProductionGoodsStock stock)
@@ -103,6 +108,35 @@ namespace APISharedTests
             internal long Ordinary(int building=2,eGoods good=eGoods.STORED_WOOD_PLANKS,int amount=1,int capacity=48,int add=1)=>
                 Run(default,building,55,good,amount,capacity,add);
             public void Dispose(){Run=null;copiedContext?.Dispose();active=null;}
+        }
+
+        [TestMethod]
+        public void SharedHookChecksStorageBeforeReceiptsAndPublishesTheActualDeliveryOnce()
+        {
+            using (var f=new Fixture())
+            {
+                int posts=0, admissions=0;
+                f.Pre=args=>{ Assert.AreEqual(1,StockpileSeHook.Depth); args.AddAmount=4; };
+                f.Post=args=>{ Assert.AreEqual(1,StockpileSeHook.Depth); Assert.AreEqual(1,args.AddAmount); posts++; };
+                f.StorageAdmission=(IntPtr manager,int building,int global,int good,int amount,ref int capacity)=>
+                {
+                    Assert.AreEqual(1,StockpileSeHook.Depth);
+                    Assert.AreEqual(4,amount);
+                    Assert.AreEqual(0,f.Reads);
+                    capacity=8;
+                    return ++admissions>1;
+                };
+                f.Observer=receipt=>Assert.AreEqual(0,StockpileSeHook.Depth);
+
+                Assert.AreEqual(0L,f.Deliver());
+                Assert.AreEqual(0,f.Calls);
+                Assert.AreEqual(0,f.Receipts.Count);
+                Assert.AreEqual(1L,f.Deliver());
+                Assert.AreEqual(1,f.Calls);
+                Assert.AreEqual(2,posts);
+                Assert.AreEqual(1,f.Receipts.Count);
+                Assert.AreEqual(4,f.Receipts[0].Amount);
+            }
         }
 
         [TestMethod]

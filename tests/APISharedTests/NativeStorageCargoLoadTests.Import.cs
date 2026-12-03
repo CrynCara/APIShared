@@ -610,8 +610,7 @@ namespace APISharedTests
         }
 
         private static NativeStorageRuntime ImportRuntimeWithDemandSink(Action<bool> sink) =>
-            (NativeStorageRuntime)Activator.CreateInstance(typeof(NativeStorageRuntime),
-                BindingFlags.Instance | BindingFlags.NonPublic, null, new object[] { sink }, null);
+            new NativeStorageRuntime(sink, () => WorkerProductionCriticalSaveRuntime.IsAvailable);
 
         [TestMethod]
         public void ActualRuntimeDelayedDemandRefreshCannotReopenRevokedCargoOnlyImport()

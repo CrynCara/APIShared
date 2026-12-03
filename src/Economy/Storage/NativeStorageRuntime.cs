@@ -26,6 +26,7 @@ namespace APIShared.Economy
         internal delegate bool CapacityTickRegistration(Action<int> callback, out string reason);
         private readonly Func<bool> privateArmoryStartupReady;
         private readonly NativeCapacitySetup ensureNativeCapacity;
+        private readonly Func<bool> nativeCapacityAvailable;
         private readonly CapacityTickRegistration registerCapacityTick;
         private bool nativeCapacityInstalled, capacityTickRegistered;
         private object engine, boundWorld;
@@ -43,41 +44,43 @@ namespace APIShared.Economy
         private VersionedSavePreparedOrigin preparedStorageOrigin;
         private VersionedSaveCriticalCreatedWorldOrigin preparedCreatedOrigin;
         private volatile bool unreadyArchiveSaveDemand;
-        internal bool HasUnreadyArchiveSaveDemand => unreadyArchiveSaveDemand;
+        // Even a store with no remaining rows can still hold durable transaction receipts.
+        internal bool HasUnreadyArchiveSaveDemand => unreadyArchiveSaveDemand || (ready && !CapacityReady);
         internal bool HasCriticalWriterEnrollment => (ready ||
             (RetirementPersistenceReady && retirementCriticalJoined)) && criticalPreparedSource != null;
 
-        private NativeStorageRuntime() : this(NativeStorageNativeRuntime.UpdateDemand) { }
-
-        // The process-owned leaf is a nonthrowing demand-DWORD store; it performs no
-        // game callback or native helper call. A private constructor also lets the
-        // actual runtime fixture observe this publication without installing hooks.
-        private NativeStorageRuntime(Action<bool> publishNativeCapacityDemand)
-            : this(publishNativeCapacityDemand, () => WorkerProductionCriticalSaveRuntime.IsAvailable) { }
+        private NativeStorageRuntime() : this(NativeStorageNativeRuntime.UpdateDemand,
+            () => WorkerProductionCriticalSaveRuntime.IsAvailable, IsPrivateArmoryStartupReady,
+            NativeStorageNativeRuntime.EnsureInstalled, RegisterCapacityTick, () => NativeStorageNativeRuntime.IsInstalled) { }
 
         // Controlled runtime fixtures replace only trusted process leaves. Public callers
         // cannot supply checkpoint authority; the process instance reads its real writer.
-        internal NativeStorageRuntime(Action<bool> publishNativeCapacityDemand, Func<bool> retirementCheckpointAvailable)
+        internal NativeStorageRuntime(Action<bool> publishNativeCapacityDemand, Func<bool> retirementCheckpointAvailable,
+            Func<bool> nativeCapacityAvailable = null)
             : this(publishNativeCapacityDemand, retirementCheckpointAvailable, IsPrivateArmoryStartupReady,
-                NativeStorageNativeRuntime.EnsureInstalled, RegisterCapacityTick) { }
+                NativeStorageNativeRuntime.EnsureInstalled, RegisterCapacityTick, nativeCapacityAvailable) { }
 
         internal NativeStorageRuntime(Action<bool> publishNativeCapacityDemand, Func<bool> retirementCheckpointAvailable,
             Func<bool> privateArmoryStartupReady, NativeCapacitySetup ensureNativeCapacity,
-            CapacityTickRegistration registerCapacityTick)
+            CapacityTickRegistration registerCapacityTick, Func<bool> nativeCapacityAvailable = null)
         {
             this.retirementCheckpointAvailable = retirementCheckpointAvailable ?? throw new ArgumentNullException(nameof(retirementCheckpointAvailable));
             this.publishNativeCapacityDemand = publishNativeCapacityDemand ?? throw new ArgumentNullException(nameof(publishNativeCapacityDemand));
             this.privateArmoryStartupReady = privateArmoryStartupReady ?? throw new ArgumentNullException(nameof(privateArmoryStartupReady));
             this.ensureNativeCapacity = ensureNativeCapacity ?? throw new ArgumentNullException(nameof(ensureNativeCapacity));
+            this.nativeCapacityAvailable = nativeCapacityAvailable ?? (() => true);
             this.registerCapacityTick = registerCapacityTick ?? throw new ArgumentNullException(nameof(registerCapacityTick));
             readProbe = ReadProbe; exchanges = new NativeStorageExchangeEngine(GoodsWalletNative.Instance);
             deliveries = new NativeStorageDeliveryEngine(GoodsWalletNative.Instance);
         }
+        private bool CapacityReady => ready && nativeCapacityAvailable();
+        private const string CapacityUnavailable = "The shared SE stockpile adapter no longer provides native storage capacity protection.";
+
         internal bool IsCurrentWorldReady
         {
             get
             {
-                if (!ready || blocked || HasPendingImports) return false;
+                if (!CapacityReady || blocked || HasPendingImports) return false;
                 object current = MissionLifecycleService.NativeWorld;
                 if (current == null || !ReferenceEquals(current, Volatile.Read(ref boundWorld))) return false;
                 if (criticalEnrollmentRequested || criticalPreparedSource != null)
@@ -158,7 +161,12 @@ namespace APIShared.Economy
 
         private bool EnsureInitialized(out string reason)
         {
-            if (ready) { reason = string.Empty; return true; }
+            if (ready)
+            {
+                bool available = CapacityReady;
+                reason = available ? string.Empty : CapacityUnavailable;
+                return available;
+            }
             if (privateArmoryStartupInProgress) { reason = "Private Armory capacity startup is in progress."; return false; }
             if (retirementStartupFailed) { reason = failure ?? "Retirement persistence startup failed; do not promote a partial source."; return false; }
             if (attempted) { reason = failure ?? "Native storage capacity startup did not complete."; return false; }
@@ -193,7 +201,12 @@ namespace APIShared.Economy
 
         private bool EnsureCapacityInstallation(out string reason)
         {
-            if (nativeCapacityInstalled) { reason = string.Empty; return true; }
+            if (nativeCapacityInstalled)
+            {
+                bool available = nativeCapacityAvailable();
+                reason = available ? string.Empty : CapacityUnavailable;
+                return available;
+            }
             NativeStorageState.WarmPublication();
             if (!ensureNativeCapacity(out reason)) return false;
             nativeCapacityInstalled = true;
@@ -212,6 +225,7 @@ namespace APIShared.Economy
         {
             world = null;
             if (!ready) { reason = failure ?? "Native storage is unavailable."; return false; }
+            if (!CapacityReady) { reason = CapacityUnavailable; return false; }
             if (engine == null || !Monitor.IsEntered(engine)) { reason = "The caller must hold the actual engine monitor."; return false; }
             var clock = MissionLifecycleService.NativeClock;
             if (clock == null || clock.Context.Mode.Kind == GameModes.GameModeKind.Unknown)
