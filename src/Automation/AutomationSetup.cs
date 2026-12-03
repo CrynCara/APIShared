@@ -5,6 +5,7 @@ using System.Globalization;
 using System.Linq;
 using System.Reflection;
 using System.Threading;
+using APIShared.Internal;
 using CrusaderDE;
 using Noesis;
 using R3;
@@ -49,12 +50,27 @@ namespace APIShared.Automation
         /// unless it reports spectator mode. Opponents, peace time and beforeLaunch behave as in the other overloads.</remarks>
         public IEnumerable<AutomationWait> StartSkirmish(string map, IEnumerable<AILords> opponents,
             int? peaceTimeMinutes, Action beforeLaunch, bool spectator)
+            => StartSkirmishCore(map, opponents, peaceTimeMinutes, beforeLaunch, spectator, null);
+
+        /// <summary>Starts a local Skirmish with explicit participants, map placements and game rules.</summary>
+        /// <remarks>Use an unbound step from the main menu. The request is captured when enumerated.
+        /// Missing or ambiguous assets and unavailable placements fail before Play. Configured lobby values
+        /// are rechecked after BeforeLaunch. Briefing and tick progress are separate.</remarks>
+        public IEnumerable<AutomationWait> StartSkirmish(SkirmishStartOptions options)
+        {
+            var plan = new SkirmishSetupPlan(options);
+            foreach (var wait in StartSkirmishCore(plan.Map, null, plan.PeaceTimeMinutes,
+                plan.BeforeLaunch, plan.Spectator, plan)) yield return wait;
+        }
+
+        private IEnumerable<AutomationWait> StartSkirmishCore(string map, IEnumerable<AILords> opponents,
+            int? peaceTimeMinutes, Action beforeLaunch, bool spectator, SkirmishSetupPlan plan)
         {
             if (string.IsNullOrWhiteSpace(map)) throw new ArgumentException("A map is required.", nameof(map));
             if (peaceTimeMinutes < 0) throw new ArgumentOutOfRangeException(nameof(peaceTimeMinutes));
-            var lords = (opponents ?? throw new ArgumentNullException(nameof(opponents))).ToArray();
-            if (lords.Length == 0 || lords.Any(lord => !Enum.IsDefined(typeof(AILords), lord) ||
-                lord <= AILords.SK_NULL || lord >= AILords.SK_X1))
+            var lords = plan == null ? (opponents ?? throw new ArgumentNullException(nameof(opponents))).ToArray()
+                : Array.Empty<AILords>();
+            if (plan == null && (lords.Length == 0 || lords.Any(lord => !SkirmishSetupRules.IsBuiltIn(lord))))
                 throw new ArgumentException("Provide one or more built-in AI lords.", nameof(opponents));
 
             yield return AutomationWait.Until("ready main menu", MainMenuReady);
@@ -89,6 +105,15 @@ namespace APIShared.Automation
                 string.Equals(LobbySelectedMapHeader.Read(RequireLobby(room, spectator))?.filePath,
                     selected.fileHeader.filePath, StringComparison.OrdinalIgnoreCase));
 
+            SkirmishLobbySetup requested = null;
+            if (plan != null)
+            {
+                if (peaceTimeMinutes.HasValue && Simulation.PeaceTimeState.Diagnostic.State != NativeCapabilityState.Available)
+                    throw new InvalidOperationException("Cannot verify Skirmish peace time: " + Simulation.PeaceTimeState.Diagnostic.Reason);
+                requested = new SkirmishLobbySetup(plan, selected.fileHeader);
+                foreach (var wait in requested.AddOpponents(() => RequireLobby(room, spectator))) yield return wait;
+                requested.Apply(RequireLobby(room, spectator));
+            }
             foreach (var lord in lords)
             {
                 int type = SkirmishLobbyLordType(lord);
@@ -98,7 +123,7 @@ namespace APIShared.Automation
                     CountLord(RequireLobby(room, spectator), type) == count + 1);
             }
 
-            if (peaceTimeMinutes.HasValue)
+            if (plan == null && peaceTimeMinutes.HasValue)
             {
                 RequireLobby(room, spectator).ButtonClicked("Setup");
                 yield return AutomationWait.Until("Skirmish setup", () => {
@@ -125,6 +150,7 @@ namespace APIShared.Automation
                 if (string.IsNullOrWhiteSpace(livePath) || !string.Equals(Path.GetFullPath(livePath),
                     path, StringComparison.OrdinalIgnoreCase))
                     throw new InvalidOperationException("The selected Skirmish map changed before launch.");
+                requested?.Verify(ready);
                 return ready;
             }, ready => ready.ButtonClicked("Play"));
             yield return AutomationWait.Until("managed local Skirmish start: " + path, () => MatchStart(before, path, false));
@@ -135,13 +161,19 @@ namespace APIShared.Automation
                 RequireMission(mission);
                 RequireSpectatorStart(GameData.Instance?.lastGameState?.spectatorMode);
             }
-            if (peaceTimeMinutes.HasValue && peaceTimeMinutes.Value > 0)
+            if (peaceTimeMinutes.HasValue && (peaceTimeMinutes.Value > 0 || plan != null))
             {
                 var mission = CurrentMission;
                 yield return WaitForPlayState(mission);
-                yield return AutomationWait.Until("active peace time", () => {
+                bool expectedPeace = peaceTimeMinutes.Value > 0;
+                object engine = plan == null ? null :
+                    EngineMonitor.Current ?? throw new InvalidOperationException("Engine monitor unavailable.");
+                yield return AutomationWait.Until(expectedPeace ? "active peace time" : "inactive peace time", () => {
                     RequireMission(mission);
-                    return Simulation.PeaceTimeState.TryGetActive(out bool active) && active;
+                    if (engine == null) return Simulation.PeaceTimeState.TryGetActive(out bool activeLegacy) && activeLegacy;
+                    if (!Monitor.TryEnter(engine, TickSampleMonitorTimeoutMs)) return false;
+                    try { return Simulation.PeaceTimeState.TryGetActive(out bool active) && active == expectedPeace; }
+                    finally { Monitor.Exit(engine); }
                 });
             }
         }

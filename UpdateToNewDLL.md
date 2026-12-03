@@ -1079,11 +1079,21 @@ false with a reason (sprite probes) or fail the step (spectator start); runtime 
 |---|---|
 | private `spriteLoader.gmSprites`, `gmAltSprites` (`Sprite[][]`) | Vanilla slot search ([GameDrawnSpriteScene](src/Automation/GameDrawnSpriteScene.cs)) |
 | private `spriteLoader.spriteToFileMatch` (`Dictionary<string, string>`), public `spritesLoaded` | The game's own sprite set |
+| private `FRONT_Multiplayer.MPsetupData` (`EngineInterface.MultiplayerSetupData`) | Local Skirmish starting rules and zero-based player assignment in the authored keep table. Vanilla serializes the same setup object during Play. |
 | private `GameMap.chimps` (`Dictionary<int, Chimp>`), public `Chimp.sprRenderer` | Unit body sprite |
 | public `GameMap.mapGameTileToTilemapCoord`, `getMapTile`, `GameMapTile.tilemapRef` | Tile cell lookup |
 | private `FRONT_Multiplayer.playerRows` (`PlayerRow[]`), public `PlayerRow.playerID`, static `FRONT_Multiplayer.spectatorMode` | Spectator lobby step ([AutomationSetup](src/Automation/AutomationSetup.cs)) |
 | `GameData.lastGameState.spectatorMode` | Spectator start confirmation |
 | `MainViewModel.Show_HUD_Briefing` | Only the [example](examples/ThirdPartyMod/AutomationExample.cs) |
+
+For explicit Skirmish AIV selection, verify that `StartSkirmishGame` still
+projects `-1 - AIVs[i].rotation` into the setup selector before passing it to the
+native engine. The audited native Skirmish initializer (`0x94350`, DLL SHA-256
+`FBCB93195FC7EFCA9BDAC5204852EFDD76F9818F59A6711750D77C9CEF2831E2`) uses
+`0x54DE0` for a fixed candidate and `0x54F60` for automatic selection. Adding
+100, 200, 300 or 400 to the candidate index encodes a fixed orientation.
+Check the custom-lord picker and `CustomisationFileManager` asset lists before
+using this path on a new game build.
 
 After a game update also re-check these behavioural assumptions:
 
