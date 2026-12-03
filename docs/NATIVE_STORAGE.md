@@ -727,8 +727,10 @@ policy or native hook.
 
 The [native owner](../src/Economy/Storage/NativeStorageNativeRuntime.cs) coordinates
 Armory admission/free count, Granary free count, the existing Granary finder
-comparison and the Script Extender's managed add-goods Original call. The Extender
-retains its native entry and Pre/Post order. No second B6100 native detour is
+comparison, the four incoming-food comparisons of the native Granary tick and the
+Script Extender's managed add-goods Original call. Queued incoming food therefore
+stops at the same native-plus-virtual 250 limit as worker deliveries and market
+buys. The Extender retains its native entry and Pre/Post order. No second B6100 native detour is
 installed. The Granary finder still performs its original aggregate recomputation
 and reachability search. See [the native update contract](../UpdateToNewDLL.md#native-pooled-storage).
 

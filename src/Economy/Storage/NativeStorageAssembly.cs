@@ -5,11 +5,13 @@ using static Iced.Intel.AssemblerRegisters;
 
 namespace APIShared.Economy
 {
-    // The native finder keeps its candidate iteration and reachability decision. This
-    // one aperture only adjusts the aggregate returned by its original C05B0 call.
+    // The native finder keeps its candidate iteration and reachability decision, and the
+    // Granary tick keeps its incoming-food transfer. Each aperture only adjusts the
+    // aggregate returned by its original C05B0 call before the original CMP/JGE.
     internal static class NativeStorageAssembly
     {
         internal const string BoundaryError = "Native storage Granary finder boundary differs.";
+        internal const string TickBoundaryError = "Native storage Granary tick boundary differs.";
 
         internal static byte[] ExpectedStub(ulong image, ulong stub, ulong demandFlag, ulong callback) =>
             Internal.NativeInlineStub.ExpectedStub(
@@ -23,12 +25,41 @@ namespace APIShared.Economy
             ulong back, ulong image, ulong demandFlag, ulong callback)
         {
             Validate(assembler, original, back, image, demandFlag, callback);
+            // RSI/RBX are the original finder's nonvolatile manager/candidate registers.
+            EmitBody(assembler, back, image, demandFlag, callback, ebx, a => a.mov(rcx, rsi));
+        }
 
+        // The Granary tick B23F0 has four food apertures with the same CALL C05B0/CMP 250
+        // shape as the finder. Its slot is ESI and its manager the RIP-relative LEA target,
+        // reproduced as an absolute literal. The callback and demand DWORD are shared.
+        internal static byte[] ExpectedTickStub(ulong image, int site, ulong stub, ulong demandFlag, ulong callback)
+        {
+            if (site < 0 || site >= NativeStorageNativeDefinition.GranaryTickApertureRvas.Length)
+                throw new InvalidOperationException(TickBoundaryError);
+            return Internal.NativeInlineStub.ExpectedStub(
+                image + (ulong)NativeStorageNativeDefinition.GranaryTickApertureRvas[site],
+                NativeStorageNativeDefinition.GranaryTickApertureBytes[site],
+                NativeStorageNativeDefinition.GranaryTickApertureLength,
+                (assembler, original, back) => GenerateTick(assembler, original, back, image, site, demandFlag, callback),
+                stub, TickBoundaryError);
+        }
+
+        internal static void GenerateTick(Assembler assembler, ReadOnlySpan<Instruction> original,
+            ulong back, ulong image, int site, ulong demandFlag, ulong callback)
+        {
+            ValidateTick(assembler, original, back, image, site, demandFlag, callback);
+            ulong manager = image + NativeStorageNativeDefinition.BuildingManagerRva;
+            EmitBody(assembler, back, image, demandFlag, callback, esi, a => a.mov(rcx, manager));
+        }
+
+        private static void EmitBody(Assembler assembler, ulong back, ulong image, ulong demandFlag,
+            ulong callback, AssemblerRegister32 slot, Action<Assembler> loadManager)
+        {
             // Reproduce the two original arguments. An unrestricted absolute CALL returns
             // into this stub; replaying the old relative displacement/return address would
-            // enter overwritten BFB0F. The pinned callee overwrites RAX before reading it.
-            assembler.mov(edx, ebx);
-            assembler.mov(rcx, rsi);
+            // enter the overwritten CMP. The pinned callee overwrites RAX before reading it.
+            assembler.mov(edx, slot);
+            loadManager(assembler);
             assembler.mov(rax, image + NativeStorageNativeDefinition.GranaryRecomputeRva);
             assembler.call(rax);
 
@@ -41,7 +72,7 @@ namespace APIShared.Economy
             assembler.cmp(__dword_ptr[rax], 0);
             assembler.je(vanilla);
             assembler.pop(rax); assembler.popfq();
-            EmitFilter(assembler, callback);
+            EmitFilter(assembler, callback, slot, loadManager);
             assembler.jmp(finish);
 
             assembler.Label(ref vanilla);
@@ -82,6 +113,43 @@ namespace APIShared.Economy
                     throw new InvalidOperationException(BoundaryError);
         }
 
+        private static void ValidateTick(Assembler assembler, ReadOnlySpan<Instruction> original,
+            ulong back, ulong image, int site, ulong demandFlag, ulong callback)
+        {
+            if (assembler == null || image == 0 || demandFlag == 0 || callback == 0 ||
+                site < 0 || site >= NativeStorageNativeDefinition.GranaryTickApertureRvas.Length ||
+                image > ulong.MaxValue - NativeStorageNativeDefinition.BuildingManagerRva ||
+                original.Length != 4)
+                throw new InvalidOperationException(TickBoundaryError);
+            ulong first = image + (ulong)NativeStorageNativeDefinition.GranaryTickApertureRvas[site];
+            if (back != first + (ulong)NativeStorageNativeDefinition.GranaryTickApertureLength)
+                throw new InvalidOperationException(TickBoundaryError);
+            // Site 0 loads the manager before the slot; the other three load the slot first.
+            int leaIndex = site == 0 ? 0 : 1, movIndex = 1 - leaIndex;
+            ulong leaIp = site == 0 ? first : first + 2, movIp = site == 0 ? first + 7 : first;
+            Instruction lea = original[leaIndex];
+            if (!Move(original[movIndex], movIp, 2, Code.Mov_r32_rm32, Register.EDX, Register.ESI) ||
+                lea.IP != leaIp || lea.Length != 7 || lea.Code != Code.Lea_r64_m || lea.OpCount != 2 ||
+                lea.Op0Kind != OpKind.Register || lea.Op0Register != Register.RCX ||
+                lea.Op1Kind != OpKind.Memory || !lea.IsIPRelativeMemoryOperand ||
+                lea.IPRelativeMemoryAddress != image + NativeStorageNativeDefinition.BuildingManagerRva ||
+                original[2].IP != first + 9 || original[2].Length != 5 ||
+                original[2].Code != Code.Call_rel32_64 || original[2].OpCount != 1 ||
+                original[2].Op0Kind != OpKind.NearBranch64 ||
+                original[2].NearBranchTarget != image + NativeStorageNativeDefinition.GranaryRecomputeRva ||
+                original[3].IP != first + 14 || original[3].Length != 5 ||
+                original[3].Code != Code.Cmp_EAX_imm32 || original[3].OpCount != 2 ||
+                original[3].Op0Kind != OpKind.Register || original[3].Op0Register != Register.EAX ||
+                original[3].Op1Kind != OpKind.Immediate32 ||
+                original[3].Immediate32 != NativeStorageNativeDefinition.GranaryCapacity ||
+                original[3].NextIP != back)
+                throw new InvalidOperationException(TickBoundaryError);
+            for (int i = 0; i < original.Length; i++)
+                if (original[i].HasLockPrefix || original[i].HasRepPrefix || original[i].HasRepnePrefix ||
+                    original[i].SegmentPrefix != Register.None)
+                    throw new InvalidOperationException(TickBoundaryError);
+        }
+
         private static bool Move(Instruction instruction, ulong ip, int length, Code code,
             Register target, Register source) =>
             instruction.IP == ip && instruction.Length == length && instruction.Code == code &&
@@ -89,7 +157,7 @@ namespace APIShared.Economy
             instruction.Op1Kind == OpKind.Register && instruction.Op0Register == target &&
             instruction.Op1Register == source;
 
-        private static void EmitFilter(Assembler a, ulong callback)
+        private static void EmitFilter(Assembler a, ulong callback, AssemblerRegister32 slot, Action<Assembler> loadManager)
         {
             // Preserve the native call's volatile state, except its filtered EAX result.
             // Win64 shadow space is private; align dynamically without losing the old RSP.
@@ -103,8 +171,8 @@ namespace APIShared.Economy
             a.movdqu(__xmmword_ptr[rsp + 96], xmm4); a.movdqu(__xmmword_ptr[rsp + 112], xmm5);
 
             // int FilterGranaryAggregate(IntPtr manager, int slot, int nativeAggregate).
-            // RSI/RBX are the original finder's nonvolatile manager/candidate registers.
-            a.mov(rcx, rsi); a.mov(edx, ebx); a.mov(r8d, eax);
+            // The slot register is nonvolatile in both callers; the manager is reloaded.
+            loadManager(a); a.mov(edx, slot); a.mov(r8d, eax);
             a.cld(); // Win64 callee contract; the saved native flags are restored below.
             a.AddUnrestrictedCall(callback);
             a.mov(r11, __qword_ptr[rsp + 128]);

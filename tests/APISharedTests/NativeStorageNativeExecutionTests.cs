@@ -9,7 +9,7 @@ using static Iced.Intel.AssemblerRegisters;
 
 namespace APISharedTests
 {
-    // Executes actual production ExpectedStub bytes on bounded private pages. Recompute,
+    // Executes actual production ExpectedStub/ExpectedTickStub bytes on bounded private pages. Recompute,
     // filter and continuation routines are synthetic; no game routine or native JGE runs.
     // Captured CMP flags imply its signed JGE outcome. This does not exercise native finder
     // retry/reachability, a managed callback transition, installed hooks or gameplay behavior.
@@ -81,6 +81,34 @@ namespace APISharedTests
             }
         }
 
+        // Granary tick B23F0: the slot is the tick's ESI and the manager the original LEA target.
+        // A filtered 250 must set the flags that make the original JGE skip the food transfer.
+        [TestMethod]
+        public void GranaryTickActualStubsFilterTheCurrentGranaryAndPreserveTheirDormantResult()
+        {
+            RequireWindowsX64();
+            for (int site = 0; site < NativeStorageNativeDefinition.GranaryTickApertureRvas.Length; site++)
+            {
+                using (var fixture = new Fixture(false, site))
+                {
+                    Assert.AreEqual(NativeAggregate, fixture.Run());
+                    CheckCommon(fixture, NativeReturnBits, 0x95UL, false);
+                    Assert.AreEqual(0, fixture.Int32(CallbackCalls));
+                }
+                using (var fixture = new Fixture(true, site))
+                {
+                    Assert.AreEqual(FilteredAggregate, fixture.Run());
+                    CheckCommon(fixture, FilteredAggregate, 0x44UL, true);
+                    Assert.AreEqual(1, fixture.Int32(CallbackCalls));
+                    Assert.AreEqual(2, fixture.Int32(CallbackOrder));
+                    Assert.AreEqual(fixture.Manager, fixture.UInt64(CallbackManager));
+                    Assert.AreEqual(CandidateSlot, fixture.Int32(CallbackSlot));
+                    Assert.AreEqual(NativeAggregate, fixture.Int32(CallbackAggregate));
+                    Assert.AreEqual(8UL, fixture.UInt64(CallbackRsp) & 15UL, "Callback entry must follow the Windows x64 stack ABI.");
+                }
+            }
+        }
+
         private static void CheckCommon(Fixture fixture, ulong resultBits, ulong expectedFlags, bool expectedJge)
         {
             Assert.AreEqual(1, fixture.Int32(NativeCalls));
@@ -96,8 +124,8 @@ namespace APISharedTests
             Assert.AreEqual(expectedJge, ((flags >> 7) & 1) == ((flags >> 11) & 1), "Captured CMP flags must imply the intended signed JGE outcome; the continuation is synthetic.");
             for (int index = 0; index < VolatileSeeds.Length; index++)
                 Assert.AreEqual(VolatileSeeds[index], fixture.UInt64(ReturnedVolatiles + index * 8), "Native volatile register " + Volatiles[index]);
-            Assert.AreEqual(fixture.Manager, fixture.UInt64(ReturnedRsi));
-            Assert.AreEqual((ulong)CandidateSlot, fixture.UInt64(ReturnedRbx));
+            Assert.AreEqual(fixture.ExpectedRsi, fixture.UInt64(ReturnedRsi));
+            Assert.AreEqual(fixture.ExpectedRbx, fixture.UInt64(ReturnedRbx));
             for (int index = 0; index < Simd.Length; index++)
             {
                 Assert.AreEqual(SimdSeed + (ulong)index, fixture.UInt64(ReturnedSimd + index * 16), "Native SIMD low lane " + index);
@@ -121,13 +149,22 @@ namespace APISharedTests
             private const int AllocationBytes = 0x120000;
             private const int EntryRva = 0x100000, StubRva = 0x101000, CallbackRva = 0x102000;
             private const int ReceiptRva = 0x110000, DemandRva = 0x111000, ManagerRva = 0x112000;
+            // The Granary tick's manager is its LEA target outside this allocation; the stub
+            // passes it by value only and never dereferences it.
+            private const ulong TickRbx = 0x0BADC0DE5EEDF00DUL;
+            private readonly int site;
             private IntPtr memory;
             private ExecuteFixture execute;
             private ulong Image => unchecked((ulong)memory.ToInt64());
-            internal ulong Manager => Image + ManagerRva;
+            private bool Tick => site >= 0;
+            internal ulong Manager => Tick ? Image + NativeStorageNativeDefinition.BuildingManagerRva : Image + ManagerRva;
+            internal ulong ExpectedRsi => Tick ? (ulong)CandidateSlot : Manager;
+            internal ulong ExpectedRbx => Tick ? TickRbx : (ulong)CandidateSlot;
 
-            internal Fixture(bool active)
+            // site -1 is the finder aperture; 0..3 are GranaryTickApertureRvas.
+            internal Fixture(bool active, int site = -1)
             {
+                this.site = site;
                 memory = VirtualAlloc(IntPtr.Zero, (UIntPtr)AllocationBytes, 0x3000, 0x40);
                 if (memory == IntPtr.Zero) throw new Win32Exception(Marshal.GetLastWin32Error(), "Native storage fixture allocation failed.");
                 try
@@ -137,10 +174,13 @@ namespace APISharedTests
                     Marshal.WriteInt64(At(ReceiptRva + LastGuard), unchecked((long)GuardValue));
                     Marshal.WriteInt64(At(ManagerRva), unchecked((long)GuardValue));
                     Write(NativeStorageNativeDefinition.GranaryRecomputeRva, Recompute(), 0x400);
-                    Write(NativeStorageNativeDefinition.GranaryFinderContinuationRva, Continuation(), 0x400);
+                    Write(Tick ? NativeStorageNativeDefinition.GranaryTickApertureRvas[site] + NativeStorageNativeDefinition.GranaryTickApertureLength
+                        : NativeStorageNativeDefinition.GranaryFinderContinuationRva, Continuation(), 0x400);
                     Write(CallbackRva, Filter(), 0x1000);
                     Write(EntryRva, Entry(), 0x1000);
-                    byte[] stub = NativeStorageAssembly.ExpectedStub(Image, Image + StubRva, Image + DemandRva, Image + CallbackRva);
+                    byte[] stub = Tick
+                        ? NativeStorageAssembly.ExpectedTickStub(Image, site, Image + StubRva, Image + DemandRva, Image + CallbackRva)
+                        : NativeStorageAssembly.ExpectedStub(Image, Image + StubRva, Image + DemandRva, Image + CallbackRva);
                     Write(StubRva, stub, 0x1000);
                     if (!FlushInstructionCache(GetCurrentProcess(), memory, (UIntPtr)AllocationBytes))
                         throw new Win32Exception(Marshal.GetLastWin32Error(), "Native storage fixture instruction cache flush failed.");
@@ -172,7 +212,9 @@ namespace APISharedTests
                 // P/Invoke entry RSP is 8 mod 16. Three saved nonvolatiles align it;
                 // reserve the native callee's 32-byte home, then JMP rather than CALL.
                 a.push(rbx); a.push(rsi); a.push(r15); a.sub(rsp, 32);
-                a.mov(r15, Image + ReceiptRva); a.mov(rsi, Manager); a.mov(ebx, CandidateSlot);
+                a.mov(r15, Image + ReceiptRva);
+                if (Tick) { a.mov(esi, CandidateSlot); a.mov(rbx, TickRbx); }
+                else { a.mov(rsi, Manager); a.mov(ebx, CandidateSlot); }
                 a.mov(__qword_ptr[r15 + EntryRsp], rsp);
                 a.jmp(Image + StubRva);
                 return a;

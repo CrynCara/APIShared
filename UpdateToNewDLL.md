@@ -112,6 +112,7 @@ function bytes or SHA-256 pins and exact displaced spans are in the definition.
 | Granary free count | `BD470`, 32 bytes | `int(manager,slot,unusedGood,capacity)`; signed free count |
 | Native destination finder | `BF9F0`, 348 bytes | Its Granary branch recomputes native aggregate, checks space and reachability, then tries the next candidate |
 | Native aggregate recomputation | `C05B0`, 127 bytes | `int(manager,slot)`; writes derived native fields and returns the total in EAX |
+| Granary tick | `B23F0`, 1854 bytes | Moves incoming food into the current Granary while the `C05B0` aggregate is below 250 |
 
 `C6EA0` validates Armory type, alive state and owner. It starts at 50 and subtracts
 all 25 native good counters, not just the requested good. Its fifth argument is at
@@ -162,6 +163,33 @@ for the three entries. Production uses NativeX64 Indirect detours with shorter
 displaced spans: `C6EA0+6 -> C6EA6`, `C6FC0+10 -> C6FCA`, and
 `BD470+10 -> BD47A`. Validate the actual backend scheme, trampoline and untouched
 continuation against these production spans, not the longer audit windows.
+
+### Granary tick apertures
+
+The Granary building tick `B23F0` (vtable type `0x13`, 1854 bytes to `B2B2E`,
+SHA-256 `470AC40D86BD0AB55BF9ED10C7A484E119CC482BBF5FA32E1AF667632EBBD6C5`)
+moves queued incoming food into the current Granary. Every fourth tick, for each of
+bread, cheese, meat and apples with a positive owner queue, it calls `C05B0` and moves
+one unit only while the returned native aggregate is below 250. Without an
+adjustment, virtual Granary goods would not count and native food could overfill a
+Granary that already holds custom stock.
+
+| Aperture (19 bytes) | Original instructions | Continuation |
+| --- | --- | --- |
+| `[B24B2,B24C5)` | `LEA RCX,[manager]`; `MOV EDX,ESI`; `CALL C05B0`; `CMP EAX,250` | `JGE B2520` |
+| `[B2534,B2547)` | `MOV EDX,ESI`; `LEA RCX,[manager]`; `CALL C05B0`; `CMP EAX,250` | `JGE B25A7` |
+| `[B25BB,B25CE)` | same as above | `JGE B262E` |
+| `[B2642,B2655)` | same as above | `JGE B26B2` |
+
+`ESI` is the current building slot and the RIP-relative LEA target is the building
+manager at RVA `64CCBB0`. Each stub reproduces both arguments, runs the native
+recomputation once, adds custom occupancy to EAX through the shared finder filter
+when demand is active, replays `CMP EAX,250` and continues at the unchanged JGE.
+A Ghidra flow-reference scan of the whole function found no branch into any
+aperture interior; the four JGE targets lie outside the apertures. The later
+`CALL C05B0; CMP EAX,230` at `B26D2`/`B26DE` only maintains a native near-full
+marker and remains native. Validate the full function hash, every aperture,
+its two-byte JGE continuation and current ownership before publication.
 
 ### Shared AddGood invocation
 

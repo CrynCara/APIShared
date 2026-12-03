@@ -45,7 +45,8 @@ namespace APISharedTests
                 new[] { NativeStorageNativeDefinition.GranaryFreeRva, NativeStorageNativeDefinition.GranaryFreeLength },
                 new[] { NativeStorageNativeDefinition.GranaryFinderRva, NativeStorageNativeDefinition.GranaryFinderLength },
                 new[] { NativeStorageNativeDefinition.GranaryRecomputeRva, NativeStorageNativeDefinition.GranaryRecomputeLength },
-                new[] { NativeStorageNativeDefinition.AddGoodRva, NativeStorageNativeDefinition.AddGoodLength }
+                new[] { NativeStorageNativeDefinition.AddGoodRva, NativeStorageNativeDefinition.AddGoodLength },
+                new[] { NativeStorageNativeDefinition.GranaryTickRva, NativeStorageNativeDefinition.GranaryTickLength }
             };
             // Only these file-backed executable ranges are needed by ValidatePristine. Avoid
             // mapping the native module's large zero-filled data section or loading the DLL.
@@ -56,10 +57,102 @@ namespace APISharedTests
                 Array.Copy(pe.Read((uint)range[0], range[1]), 0, image, range[0], range[1]);
             }
             NativeStorageNativeRuntime.ValidatePristine(image);
-            image[NativeStorageNativeDefinition.GranaryFinderApertureRva] ^= 1;
+            for (int site = 0; site < NativeStorageNativeDefinition.GranaryTickApertureRvas.Length; site++)
+                NativeStorageAssembly.ExpectedTickStub(Image, site, Image + 0x20000000, Demand, Callback);
+            foreach (int changed in NativeStorageNativeDefinition.GranaryTickApertureRvas.Concat(new[] { NativeStorageNativeDefinition.GranaryFinderApertureRva }))
+            {
+                image[changed] ^= 1;
+                Assert.ThrowsExactly<InvalidOperationException>(() => NativeStorageNativeRuntime.ValidatePristine(image),
+                    "A changed installed aperture must fail the production pristine-image gate.");
+                image[changed] ^= 1;
+            }
+            int continuation = NativeStorageNativeDefinition.GranaryTickApertureRvas[3] + NativeStorageNativeDefinition.GranaryTickApertureLength;
+            image[continuation + 1] ^= 1;
             Assert.ThrowsExactly<InvalidOperationException>(() => NativeStorageNativeRuntime.ValidatePristine(image),
-                "A changed installed aperture must fail the production pristine-image gate.");
+                "A changed Granary tick JGE continuation must fail the production pristine-image gate.");
         }
+
+        // The Granary tick B23F0 moves incoming food only while the C05B0 aggregate is below
+        // 250. Each of its four food apertures must call the native recomputation exactly once,
+        // then (only with demand) pass manager/current slot/native result to the shared filter
+        // and replay the CMP immediately before the untouched JGE.
+        [TestMethod]
+        public void GranaryTickPathsCallNativeOnceWithTheTickManagerAndCurrentSlot()
+        {
+            foreach (ulong image in new[] { Image, 0x700000000000UL })
+            for (int site = 0; site < NativeStorageNativeDefinition.GranaryTickApertureRvas.Length; site++)
+            {
+                ulong entry = image + (ulong)NativeStorageNativeDefinition.GranaryTickApertureRvas[site];
+                ulong manager = image + 0x64CCBB0;
+                ulong stub = image + 0x20000000;
+                byte[] bytes = NativeStorageAssembly.ExpectedTickStub(image, site, stub, Demand, Callback);
+                foreach (bool active in new[] { false, true })
+                {
+                    Path path = Walk(bytes, stub, entry + 19, active);
+                    CollectionAssert.AreEqual(active ? new[] { image + Recompute, Callback } : new[] { image + Recompute },
+                        path.Calls.Select(call => call.Target).ToArray(), "Exactly one original recomputation, followed only by the active filter.");
+                    Assert.IsTrue(Move(path.Instructions[0], Register.EDX, Register.ESI), "The native slot argument is the tick's ESI.");
+                    Assert.IsTrue(Literal(path.Instructions[1], Register.RCX, manager), "The native manager is the original RIP-relative LEA target.");
+                    int compare = path.Instructions.FindLastIndex(IsOriginalComparison);
+                    Assert.AreEqual(1, path.Instructions.Count(IsOriginalComparison));
+                    Assert.IsTrue(path.Instructions.Skip(compare + 1).All(i => i.Mnemonic == Mnemonic.Jmp),
+                        "No instruction may overwrite the CMP flags before the original JGE continuation.");
+                    Assert.IsTrue(path.Instructions.All(i => i.IP < entry || i.IP >= entry + 19),
+                        "A relocated CALL must return into the stub, never overwritten native instructions.");
+                    if (!active) continue;
+                    Instruction[] before = path.Instructions.Take(path.Calls.Single(call => call.Target == Callback).Index).ToArray();
+                    Assert.IsTrue(Literal(LastWrite(before, Register.RCX), Register.RCX, manager), "Callback manager must be the tick manager.");
+                    Assert.IsTrue(Move(LastWrite(before, Register.EDX), Register.EDX, Register.ESI), "Callback slot must be the tick's ESI.");
+                    Assert.IsTrue(Move(LastWrite(before, Register.R8D), Register.R8D, Register.EAX), "Callback amount must be the original native return.");
+                }
+            }
+        }
+
+        [TestMethod]
+        public void ChangedGranaryTickApertureOrBindingIsRejectedBeforeAnyEmission()
+        {
+            for (int site = 0; site < NativeStorageNativeDefinition.GranaryTickApertureRvas.Length; site++)
+            {
+                ulong entry = Image + (ulong)NativeStorageNativeDefinition.GranaryTickApertureRvas[site];
+                Instruction[] original = Decode(NativeStorageNativeDefinition.GranaryTickApertureBytes[site], entry);
+                Assert.AreEqual(4, original.Length);
+                int lea = site == 0 ? 0 : 1, mov = 1 - lea;
+                var mutations = new List<Action<Instruction[]>> {
+                    instructions => instructions[0].IP++,
+                    instructions => instructions[2].IP++,
+                    instructions => instructions[3].Length++,
+                    instructions => instructions[mov].Op1Register = Register.EBX,
+                    instructions => instructions[mov].Op0Register = Register.ECX,
+                    instructions => instructions[lea].Op0Register = Register.RDX,
+                    instructions => instructions[lea].MemoryDisplacement64 += 8,
+                    instructions => instructions[2].NearBranch64++,
+                    instructions => instructions[3].Immediate32 = 249,
+                    instructions => instructions[1].HasRepPrefix = true,
+                    instructions => instructions[3].SegmentPrefix = Register.FS
+                };
+                foreach (Action<Instruction[]> mutate in mutations)
+                {
+                    var changed = (Instruction[])original.Clone(); mutate(changed);
+                    RejectTick(changed, entry + 19, Image, site, Demand, Callback);
+                }
+                RejectTick(original.Take(3).ToArray(), entry + 19, Image, site, Demand, Callback);
+                RejectTick(original, entry + 20, Image, site, Demand, Callback);
+                RejectTick(original, entry + 19, Image, (site + 1) % 4, Demand, Callback);
+                RejectTick(original, entry + 19, Image, site, 0, Callback);
+                RejectTick(original, entry + 19, Image, site, Demand, 0);
+            }
+            Assert.ThrowsExactly<InvalidOperationException>(() => NativeStorageAssembly.ExpectedTickStub(Image, 4, Image + 0x20000000, Demand, Callback));
+        }
+
+        private static void RejectTick(Instruction[] original, ulong back, ulong image, int site, ulong demand, ulong callback)
+        {
+            var assembler = new Assembler(64);
+            Assert.ThrowsExactly<InvalidOperationException>(() => NativeStorageAssembly.GenerateTick(assembler, original, back, image, site, demand, callback));
+            Assert.AreEqual(0, Assemble(assembler, Image + 0x20000000).Length, "Refusal must precede all instruction emission.");
+        }
+        private static bool Literal(Instruction instruction, Register target, ulong value) =>
+            instruction.Mnemonic == Mnemonic.Mov && instruction.Op0Kind == OpKind.Register && instruction.Op0Register == target &&
+            instruction.Op1Kind == OpKind.Immediate64 && instruction.Immediate64 == value;
 
         [TestMethod]
         public void RelocatedPathsCallNativeOnceAndContinueAfterTheOriginalComparison()

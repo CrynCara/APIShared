@@ -192,6 +192,13 @@ namespace APIShared.Economy
             Hash(memory, NativeStorageNativeDefinition.AddGoodRva, NativeStorageNativeDefinition.AddGoodLength, NativeStorageNativeDefinition.AddGoodSha256);
             Snapshot(memory, NativeStorageNativeDefinition.GranaryFinderApertureRva, NativeStorageNativeDefinition.GranaryFinderApertureBytes);
             Snapshot(memory, NativeStorageNativeDefinition.GranaryFinderContinuationRva, NativeStorageNativeDefinition.GranaryFinderContinuationBytes);
+            Hash(memory, NativeStorageNativeDefinition.GranaryTickRva, NativeStorageNativeDefinition.GranaryTickLength, NativeStorageNativeDefinition.GranaryTickSha256);
+            for (int site = 0; site < NativeStorageNativeDefinition.GranaryTickApertureRvas.Length; site++)
+            {
+                int rva = NativeStorageNativeDefinition.GranaryTickApertureRvas[site];
+                Snapshot(memory, rva, NativeStorageNativeDefinition.GranaryTickApertureBytes[site]);
+                Snapshot(memory, rva + NativeStorageNativeDefinition.GranaryTickApertureLength, NativeStorageNativeDefinition.GranaryTickContinuationBytes[site]);
+            }
         }
         private static void Snapshot(ReadOnlySpan<byte> memory, int rva, byte[] bytes)
         {
@@ -283,6 +290,10 @@ namespace APIShared.Economy
             private readonly DetourHandle<NativeStorageNativeDefinition.ArmoryFreeCall> armoryFree = new DetourHandle<NativeStorageNativeDefinition.ArmoryFreeCall>();
             private readonly DetourHandle<NativeStorageNativeDefinition.GranaryFreeCall> granaryFree = new DetourHandle<NativeStorageNativeDefinition.GranaryFreeCall>();
             private readonly HookHandle<X64InlineHook> finder = new HookHandle<X64InlineHook>();
+            // One inline aperture per Granary-tick food block, in GranaryTickApertureRvas order.
+            private readonly HookHandle<X64InlineHook>[] tick = {
+                new HookHandle<X64InlineHook>(), new HookHandle<X64InlineHook>(),
+                new HookHandle<X64InlineHook>(), new HookHandle<X64InlineHook>() };
             [UnmanagedFunctionPointer(CallingConvention.Cdecl)] private delegate int AggregateFilter(IntPtr manager, int slot, int aggregate);
             private readonly AggregateFilter aggregateFilter;
             private HookTransaction transaction;
@@ -322,6 +333,16 @@ namespace APIShared.Economy
                     if (NativeInlineStub.ProbeDisplacement(image + NativeStorageNativeDefinition.GranaryFinderApertureRva,
                         NativeStorageNativeDefinition.GranaryFinderApertureLength) != NativeStorageNativeDefinition.GranaryFinderApertureLength)
                         throw new InvalidOperationException("The native storage inline displacement differs.");
+                    if (tick.Length != NativeStorageNativeDefinition.GranaryTickApertureRvas.Length)
+                        throw new InvalidOperationException("The native storage Granary tick sites differ.");
+                    for (int site = 0; site < tick.Length; site++)
+                    {
+                        ulong entry = image + (ulong)NativeStorageNativeDefinition.GranaryTickApertureRvas[site];
+                        NativeStorageAssembly.ExpectedTickStub(image, site, image + NativeInlineStub.PreflightStubOffset, Address(demand), callback);
+                        if (NativeInlineStub.ProbeDisplacement(entry, NativeStorageNativeDefinition.GranaryTickApertureLength) !=
+                            NativeStorageNativeDefinition.GranaryTickApertureLength)
+                            throw new InvalidOperationException("The native storage Granary tick inline displacement differs.");
+                    }
                     ApiSharedNativeSites.Claim(ApiSharedRuntime.ProcessInstance.NativeOwnership, SiteName, Spans(), s => new InvalidOperationException(s));
                     claimed = true;
                     var backend = new NativeDetourBackend(new NativeDetourOptions { AllowedSchemes = DetourScheme.Indirect,
@@ -339,8 +360,15 @@ namespace APIShared.Economy
                     transaction.AddInline(finder, HookTarget.FromAddress(image + NativeStorageNativeDefinition.GranaryFinderApertureRva),
                         (a, original, back) => NativeStorageAssembly.Generate(a, original, back, image, Address(demand), callback),
                         hookSize: NativeStorageNativeDefinition.GranaryFinderApertureLength);
+                    for (int site = 0; site < tick.Length; site++)
+                    {
+                        int index = site; // The generator runs during Commit; capture a stable site.
+                        transaction.AddInline(tick[index], HookTarget.FromAddress(image + (ulong)NativeStorageNativeDefinition.GranaryTickApertureRvas[index]),
+                            (a, original, back) => NativeStorageAssembly.GenerateTick(a, original, back, image, index, Address(demand), callback),
+                            hookSize: NativeStorageNativeDefinition.GranaryTickApertureLength);
+                    }
                     installation.Install(transaction,
-                        () => admission.Success && armoryFree.Success && granaryFree.Success && finder.Success,
+                        () => admission.Success && armoryFree.Success && granaryFree.Success && finder.Success && TickPrepared(),
                         ValidatePrepared, managed.ValidateStorage, () => managed.SupportsStorage, this,
                         () => SetDemand(false), ClearUnpublished);
                     try { NativeApiLog.Info(log, "Native pooled-storage cohort installed; logical demand remains zero until world activation."); } catch { }
@@ -353,6 +381,11 @@ namespace APIShared.Economy
                 }
             }
             internal void Fail(Exception error) { SetDemand(false); Failure = error.Message; }
+            private bool TickPrepared()
+            {
+                foreach (var handle in tick) if (!handle.Success) return false;
+                return true;
+            }
 
             private void ClearUnpublished()
             {
@@ -375,6 +408,8 @@ namespace APIShared.Economy
                     NativeStorageNativeDefinition.GranaryFinderLength, NativeStorageNativeDefinition.GranaryFinderSha256);
                 Hash(new ReadOnlySpan<byte>((void*)loaded.ModuleHandle, loaded.Memory.Length), NativeStorageNativeDefinition.GranaryRecomputeRva,
                     NativeStorageNativeDefinition.GranaryRecomputeLength, NativeStorageNativeDefinition.GranaryRecomputeSha256);
+                Hash(new ReadOnlySpan<byte>((void*)loaded.ModuleHandle, loaded.Memory.Length), NativeStorageNativeDefinition.GranaryTickRva,
+                    NativeStorageNativeDefinition.GranaryTickLength, NativeStorageNativeDefinition.GranaryTickSha256);
             }
             private void ValidatePrepared(bool installed)
             {
@@ -391,6 +426,16 @@ namespace APIShared.Economy
                     check => "The native storage inline " + check + " contract differs.");
                 NativeIndirectEntry.VerifyBytes(loaded.ModuleHandle + NativeStorageNativeDefinition.GranaryFinderContinuationRva,
                     NativeStorageNativeDefinition.GranaryFinderContinuationBytes);
+                ulong image = Address(loaded.ModuleHandle), callback = Address(Marshal.GetFunctionPointerForDelegate(aggregateFilter));
+                for (int site = 0; site < tick.Length; site++)
+                {
+                    int index = site, rva = NativeStorageNativeDefinition.GranaryTickApertureRvas[site];
+                    NativeInlineStub.Verify(tick[index], image + (ulong)rva, NativeStorageNativeDefinition.GranaryTickApertureLength, installed,
+                        stub => NativeStorageAssembly.ExpectedTickStub(image, index, stub, Address(demand), callback),
+                        check => "The native storage Granary tick inline " + check + " contract differs.");
+                    NativeIndirectEntry.VerifyBytes(loaded.ModuleHandle + rva + NativeStorageNativeDefinition.GranaryTickApertureLength,
+                        NativeStorageNativeDefinition.GranaryTickContinuationBytes[site]);
+                }
             }
 
             private int Admission(IntPtr manager, int slot, int good, int owner, int amount)
@@ -482,6 +527,15 @@ namespace APIShared.Economy
             spans.Add(new NativeSiteSpan(NativeStorageNativeDefinition.GranaryFinderContinuationRva,
                 NativeStorageNativeDefinition.GranaryFinderRva + NativeStorageNativeDefinition.GranaryFinderLength - NativeStorageNativeDefinition.GranaryFinderContinuationRva, NativeSiteMode.Observe));
             spans.Add(new NativeSiteSpan(NativeStorageNativeDefinition.GranaryRecomputeRva, NativeStorageNativeDefinition.GranaryRecomputeLength, NativeSiteMode.Observe));
+            // The Granary tick is hashed whole: its four apertures are written, the rest observed.
+            int observed = NativeStorageNativeDefinition.GranaryTickRva;
+            foreach (int rva in NativeStorageNativeDefinition.GranaryTickApertureRvas)
+            {
+                spans.Add(new NativeSiteSpan(observed, rva - observed, NativeSiteMode.Observe));
+                spans.Add(new NativeSiteSpan(rva, NativeStorageNativeDefinition.GranaryTickApertureLength, NativeSiteMode.Exclusive));
+                observed = rva + NativeStorageNativeDefinition.GranaryTickApertureLength;
+            }
+            spans.Add(new NativeSiteSpan(observed, NativeStorageNativeDefinition.GranaryTickRva + NativeStorageNativeDefinition.GranaryTickLength - observed, NativeSiteMode.Observe));
             spans.Add(new NativeSiteSpan(NativeStorageNativeDefinition.AddGoodRva, 1, NativeSiteMode.CallOnly));
             return spans.ToArray();
         }
