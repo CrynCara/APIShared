@@ -38,17 +38,37 @@ namespace APIShared.Units
             internal Func<bool> Identity;
             internal Frame Parent;
             internal Run Previous;
-            internal readonly UnitMoveRunResult Result=new UnitMoveRunResult();
+            internal readonly UnitMoveRunResult Result;
+            internal Run(UnitMoveRunResult result) { Result = result; }
         }
-        internal sealed class Active {internal Registration Registration;internal IUnitMoveInvocation Receipt;}
+        internal readonly struct Active
+        {
+            internal readonly Registration Registration;
+            internal readonly IUnitMoveInvocation Receipt;
+            internal Active(Registration registration, IUnitMoveInvocation receipt)
+            { Registration = registration; Receipt = receipt; }
+        }
         internal sealed class Invocation
         {
             internal Frame Frame;
             internal UnitMoveWorld World;
             internal UnitMoveContext Context;
             internal UnitMoveCompletion Completion;
-            internal readonly List<Active> active=new List<Active>();
-            internal void Add(Registration registration,IUnitMoveInvocation receipt)=>active.Add(new Active{Registration=registration,Receipt=receipt});
+            internal Active FirstReceipt;
+            internal List<Active> AdditionalReceipts;
+
+            internal void Add(Registration registration, IUnitMoveInvocation receipt)
+            {
+                var active = new Active(registration, receipt);
+                if (FirstReceipt.Receipt == null)
+                {
+                    // Reserve the immutable public completion before the native original runs.
+                    Completion = new UnitMoveCompletion(Context);
+                    FirstReceipt = active;
+                    return;
+                }
+                (AdditionalReceipts ??= new List<Active>(2)).Add(active);
+            }
         }
         private sealed class ThreadState {internal Frame Frame;internal Run Run;}
         [ThreadStatic] private static Dictionary<UnitMoveBroker,ThreadState> threads;
@@ -130,11 +150,11 @@ namespace APIShared.Units
             var world=World();
             if(!world.Identified)return frame.Run==null;
             invocation=new Invocation{Frame=frame,World=world};
-            invocation.Context=new UnitMoveContext(frame.Id,frame.Parent?.Id??0,world.Session,world.Generation,unit,x,y,extra,frame.Run?.Owner);
-            invocation.Completion=new UnitMoveCompletion(invocation.Context);
             foreach(var registration in Volatile.Read(ref registrations))
             {
                 if(!Enabled(registration))continue;
+                invocation.Context ??= new UnitMoveContext(frame.Id, frame.Parent?.Id ?? 0, world.Session,
+                    world.Generation, unit, x, y, extra, frame.Run?.Owner);
                 try{var receipt=registration.Observer.TryBegin(invocation.Context);if(receipt!=null)invocation.Add(registration,receipt);}
                 catch(Exception error){Report(registration,error);}
             }
@@ -148,11 +168,17 @@ namespace APIShared.Units
             var run=invocation.Frame.Run;
             if(run!=null && invoked)
             {run.Result.NativeInvoked=true;run.Result.NativeReturned=returned;run.Result.NativeResult=result;run.Result.Failure=failure;}
-            invocation.Completion.Set(invoked,returned,result,failure,invocation.World.Same(World()));
-            for(int index=invocation.active.Count-1;index>=0;index--)
+            bool currentWorld = invocation.World.Same(World());
+            var completion = invocation.Completion;
+            if (completion == null) return;
+            completion.Set(invoked, returned, result, failure, currentWorld);
+            var additional = invocation.AdditionalReceipts;
+            // Additional receipts run first in reverse order, then the inline receipt.
+            for (int remaining = additional?.Count ?? 0; remaining >= 0; remaining--)
             {
-                var active=invocation.active[index];
-                try{active.Receipt.Complete(invocation.Completion);}catch(Exception error){Report(active.Registration,error);}
+                var active = remaining == 0 ? invocation.FirstReceipt : additional[remaining - 1];
+                try { active.Receipt.Complete(completion); }
+                catch (Exception error) { Report(active.Registration, error); }
             }
         }
         internal bool TryRun(string owner,int unit,int x,int y,int extra,Func<bool> identity,Func<long> invoke,
@@ -164,8 +190,7 @@ namespace APIShared.Units
             {result.Status=UnitMoveRunStatus.InvalidRequest;reason="A valid owner, unit, destination, identity guard and synchronous invocation are required.";return false;}
             var world=World();
             if(!world.Identified){result.Status=UnitMoveRunStatus.UnidentifiedWorld;reason="No identified native world is available.";return false;}
-            var state=Thread();var run=new Run{Owner=owner,Unit=unit,X=x,Y=y,Extra=extra,Identity=identity,World=world,Parent=state.Frame,Previous=state.Run};
-            result=run.Result;
+            var state=Thread();var run=new Run(result){Owner=owner,Unit=unit,X=x,Y=y,Extra=extra,Identity=identity,World=world,Parent=state.Frame,Previous=state.Run};
             if(Identity(run) && world.Same(World()))
             {
                 state.Run=run;
