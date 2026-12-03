@@ -12,9 +12,22 @@ namespace APIShared.Economy
         private static readonly object warmSync = new object();
         private static bool warmed;
         private readonly IGoodsWalletBackend backend;
+        private readonly StockpileCapacityPublication.Reserve reserveCapacity;
 
-        internal NativeStorageExchangeEngine(IGoodsWalletBackend backend)
-        { this.backend = backend ?? throw new ArgumentNullException(nameof(backend)); }
+        internal NativeStorageExchangeEngine(IGoodsWalletBackend backend, StockpileCapacityPublication.Reserve reserveCapacity = null)
+        {
+            this.backend = backend ?? throw new ArgumentNullException(nameof(backend));
+            this.reserveCapacity = reserveCapacity;
+        }
+
+        private bool TryReserveCapacity(out StockpileCapacityPublication.Lease lease, out string reason)
+        {
+            lease = default;
+            reason = string.Empty;
+            if (reserveCapacity == null || reserveCapacity(out lease)) return true;
+            reason = "The shared SE stockpile adapter no longer provides exchange capacity protection.";
+            return false;
+        }
 
         private bool Context(out object world, out string reason)
         {
@@ -62,6 +75,7 @@ namespace APIShared.Economy
             int target = 0;
             bool commit = false;
             NativeStorageRuntime.ArmoryTransaction.CommitLease publicationLease = default;
+            StockpileCapacityPublication.Lease capacityLease = default;
             try
             {
                 if (state == null || !expected.Probe.IsLive || readFinal == null)
@@ -121,6 +135,8 @@ namespace APIShared.Economy
                 { status = GoodsTransactionStatus.InvalidRequest; reason = "The prepared storage/world/wallet context changed before publication."; return false; }
                 if (!armory.TryAcquire(out publicationLease, out reason))
                 { status = GoodsTransactionStatus.InvalidRequest; return false; }
+                if (!TryReserveCapacity(out capacityLease, out reason))
+                { status = GoodsTransactionStatus.InvalidRequest; return false; }
                 commit = true;
             }
             catch (Exception error)
@@ -130,7 +146,11 @@ namespace APIShared.Economy
             }
             finally
             {
-                if (!commit) prepared?.Dispose();
+                if (!commit)
+                {
+                    using (publicationLease)
+                    using (capacityLease) prepared?.Dispose();
+                }
             }
             if (!commit) return false;
             // Publication is outside the preparation catch: an unexpected invariant violation
@@ -138,6 +158,7 @@ namespace APIShared.Economy
             // Normal allocation/JIT/backend failures are exhausted above. Asynchronous thread
             // termination and process/native failure are outside this in-process atomic contract.
             using (publicationLease)
+            using (capacityLease)
             using (prepared) PublishGoldAndStorage(cell, target, prepared);
             return true;
         }

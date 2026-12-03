@@ -9,8 +9,8 @@ namespace APIShared.Economy
 {
     internal sealed unsafe partial class NativeStorageRuntime
     {
-        private static readonly NativeStorageDeliveryEngine.ReserveCapacity reserveDeliveryCapacity =
-            NativeStorageNativeRuntime.TryReserveDeliveryCapacity;
+        private static readonly StockpileCapacityPublication.Reserve reserveDeliveryCapacity =
+            NativeStorageNativeRuntime.TryReserveCapacityPublication;
 
         internal static bool IsRegistrationReady(NativeStoredGood good)
         {

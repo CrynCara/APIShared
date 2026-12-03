@@ -95,11 +95,9 @@ namespace APIShared.Economy
             return world != null;
         }
 
-        internal delegate bool ReserveCapacity(out StockpileCapacityPublication.Lease lease);
-
         internal bool TryDeliver(NativeStorageState state, CustomGoodId good, object expectedWorld, NativeStorageProbe destination,
             NativeStorageDeliveryActor actor, out GoodsTransactionStatus status, out string reason,
-            NativeStorageRuntime.ArmoryTransaction armory = default, ReserveCapacity reserveCapacity = null)
+            NativeStorageRuntime.ArmoryTransaction armory = default, StockpileCapacityPublication.Reserve reserveCapacity = null)
         {
             status = GoodsTransactionStatus.InvalidRequest; reason = string.Empty;
             NativeStorageState.PreparedExchange prepared = null;
