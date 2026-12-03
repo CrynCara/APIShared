@@ -212,21 +212,20 @@ namespace APIShared.Economy
                 if (quantityDelta > 0 && !NativeStoragePrivateArmoryOccupancy.AllowsIncrease(
                     building, occupied.Quantity, quantityDelta, privateOccupancy))
                     return Reject(GoodsTransactionStatus.CapacityExceeded, "Native stock and all virtual allocations fill the storage pool.", out reason);
-                int nextCount = before.Rows.Length + (position < 0 ? 1 : 0) - (nextQuantity == 0 ? 1 : 0);
+                int removedRows = position < 0 ? 0 : 1;
+                int insertedRows = nextQuantity == 0 ? 0 : 1;
+                int nextCount = before.Rows.Length - removedRows + insertedRows;
                 if (nextCount > MaximumRows)
                     return Reject(GoodsTransactionStatus.LimitReached, "The physical allocation table is full.", out reason);
+
+                // The lookup also gives the insertion point in canonical save order. Only this
+                // allocation changes, so keep both unchanged ranges in their existing order.
+                int rowIndex = position < 0 ? ~position : position;
+                int suffixStart = rowIndex + removedRows;
                 var nextRows = new Row[nextCount];
-                int output = 0;
-                for (int i = 0; i < before.Rows.Length; i++)
-                {
-                    if (i == position)
-                    {
-                        if (nextQuantity != 0) nextRows[output++] = key.WithQuantity((int)nextQuantity);
-                    }
-                    else nextRows[output++] = before.Rows[i];
-                }
-                if (position < 0) nextRows[output] = key.WithQuantity((int)nextQuantity);
-                Array.Sort(nextRows, RowOrder.Instance);
+                Array.Copy(before.Rows, nextRows, rowIndex);
+                if (insertedRows != 0) nextRows[rowIndex] = key.WithQuantity((int)nextQuantity);
+                Array.Copy(before.Rows, suffixStart, nextRows, rowIndex + insertedRows, before.Rows.Length - suffixStart);
                 Published next = BuildPublished(nextRows);
                 prepared = new PreparedExchange(this, lease, next);
                 activePlan = prepared;

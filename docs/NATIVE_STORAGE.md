@@ -779,6 +779,16 @@ Warm reconciliation allocated zero bytes in all six samples. The extra storage
 is built during preparation. Preparation and publication timing varied between
 samples. The fixture excludes Unity/Mono, native probes and other game work.
 
+A single exchange uses the existing lookup position to preserve canonical row
+order during preparation. In a separate order-balanced Release replay on
+.NET 10.0.8, with one allocation row per occupied store, median preparation
+plus publication at 1,024 rows fell from 120.50 µs to 59.61 µs for an edit
+and from 128.44 µs to 57.13 µs for alternating insertion and removal. Both
+paths allocated 64 fewer bytes per operation. The 64-row timing favored the
+change in the replay and varied in the initial pair of runs. One-row timing
+changed direction between launch orders. The exchange fixture excluded the
+native wallet, native building queries and the game engine.
+
 Installed-reference tests call the production SDK-layout and pristine native-byte
 validators and exercise the actual SE wrapper transformation. Two Windows x64
 fixtures execute the production generated stub against synthetic native callees

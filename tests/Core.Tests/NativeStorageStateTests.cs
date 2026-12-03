@@ -413,6 +413,34 @@ namespace Core.Tests
         }
 
         [TestMethod]
+        public void SingleExchangesKeepCanonicalRowsAcrossInsertionReplacementAndDeletion()
+        {
+            var state = new NativeStorageState();
+            CustomGoodId first = Register(state, "a.owner"), last = Register(state, "z.owner");
+            NativeStorageProbe low = Probe(1, 10), middle = Probe(101, 20), high = Probe(3999, 30);
+
+            Apply(state, last, 1, middle, 3);
+            Apply(state, first, 1, high, 2);
+            Apply(state, first, 2, low, 5);
+            Apply(state, first, 3, middle, 7);
+            Apply(state, last, 2, high, 4);
+            Apply(state, first, 4, middle, 1);
+            Apply(state, first, 5, high, -2);
+            Apply(state, last, 3, high, -4);
+
+            var saved = Capture(state);
+            Assert.IsTrue(NativeStorageState.TryRestore(state.GetRegistrations(), saved.Goods, saved.Stores,
+                out var restored, out string reason), reason);
+            EqualSnapshot(saved, restored);
+            Assert.AreEqual(3, restored.RowCount);
+            Assert.AreEqual(5, restored.GetQuantity(first, low));
+            Assert.AreEqual(8, restored.GetQuantity(first, middle));
+            Assert.AreEqual(3, restored.GetQuantity(last, middle));
+            Assert.AreEqual(11, restored.GetOccupied(middle.Slot, middle.GlobalId, middle.PlayerId, middle.Kind));
+            Assert.AreEqual(0, restored.GetOccupied(high.Slot, high.GlobalId, high.PlayerId, high.Kind));
+        }
+
+        [TestMethod]
         public void RestoreUnionsTheSavedCatalogAndKeepsAbsentOwnersDormantButOccupied()
         {
             var source = new NativeStorageState();
