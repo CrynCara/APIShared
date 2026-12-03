@@ -252,6 +252,13 @@ The service is conservative about what it replaces:
 - A package replaces vanilla art by default. Set `replaceExtenderOverrides` to true in the
   manifest or package constructor to also allow confirmed Script Extender overrides. Sprite
   identity and the Extender material registry establish origin. Art of unknown origin is kept.
+- Atlas optimizers can report visually equivalent repacks with `TryRegisterSpriteRepack`.
+  Call it on the Unity main thread after committing the sprite and material tables, before
+  the first mission attempt. Pass the original and replacement sprite objects. APIShared
+  checks the exact source against the game's loaded resources and recognizes only the matching
+  replacement objects in the current loader's tables. Existing lord graphic packages refresh
+  their frame mappings immediately. The automation sprite query continues to report original
+  resource objects as Vanilla.
 - It claims before replacing and never replaces over claims by registrations with a lower order,
   which run before it. A paint already claimed by them is left untouched, including layer entries
   whose nested body paint another registration claimed. Claims are cooperative: a mod that hooks

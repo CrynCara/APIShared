@@ -341,6 +341,12 @@ namespace APISharedTests
                 Assert.AreEqual(0L, MissionLifecycleService.ExecutingSessionId);
             }
 
+            internal void Unload()
+            {
+                lifecycle.End(MissionEndReason.Unloaded);
+                Registry.Unload();
+            }
+
             private static GameModeSnapshot FixtureMode(bool editor, bool multiplayer) =>
                 new GameModeSnapshot(multiplayer, false, false, false, editor, false, true, false, false,
                     false, false, 0, 0, 0, 0, 0, 0, 0, 0, 0,

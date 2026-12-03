@@ -116,6 +116,13 @@ namespace APIShared.Presentation
         // APISharedPlugin.Awake: logging only; nothing is registered or hooked here.
         internal static void Initialize(ManualLogSource logger) => log = logger;
 
+        internal static void RefreshAfterSpriteRepack()
+        {
+            // A publisher may run before any graphic package. Until one registers, there is no index to refresh.
+            LordGraphicVariantService current = Volatile.Read(ref instance);
+            if (current != null && current.packages.Length != 0) current.RefreshSprites();
+        }
+
         internal LordVariantUnitBindings Units => units;
 
         internal static long Key(int file, int image) => ((long)file << 32) | (uint)image;

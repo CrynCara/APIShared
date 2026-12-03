@@ -2,6 +2,7 @@ using System;
 using System.Collections;
 using System.Collections.Generic;
 using System.Reflection;
+using System.Runtime.CompilerServices;
 using APIShared.Internal;
 using BepInEx.Logging;
 using HarmonyLib;
@@ -36,6 +37,27 @@ namespace APIShared.Presentation
         private static LordVariantUnitBindings bindings;
         private static IDisposable spawn, interpolate, remove;
 
+        private sealed class SpriteRepack
+        {
+            private readonly WeakReference<Sprite[][]> main, alternate;
+            internal readonly LordVariantRepackedSprites<Sprite> Origins;
+
+            internal SpriteRepack(Sprite[][] main, Sprite[][] alternate, LordVariantRepackedSprites<Sprite> origins)
+            {
+                this.main = new WeakReference<Sprite[][]>(main);
+                this.alternate = new WeakReference<Sprite[][]>(alternate);
+                Origins = origins;
+            }
+
+            internal bool Matches(Sprite[][] main, Sprite[][] alternate) =>
+                this.main.TryGetTarget(out var originalMain) && ReferenceEquals(originalMain, main) &&
+                this.alternate.TryGetTarget(out var originalAlternate) && ReferenceEquals(originalAlternate, alternate);
+        }
+
+        // Published and consumed on the Unity thread. Neither the loader nor its previous repacks are kept alive.
+        private static readonly ConditionalWeakTable<spriteLoader, SpriteRepack> PublishedRepacks =
+            new ConditionalWeakTable<spriteLoader, SpriteRepack>();
+
         private readonly Func<ManualLogSource> log;
         private NativeWorldReadClient worldReads;
         private readonly object namesGate = new object();
@@ -46,6 +68,7 @@ namespace APIShared.Presentation
         private Color[][] currentPalettes;
         private LordVariantSpriteIndex<Sprite> spriteIndex;
         private LordVariantSpriteTables<Sprite> indexedTables;
+        private SpriteRepack indexedRepack;
         private AccessTools.FieldRef<spriteLoader, Sprite[][]> readMain, readAlternate;
         private bool? hasAuditedSlotMapping;
         private bool warnedSpriteIndex, warnedExtenderRegistry;
@@ -158,6 +181,39 @@ namespace APIShared.Presentation
         public int UnitOwner(int unitId) =>
             UnitAccess.TryGetById(unitId, out GameUnit* unit, out _) ? unit->r_ControllableForPlayerId : -1;
 
+        internal static bool TryRegisterSpriteRepack(string ownerGuid, IReadOnlyDictionary<Sprite, Sprite> replacements,
+            out string reason)
+        {
+            if (!UnityMainThreadDispatch.IsMainThread || MissionLifecycleService.LastAttemptId != 0)
+            { reason = "Report sprite repacks on the Unity thread before the first mission attempt."; return false; }
+            if (string.IsNullOrWhiteSpace(ownerGuid) || replacements == null)
+            { reason = "An owner GUID and sprite replacement map are required."; return false; }
+            try
+            {
+                if (replacements.Count == 0)
+                { reason = "At least one sprite replacement is required."; return false; }
+                spriteLoader loader = spriteLoader.instance;
+                if (loader == null || !loader.spritesLoaded)
+                { reason = "The sprite loader has not completed loading."; return false; }
+                Sprite[][] main = GmSprites.Value(loader), alternate = GmAltSprites.Value(loader);
+                if (main == null || alternate == null)
+                { reason = "The current GM tables are unavailable."; return false; }
+                var previous = PublishedRepacks.TryGetValue(loader, out var existing) && existing.Matches(main, alternate)
+                    ? existing.Origins : null;
+                if (!LordVariantRepackedSprites<Sprite>.TryCreate(previous, replacements, out var origins))
+                { reason = "Sprite replacement pairs must contain distinct objects and agree on each replacement's source."; return false; }
+                PublishedRepacks.Remove(loader);
+                PublishedRepacks.Add(loader, new SpriteRepack(main, alternate, origins));
+                reason = string.Empty;
+                return true;
+            }
+            catch (Exception error)
+            {
+                reason = "Sprite repack registration failed: " + error.Message;
+                return false;
+            }
+        }
+
         // Run from the Unity readiness callback, after the loader and the Extender's override step.
         // Resource membership and the managed Extender register are checked here, off the paint path.
         public bool RefreshSpriteIndex()
@@ -174,7 +230,14 @@ namespace APIShared.Presentation
                 var mainAccessor = GmSprites.Value;
                 var alternateAccessor = GmAltSprites.Value;
                 Sprite[][] main = mainAccessor(loader), alternate = alternateAccessor(loader);
-                if (ReferenceEquals(loader, indexedLoader) && spriteIndex != null && indexedTables.Matches(main, alternate))
+                PublishedRepacks.TryGetValue(loader, out SpriteRepack repack);
+                if (repack != null && !repack.Matches(main, alternate))
+                {
+                    PublishedRepacks.Remove(loader);
+                    repack = null;
+                }
+                if (ReferenceEquals(loader, indexedLoader) && ReferenceEquals(repack, indexedRepack) &&
+                    spriteIndex != null && indexedTables.Matches(main, alternate))
                     return true;
                 indexedLoader = null; // A failed rebuild must not expose the previous snapshot.
                 Dictionary<string, string> paths = SpriteResourcePaths.Value(loader);
@@ -195,13 +258,14 @@ namespace APIShared.Presentation
                     LordVariantReferenceComparer<Sprite>.Instance);
                 bool audited = VerifySlotMapping();
                 var tables = new LordVariantSpriteTables<Sprite>(main, alternate);
-                IndexTables(candidate, tables, main, resources, extender, audited);
-                IndexTables(candidate, tables, alternate, resources, extender, audited);
+                IndexTables(candidate, tables, main, resources, repack?.Origins, extender, audited);
+                IndexTables(candidate, tables, alternate, resources, repack?.Origins, extender, audited);
 
                 currentMaterials = GmMaterials?.GetValue(loader) as Material[][];
                 currentPalettes = GmColours?.GetValue(loader) as Color[][];
                 spriteIndex = candidate;
                 indexedTables = tables;
+                indexedRepack = repack;
                 readMain = mainAccessor;
                 readAlternate = alternateAccessor;
                 indexedLoader = loader;
@@ -225,7 +289,8 @@ namespace APIShared.Presentation
         }
 
         private static void IndexTables(LordVariantSpriteIndex<Sprite> index, LordVariantSpriteTables<Sprite> snapshot,
-            Sprite[][] tables, HashSet<Sprite> resources, Func<int, bool> isExtenderOverride, bool audited)
+            Sprite[][] tables, HashSet<Sprite> resources, LordVariantRepackedSprites<Sprite> repacked,
+            Func<int, bool> isExtenderOverride, bool audited)
         {
             for (int file = 0; file < tables.Length; file++)
             {
@@ -235,10 +300,11 @@ namespace APIShared.Presentation
                 {
                     Sprite sprite = images[slot];
                     if (sprite == null) continue;
-                    bool vanilla = resources.Contains(sprite);
+                    Sprite resource = resources.Contains(sprite) ? sprite : repacked?.FindOriginal(sprite, resources);
+                    bool vanilla = !ReferenceEquals(resource, null);
                     bool extender = !vanilla && isExtenderOverride != null && isExtenderOverride(sprite.GetInstanceID());
                     if (!vanilla && !extender) continue;
-                    AddKnownSprite(index, snapshot, file, slot, sprite, sprite.name, extender, audited);
+                    AddKnownSprite(index, snapshot, file, slot, sprite, vanilla ? resource.name : sprite.name, extender, audited);
                 }
             }
         }

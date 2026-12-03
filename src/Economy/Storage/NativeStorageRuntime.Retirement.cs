@@ -17,6 +17,9 @@ namespace APIShared.Economy
         private bool RetirementPersistenceReady => retirementOnlyStartup && persistenceReady && retirementTracking &&
             !retirementStartupFailed && (!criticalEnrollmentRequested || retirementCriticalJoined);
         private VersionedSavePreparedSource RetirementSource => criticalPreparedSource ?? retirementPreparedSource;
+        // The current world clears on unload, but a retirement declaration is startup-only.
+        private static bool RetirementStartupWindowOpen => MissionLifecycleService.LastAttemptId == 0 &&
+            MissionLifecycleService.NativeWorld == null && MissionLifecycleService.ActiveContext == null;
 
         internal bool TryRegisterRetirement(string owner, string localId, out NativeStorageRetirement retirement, out string reason)
         {
@@ -26,7 +29,7 @@ namespace APIShared.Economy
             CustomGoodId key;
             try { key = new CustomGoodId(owner, localId); }
             catch (ArgumentException error) { reason = error.Message; return false; }
-            if (MissionLifecycleService.NativeWorld != null || MissionLifecycleService.ActiveContext != null)
+            if (!RetirementStartupWindowOpen)
             { reason = "Declare retirement before loading a world."; return false; }
             if (registered.ContainsKey(key) || retirements.ContainsKey(key))
             { reason = "This exact good already has an active or retirement registration."; return false; }
@@ -55,7 +58,7 @@ namespace APIShared.Economy
                 var handle = new NativeStorageRetirement(this, key);
                 lock (engine)
                 {
-                    if (MissionLifecycleService.NativeWorld != null || MissionLifecycleService.ActiveContext != null)
+                    if (!RetirementStartupWindowOpen)
                     { reason = "A world started during retirement registration."; return false; }
                     retirements.Add(key, handle);
                 }

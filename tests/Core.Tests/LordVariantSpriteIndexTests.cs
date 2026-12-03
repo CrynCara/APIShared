@@ -8,6 +8,40 @@ namespace Core.Tests
     public class LordVariantSpriteIndexTests
     {
         [TestMethod]
+        public void RepackedSpriteRequiresAnExactReportedPairAndOriginalResource()
+        {
+            var original = new object();
+            var repacked = new object();
+            var foreign = new object();
+            var repackedForeign = new object();
+            var resources = new HashSet<object>(LordVariantReferenceComparer<object>.Instance) { original };
+            var replacements = new Dictionary<object, object> { [original] = repacked, [foreign] = repackedForeign };
+
+            Assert.IsTrue(LordVariantRepackedSprites<object>.TryCreate(null, replacements, out var origins));
+            replacements.Clear();
+            Assert.AreSame(original, origins.FindOriginal(repacked, resources));
+            Assert.IsNull(origins.FindOriginal(repackedForeign, resources));
+            Assert.IsNull(origins.FindOriginal(new object(), resources));
+            resources.Clear();
+            Assert.IsNull(origins.FindOriginal(repacked, resources));
+        }
+
+        [TestMethod]
+        public void ConflictingRepackBatchLeavesPreviouslyPublishedPairsIntact()
+        {
+            var original = new object();
+            var repacked = new object();
+            var foreign = new object();
+            var resources = new HashSet<object>(LordVariantReferenceComparer<object>.Instance) { original, foreign };
+            Assert.IsTrue(LordVariantRepackedSprites<object>.TryCreate(null,
+                new Dictionary<object, object> { [original] = repacked }, out var origins));
+
+            Assert.IsFalse(LordVariantRepackedSprites<object>.TryCreate(origins,
+                new Dictionary<object, object> { [foreign] = repacked }, out _));
+            Assert.AreSame(original, origins.FindOriginal(repacked, resources));
+        }
+
+        [TestMethod]
         public void GraphicsGroupsWithTheSameImageNumberResolveDistinctGmSlots()
         {
             const int file = 1;

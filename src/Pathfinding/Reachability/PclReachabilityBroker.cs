@@ -46,12 +46,15 @@ namespace APIShared.Pathfinding
         public bool IsDispatcherBoolean { get; }
         /// <summary>The original query's result, independent of transformations.</summary>
         public int OriginalResult { get; }
-        /// <summary>The result as transformed by the preceding registrations.</summary>
+        /// <summary>The result after preceding transforms, or the final broker result in an observer.</summary>
         public int CurrentResult { get; }
     }
 
     /// <summary>Returns a replacement for the effective result, or null to preserve it.</summary>
     public delegate int? PclReachabilityTransform(in PclReachabilityResult query);
+
+    /// <summary>Observes the final broker result after all enabled transforms have run.</summary>
+    public delegate void PclReachabilityObserver(in PclReachabilityResult query);
 
     /// <summary>Process-owned ordered transformations of the native path-component reachability result.</summary>
     public static class PclReachabilityBroker
@@ -60,7 +63,7 @@ namespace APIShared.Pathfinding
             PclReachabilityNative.EnsureInstalled, PclReachabilityNative.SetDemand, PclReachabilityNative.ReportFailure,
             PclReachabilityNative.VerifyLiveGateContinuation);
 
-        /// <summary>Total rejected results and isolated transform exceptions since APIShared loaded.</summary>
+        /// <summary>Total rejected results and isolated callback exceptions since APIShared loaded.</summary>
         public static long CallbackFailures => Registry.CallbackFailures;
 
         /// <summary>Registers one initially disabled transform on the Unity thread during LibraryLoaded,
@@ -80,6 +83,19 @@ namespace APIShared.Pathfinding
             PclReachabilityTransform transform, out PclReachabilityRegistration registration, out string reason)
             => Registry.TryRegister(ownerGuid, registrationId, order, scope, transform, out registration, out reason);
 
+        /// <summary>Registers an initially disabled observer during LibraryLoaded on the Unity thread.
+        /// Observers run on the native caller thread after all transforms from the captured dispatch snapshot,
+        /// in ascending order and then ordinal owner and ID order. They cannot modify the broker's result.
+        /// Registration and reentrancy rules match <see cref="TryRegister"/>.</summary>
+        public static bool TryObserve(string ownerGuid, string registrationId, int order, PclReachabilityScope scope,
+            PclReachabilityObserver observer, out PclReachabilityRegistration registration, out string reason)
+            => Registry.TryObserve(ownerGuid, registrationId, order, scope, observer, out registration, out reason);
+
+        /// <summary>Whether a different owner has ever registered an all-queries transform. Includes disabled or
+        /// disposed transforms so callers can conservatively retire proofs that depend on exclusive control.</summary>
+        public static bool HasRegisteredForeignUnrestrictedTransform(string ownerGuid) =>
+            Registry.HasRegisteredForeignUnrestrictedTransform(ownerGuid);
+
         /// <summary>Runs Vanilla through the owned trampoline, including native query effects.
         /// Use on the same game thread and with the same live manager and path-component prerequisites
         /// as a native caller. Throws InvalidOperationException until the broker owns a validated trampoline.</summary>
@@ -91,29 +107,31 @@ namespace APIShared.Pathfinding
             => Registry.Invoke(manager, player, first, second, mode, returnRva, original, publishedGateCursor);
     }
 
-    /// <summary>Process-scoped registration for one reachability transform.</summary>
+    /// <summary>Process-scoped registration for one reachability callback.</summary>
     public sealed class PclReachabilityRegistration : IDisposable
     {
         private readonly PclReachabilityRegistry registry;
         internal readonly RegistrationKey Key;
         internal readonly PclReachabilityScope Scope;
         internal readonly PclReachabilityTransform Transform;
+        internal readonly PclReachabilityObserver Observer;
         internal int Failures;
 
         internal PclReachabilityRegistration(PclReachabilityRegistry registry, RegistrationKey key,
-            PclReachabilityScope scope, PclReachabilityTransform transform)
+            PclReachabilityScope scope, PclReachabilityTransform transform, PclReachabilityObserver observer)
         {
             this.registry = registry;
             Key = key;
             Scope = scope;
             Transform = transform;
+            Observer = observer;
         }
 
         /// <summary>Changes future dispatch snapshots from any thread. A captured dispatch can still invoke
         /// this callback. Calls after disposal have no effect.</summary>
         public void SetEnabled(bool enabled) => registry.SetEnabled(this, enabled);
 
-        /// <summary>Idempotently removes the transform from future dispatches. Captured dispatches may
+        /// <summary>Idempotently removes the callback from future dispatches. Captured dispatches may
         /// still invoke it. The native hook remains owned by APIShared.</summary>
         public void Dispose() => registry.Remove(this);
     }
@@ -123,6 +141,8 @@ namespace APIShared.Pathfinding
         private readonly OrderedActivationSet<PclReachabilityRegistration> registrations;
         private readonly Action<PclReachabilityRegistration, Exception> reportFailure;
         private readonly Func<bool> verifyGateContinuation;
+        private string unrestrictedOwner;
+        private bool multipleUnrestrictedOwners;
         private long failures;
         [ThreadStatic] private static bool notifying;
 
@@ -136,18 +156,40 @@ namespace APIShared.Pathfinding
 
         internal long CallbackFailures => Interlocked.Read(ref failures);
 
+        internal bool HasRegisteredForeignUnrestrictedTransform(string owner)
+        {
+            string first = Volatile.Read(ref unrestrictedOwner);
+            return first != null && (!string.Equals(first, owner, StringComparison.Ordinal) ||
+                Volatile.Read(ref multipleUnrestrictedOwners));
+        }
+
         internal bool TryRegister(string owner, string id, int order, PclReachabilityScope scope,
             PclReachabilityTransform transform, out PclReachabilityRegistration registration, out string reason)
+            => TryAdd(owner, id, order, scope, transform, null, out registration, out reason);
+
+        internal bool TryObserve(string owner, string id, int order, PclReachabilityScope scope,
+            PclReachabilityObserver observer, out PclReachabilityRegistration registration, out string reason)
+            => TryAdd(owner, id, order, scope, null, observer, out registration, out reason);
+
+        private bool TryAdd(string owner, string id, int order, PclReachabilityScope scope,
+            PclReachabilityTransform transform, PclReachabilityObserver observer,
+            out PclReachabilityRegistration registration, out string reason)
         {
             registration = null;
-            if (string.IsNullOrWhiteSpace(owner) || string.IsNullOrWhiteSpace(id) || transform == null ||
+            if (string.IsNullOrWhiteSpace(owner) || string.IsNullOrWhiteSpace(id) || (transform == null && observer == null) ||
                 (scope != PclReachabilityScope.AllQueries && scope != PclReachabilityScope.DispatcherBoolean))
             {
-                reason = "Owner GUID, registration ID, transform and a recognized scope are required.";
+                reason = "Owner GUID, registration ID, callback and a recognized scope are required.";
                 return false;
             }
-            var candidate = new PclReachabilityRegistration(this, new RegistrationKey(owner, id, order), scope, transform);
+            var candidate = new PclReachabilityRegistration(this, new RegistrationKey(owner, id, order), scope, transform, observer);
             if (!registrations.TryAdd(candidate, out reason)) return false;
+            if (transform != null && scope == PclReachabilityScope.AllQueries)
+            {
+                string first = Interlocked.CompareExchange(ref unrestrictedOwner, owner, null);
+                if (first != null && !string.Equals(first, owner, StringComparison.Ordinal))
+                    Volatile.Write(ref multipleUnrestrictedOwners, true);
+            }
             registration = candidate;
             return true;
         }
@@ -174,10 +216,17 @@ namespace APIShared.Pathfinding
             notifying = true;
             try
             {
-                foreach (PclReachabilityRegistration registration in snapshot)
+                int firstObserver = -1;
+                for (int i = 0; i < snapshot.Length; i++)
                 {
+                    PclReachabilityRegistration registration = snapshot[i];
                     bool restricted = registration.Scope == PclReachabilityScope.DispatcherBoolean;
                     if (restricted && !dispatcherBoolean) continue;
+                    if (registration.Observer != null)
+                    {
+                        if (firstObserver < 0) firstObserver = i;
+                        continue;
+                    }
                     int? next;
                     try
                     {
@@ -196,9 +245,27 @@ namespace APIShared.Pathfinding
                     else
                         result = next.Value;
                 }
+                if (firstObserver >= 0)
+                {
+                    var query = new PclReachabilityResult(manager, player, first, second, mode, returnRva,
+                        dispatcherBoolean, originalResult, result);
+                    NotifyObservers(snapshot, firstObserver, in query);
+                }
             }
             finally { notifying = false; }
             return result;
+        }
+
+        private void NotifyObservers(PclReachabilityRegistration[] snapshot, int start, in PclReachabilityResult query)
+        {
+            for (int i = start; i < snapshot.Length; i++)
+            {
+                PclReachabilityRegistration registration = snapshot[i];
+                if (registration.Observer == null || (!query.IsDispatcherBoolean &&
+                    registration.Scope == PclReachabilityScope.DispatcherBoolean)) continue;
+                try { registration.Observer(in query); }
+                catch (Exception error) { RecordFailure(registration, error); }
+            }
         }
 
         private void RecordFailure(PclReachabilityRegistration registration, Exception error)

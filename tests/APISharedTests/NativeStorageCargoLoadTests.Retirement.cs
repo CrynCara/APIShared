@@ -28,6 +28,28 @@ namespace APISharedTests
             typeof(NativeStorageRuntime).GetField("readProbe", BindingFlags.Instance | BindingFlags.NonPublic).SetValue(fixture.Runtime, read);
 
         [TestMethod]
+        public void RetirementRegistrationStaysClosedAfterTheFirstWorldUnloads()
+        {
+            const string owner = "another.owner";
+            using (var fixture = new RuntimeBinding(false, false, activate: false, retirementOnly: true,
+                configure: startup => WithReadyStorageRegistration(startup, () =>
+                {
+                    Assert.IsTrue(startup.Runtime.TryRegisterRetirement(owner, "startup", out var declared, out string reason), reason);
+                    Assert.IsNotNull(declared);
+                })))
+            {
+                fixture.Unload();
+                Assert.IsNull(MissionLifecycleService.ActiveContext);
+                Assert.IsNull(MissionLifecycleService.NativeWorld);
+                WithReadyStorageRegistration(fixture, () =>
+                {
+                    Assert.IsFalse(fixture.Runtime.TryRegisterRetirement(owner, "late", out var declared, out _));
+                    Assert.IsNull(declared);
+                });
+            }
+        }
+
+        [TestMethod]
         public void RetirementPublishesOnlyTheExactGoodAndSavesThePairWithoutCapacityDemand()
         {
             int demandWrites = 0;

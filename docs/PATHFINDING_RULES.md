@@ -79,6 +79,17 @@ finish with its captured registrations. Callbacks run synchronously on the query
 thread in ascending priority, owner GUID and registration ID order. A reentrant
 query from a transform runs the original without another set of transforms.
 
+Use `TryObserve` when a consumer needs the final broker result. Observers run
+after every captured transform, regardless of their registration priority
+relative to the transforms. Their `CurrentResult` is the same value the broker
+returns. This does not account for decisions made later by the native caller or
+an adapter's own cursor policy. A query reentered from an observer runs Vanilla.
+
+`HasRegisteredForeignUnrestrictedTransform` is a process-lifetime check for
+consumers whose cache proof assumes exclusive control of ordinary queries. A
+foreign all-queries transform counts from its first registration, even when
+disabled or disposed. Observers and dispatcher-only transforms do not count.
+
 The native result can be a path-component ID. Use DispatcherBoolean for policies
 that return only zero or one. This scope admits only eight audited direct boolean
 calls in the native input dispatcher whose live CALL and result-consumer bytes

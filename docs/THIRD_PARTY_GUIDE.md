@@ -289,9 +289,11 @@ flags, health bars and other attached renderers are not reported.
 `DrawnSpriteInfo.IsVanilla` is true only when the drawn sprite is one of the game's
 own sprite objects, as it loaded them from its resources, and that object sits in a
 slot of a sprite file (GM) table, primary or alternate frame. Then `File` and
-`Image` give the GM number and the image index the game and `PaintEvents` use;
-otherwise both are -1. Art appended to the game's tables or swapped into existing
-slots by other mods (including Script Extender sprite and atlas overrides) is not
+`Image` give the GM number and zero-based table slot. If the sprite appears in several
+slots, the helper reports the first match, looking in the primary table before the
+alternate table. Paint callbacks can receive a different, requested image number.
+For other sprites, both values are -1. Art appended to the game's tables or swapped
+into existing slots by other mods (including Script Extender sprite and atlas overrides) is not
 Vanilla, even when it reuses the Vanilla sprite name, file and image number: the
 GM tables alone cannot tell, because such mods extend or overwrite them while the
 game loads. APIShared therefore reloads the game's own sprite resources once and

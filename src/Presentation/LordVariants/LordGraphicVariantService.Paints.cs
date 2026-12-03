@@ -8,9 +8,9 @@ namespace APIShared.Presentation
     // it writes, changes presentation only and never lets an exception escape into the broker.
     internal sealed partial class LordGraphicVariantService
     {
-        private bool Prepare()
+        private bool Prepare(bool retainClaim = false)
         {
-            if (!spriteIndexReady || (!activePackages && layerRenderers.Count == 0)) return false;
+            if (!spriteIndexReady || (!activePackages && !retainClaim && layerRenderers.Count == 0)) return false;
             Sync();
             return true;
         }
@@ -64,7 +64,9 @@ namespace APIShared.Presentation
                         // Another registration owns this repaint: forget the renderer so the layer callback
                         // cannot replace over that claim later.
                         if (paint.IsClaimed) RememberClaim(scope.Layer, scope.ObjectId, scope.Image, renderer);
-                        else Remember(scope.Layer, scope.ObjectId, scope.Image, renderer, paint.File, paint.Image);
+                        else if (activePackages) Remember(scope.Layer, scope.ObjectId, scope.Image, renderer, paint.File, paint.Image);
+                        else if (layerByRenderer.TryGetValue(renderer, out long previous))
+                            Forget(previous, renderer); // The body call already repainted the renderer.
                     }
                     return;
                 }
@@ -135,8 +137,10 @@ namespace APIShared.Presentation
         {
             try
             {
-                if (!Prepare()) return;
-                if (paint.IsClaimed || paint.HasBodyClaim)
+                // A late body claim still matters if every previous variant was restored while disabled.
+                bool claimed = paint.IsClaimed || paint.HasBodyClaim;
+                if (!Prepare(claimed)) return;
+                if (claimed)
                 {
                     RememberClaim(paint.Layer, paint.ObjectId, paint.Image, paint.Renderer);
                     return;
@@ -146,7 +150,12 @@ namespace APIShared.Presentation
                 if (!layerRenderers.TryGetValue(id, out LayerEntry entry) || entry.Image != paint.Image ||
                     (!ReferenceEquals(renderer, null) && !ReferenceEquals(renderer, entry.Renderer)))
                 {
-                    if (ReferenceEquals(renderer, null) || !activePackages) return;
+                    if (!activePackages)
+                    {
+                        if (!ReferenceEquals(entry.Renderer, null)) Forget(id, entry.Renderer);
+                        return;
+                    }
+                    if (ReferenceEquals(renderer, null)) return;
                     Remember(paint.Layer, paint.ObjectId, paint.Image, renderer, paint.File, paint.Image);
                     if (!layerRenderers.TryGetValue(id, out entry)) return;
                 }
@@ -154,7 +163,15 @@ namespace APIShared.Presentation
                 if (entry.Blocked) return;
                 Sprite current = world.GetSprite(entry.Renderer);
                 bool applied = !ReferenceEquals(entry.Applied, null) && ReferenceEquals(current, entry.Applied);
-                if (!applied && !ReferenceEquals(current, entry.Source)) return;
+                if (!applied)
+                {
+                    if (!activePackages)
+                    {
+                        Forget(id, entry.Renderer);
+                        return;
+                    }
+                    if (!ReferenceEquals(current, entry.Source)) return;
+                }
                 int frame = now();
                 if (applied && (!ReferenceEquals(world.GetMaterial(entry.Renderer), entry.AppliedMaterial) ||
                     (entry.HasAppliedColour && !world.GetColour(entry.Renderer).Equals(entry.AppliedColour)))) return;
@@ -212,6 +229,11 @@ namespace APIShared.Presentation
                         world.SetSprite(entry.Renderer, entry.Source);
                         world.SetMaterial(entry.Renderer, entry.SourceMaterial);
                         if (entry.HasAppliedColour) world.SetColour(entry.Renderer, entry.SourceColour);
+                        if (!activePackages)
+                        {
+                            Forget(id, entry.Renderer);
+                            return;
+                        }
                         entry.Applied = null;
                     }
                     else

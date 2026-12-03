@@ -141,6 +141,23 @@ namespace APIShared.Presentation
         /// order 0, before file-wide themes with larger orders.</summary>
         public const int PaintOrder = 100;
 
+        /// <summary>Reports exact sprite replacements made by an equivalent atlas repack during startup.
+        /// Call on the Unity main thread after replacing the sprites and their matching materials in the
+        /// current loader, before the first mission attempt. Copy the original art, frame placement and
+        /// palette behaviour. Use the actual source and replacement objects, in that order. The mapping is
+        /// copied and applies to this loader and its current GM tables. A replacement qualifies for lord
+        /// variants only where it is present in those tables and its source is an original game resource.</summary>
+        /// <param name="ownerGuid">The reporting plugin's GUID.</param>
+        /// <param name="replacements">A map from source sprites to their equivalent replacements.</param>
+        /// <param name="reason">Empty on success; otherwise why the registration was refused.</param>
+        /// <returns>False for invalid arguments, conflicting mappings or an unavailable startup loader.</returns>
+        public static bool TryRegisterSpriteRepack(string ownerGuid, IReadOnlyDictionary<Sprite, Sprite> replacements, out string reason)
+        {
+            if (!LordVariantGameWorld.TryRegisterSpriteRepack(ownerGuid, replacements, out reason)) return false;
+            LordGraphicVariantService.RefreshAfterSpriteRepack();
+            return true;
+        }
+
         /// <summary>
         /// Loads and registers lord variant packages from a folder: the folder itself when it contains
         /// <c>package.json</c>, otherwise each subfolder that does. A package holds

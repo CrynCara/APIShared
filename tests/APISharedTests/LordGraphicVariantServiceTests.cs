@@ -42,6 +42,8 @@ namespace APISharedTests
         private struct CacheBodySlot { }
         private struct ClaimWallSlot { }
         private struct ClaimBodySlot { }
+        private struct InactiveWallSlot { }
+        private struct InactiveBodySlot { }
         private struct ActiveSlot { }
         private struct PassBodySlot { }
         private struct PassTileSlot { }
@@ -84,6 +86,14 @@ namespace APISharedTests
             BodyInClaimedWall(current.RendererOf(objectId), 54, image, 0, false, 0, 0);
         [MethodImpl(MethodImplOptions.NoInlining)]
         private static void BodyInClaimedWall(SpriteRenderer renderer, int file, int image, int colour, bool alt, int chop, int transparency) =>
+            current.SetSprite(renderer, current.VanillaOf(file, image));
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        private static void WallInactive(GameMap map, int objectId, int x, int y, float height, int image, int xoffset)
+        {
+            if (paintBodyInWall) BodyInInactiveWall(current.RendererOf(objectId), 54, image, 0, false, 0, 0);
+        }
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        private static void BodyInInactiveWall(SpriteRenderer renderer, int file, int image, int colour, bool alt, int chop, int transparency) =>
             current.SetSprite(renderer, current.VanillaOf(file, image));
 
         [MethodImpl(MethodImplOptions.NoInlining)] private static void TileSelected(GameMapTile tile, int file, int image, int light) => tile.tileImage = current.VanillaOf(file, image);
@@ -684,6 +694,71 @@ namespace APISharedTests
         }
 
         [TestMethod]
+        public void InactiveLayerRepaintsSkipSpriteIdentificationAndPreserveClaims()
+        {
+            const int repainted = 21, claimed = 22, unchanged = 23;
+            var world = new FakeWorld { Body = BodySite<InactiveBodySlot>(nameof(BodyInInactiveWall)) };
+            var visuals = new Dictionary<int, WallFillin>();
+            foreach (int id in new[] { repainted, claimed, unchanged })
+            {
+                var visual = Fake<WallFillin>();
+                visual.sprRenderer = world.RendererOf(id);
+                visuals.Add(id, visual);
+            }
+            WallFillinSite<InactiveWallSlot>.Bind(
+                PaintBinding.StandIn(() => Target(nameof(WallInactive)), typeof(void), PaintCalls.WallFillinSignature),
+                (_, id) => visuals[id]);
+            world.WallFillin = WallFillinSite<InactiveWallSlot>.Registry;
+            Sprite vanilla = world.AddVanilla(54, 47), variant = NewSprite();
+            world.Lords[2] = new LordIdentity("", "SK_ABBOT", 0, LordCulture.European, true);
+            world.Corners[(200, 200)] = Corner(200, 200, 2, 2);
+            var service = NewService(world);
+            Assert.IsTrue(service.TryRegister("owner.mod", Package("abbot", Ai("SK_ABBOT"), (54, 47, variant)), out string reason), reason);
+            bool claim = false;
+            Assert.IsTrue(world.Body.TryRegister("foreign.mod", "late-body", (ref BodySpritePaint paint) =>
+            {
+                if (claim && paint.Layer.ObjectId == claimed) paint.TryClaim();
+            }, LordGraphicVariants.PaintOrder + 1, new[] { 54 }, false, out reason), reason);
+            LordTilemapCoordinates.ToTilemap(200, 200, world.TilemapSize, 0, out int x, out int y);
+            void Draw(int id) => WallInactive(null, id, x, y, 0f, 47, 0);
+            Sprite SpriteOf(int id) => world.SpriteOf(world.RendererOf(id));
+
+            paintBodyInWall = true;
+            foreach (int id in visuals.Keys)
+            {
+                Draw(id);
+                Assert.AreSame(variant, SpriteOf(id));
+            }
+
+            Assert.IsTrue(service.TrySetActive("owner.mod", false, out reason), reason);
+            int identifications = world.SpriteIdentifications;
+            Draw(repainted);
+            Draw(claimed);
+            paintBodyInWall = false;
+            Draw(unchanged);
+            // Only a new foreign claim is pending now: every previously applied variant was repainted or restored.
+            claim = true;
+            paintBodyInWall = true;
+            Draw(claimed);
+            Assert.AreEqual(identifications, world.SpriteIdentifications,
+                "An inactive package does not identify a new source sprite during repaint or restoration.");
+            Assert.AreSame(vanilla, SpriteOf(repainted));
+            Assert.AreSame(vanilla, SpriteOf(claimed));
+            Assert.AreSame(vanilla, SpriteOf(unchanged), "A layer-only update restores the previous source.");
+
+            Assert.IsTrue(service.TrySetActive("owner.mod", true, out reason), reason);
+            paintBodyInWall = false;
+            Draw(repainted);
+            Draw(claimed);
+            Assert.AreSame(variant, SpriteOf(repainted), "A layer-only update can resolve the current unclaimed sprite after reactivation.");
+            Assert.AreSame(vanilla, SpriteOf(claimed), "Reactivation respects a late body claim made while disabled.");
+            claim = false;
+            paintBodyInWall = true;
+            Draw(claimed);
+            Assert.AreSame(variant, SpriteOf(claimed), "A new unclaimed body repaint can replace the sprite again.");
+        }
+
+        [TestMethod]
         public void IdentityFailureKeepsVanillaWithoutRepeatedWarnings()
         {
             var world = new FakeWorld { Tile = TileSite<IdentitySlot>(nameof(TileIdentity)), ThrowIdentity = true };
@@ -839,7 +914,7 @@ namespace APISharedTests
             internal PaintRegistry<BodySpritePaint> Body;
             internal PaintRegistry<LayerPaint> WallFillin, BuildingAnim;
             internal bool ThrowIdentity, ThrowVanilla, RecordOwnerQueries = true;
-            internal int IdentityReads, VanillaReads;
+            internal int IdentityReads, VanillaReads, SpriteIdentifications;
             internal object SourceToken = new object();
             internal readonly Dictionary<int, LordIdentity> Lords = new Dictionary<int, LordIdentity>();
             internal readonly Dictionary<(int x, int y), int> Buildings = new Dictionary<(int x, int y), int>();
@@ -929,6 +1004,7 @@ namespace APISharedTests
             public bool TryIdentifyPaintSprite(Sprite sprite, PaintSite site, int file, int image,
                 out int realSlot, out bool extenderOverride)
             {
+                SpriteIdentifications++;
                 if (ExactSlotIndex != null)
                 {
                     extenderOverride = false;

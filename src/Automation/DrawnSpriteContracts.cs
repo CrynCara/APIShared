@@ -42,9 +42,9 @@ namespace APIShared.Automation
         public bool IsVanilla { get; }
         /// <summary>The sprite file (GM number) of a Vanilla sprite; -1 otherwise.</summary>
         public int File { get; }
-        /// <summary>The image index within <see cref="File"/> of a Vanilla sprite, as the game and
-        /// <c>PaintEvents</c> report it; -1 otherwise. It equals the number in the
-        /// sprite name except where the game stores a sprite sheet at an offset.</summary>
+        /// <summary>The zero-based GM table slot of a Vanilla sprite, or -1 otherwise. If the same sprite
+        /// occupies several slots, the first match in file and slot order is returned, checking the primary
+        /// table before the alternate table. Paint callbacks can receive a different, requested image number.</summary>
         public int Image { get; }
         /// <summary>Where the sprite is drawn.</summary>
         public DrawnSpriteLayer Layer { get; }

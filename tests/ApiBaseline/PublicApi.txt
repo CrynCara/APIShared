@@ -3056,9 +3056,12 @@ APIShared.Pathfinding.PathReachabilityResult | Connected = 2
 APIShared.Pathfinding.PathReachabilityResult | Unknown = 0
 APIShared.Pathfinding.PathReachabilityResult | Unreachable = 1
 APIShared.Pathfinding.PclReachabilityBroker | public static class APIShared.Pathfinding.PclReachabilityBroker
+APIShared.Pathfinding.PclReachabilityBroker | public static bool HasRegisteredForeignUnrestrictedTransform(string ownerGuid)
+APIShared.Pathfinding.PclReachabilityBroker | public static bool TryObserve(string ownerGuid, string registrationId, int order, APIShared.Pathfinding.PclReachabilityScope scope, APIShared.Pathfinding.PclReachabilityObserver observer, out APIShared.Pathfinding.PclReachabilityRegistration registration, out string reason)
 APIShared.Pathfinding.PclReachabilityBroker | public static bool TryRegister(string ownerGuid, string registrationId, int order, APIShared.Pathfinding.PclReachabilityScope scope, APIShared.Pathfinding.PclReachabilityTransform transform, out APIShared.Pathfinding.PclReachabilityRegistration registration, out string reason)
 APIShared.Pathfinding.PclReachabilityBroker | public static int CallOriginal(System.IntPtr manager, int player, int firstComponent, int secondComponent, int mode)
 APIShared.Pathfinding.PclReachabilityBroker | public static long CallbackFailures { get; }
+APIShared.Pathfinding.PclReachabilityObserver | public delegate void APIShared.Pathfinding.PclReachabilityObserver(in APIShared.Pathfinding.PclReachabilityResult query)
 APIShared.Pathfinding.PclReachabilityRegistration | public sealed class APIShared.Pathfinding.PclReachabilityRegistration : System.IDisposable
 APIShared.Pathfinding.PclReachabilityRegistration | public void Dispose()
 APIShared.Pathfinding.PclReachabilityRegistration | public void SetEnabled(bool enabled)
@@ -3532,6 +3535,7 @@ APIShared.Presentation.LordGraphicVariants | public static class APIShared.Prese
 APIShared.Presentation.LordGraphicVariants | public const int PaintOrder = 100
 APIShared.Presentation.LordGraphicVariants | public static bool TryRegister(string ownerGuid, APIShared.Presentation.LordVariantPackage package, out string reason)
 APIShared.Presentation.LordGraphicVariants | public static bool TryRegisterPackageFolder(string ownerGuid, string folder, out string reason)
+APIShared.Presentation.LordGraphicVariants | public static bool TryRegisterSpriteRepack(string ownerGuid, System.Collections.Generic.IReadOnlyDictionary<UnityEngine.Sprite, UnityEngine.Sprite> replacements, out string reason)
 APIShared.Presentation.LordGraphicVariants | public static bool TrySetActive(string ownerGuid, bool active, out string reason)
 APIShared.Presentation.LordMessageAudio | public sealed class APIShared.Presentation.LordMessageAudio
 APIShared.Presentation.LordMessageAudio | public APIShared.Presentation.LordMessageSourceKind Kind { get; }

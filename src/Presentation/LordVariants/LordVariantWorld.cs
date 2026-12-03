@@ -60,14 +60,6 @@ namespace APIShared.Presentation
         void Warn(string message);
     }
 
-    /// <summary>Reference equality for Unity objects: their == treats destroyed and uninitialized objects as equal.</summary>
-    internal sealed class LordVariantReferenceComparer<T> : IEqualityComparer<T> where T : class
-    {
-        internal static readonly LordVariantReferenceComparer<T> Instance = new LordVariantReferenceComparer<T>();
-        public bool Equals(T x, T y) => ReferenceEquals(x, y);
-        public int GetHashCode(T obj) => System.Runtime.CompilerServices.RuntimeHelpers.GetHashCode(obj);
-    }
-
     /// <summary>
     /// Renderer-to-unit bindings fed by the Script Extender's unit visual events, as SkinTest keeps them. Unity main
     /// thread only; <see cref="Clear"/> runs on the next access after a mission boundary.

@@ -141,7 +141,7 @@ namespace APIShared.Pathfinding
             => PclReachabilityBroker.Dispatch(manager, player, first, second, mode, -1, Owner.Original);
 
         internal static void ReportFailure(PclReachabilityRegistration registration, Exception error)
-            => NativeApiLog.Error(log, $"PCL transform {registration.Key.Owner}/{registration.Key.Id} failed: " +
+            => NativeApiLog.Error(log, $"PCL callback {registration.Key.Owner}/{registration.Key.Id} failed: " +
                 (error == null ? "the boolean result must be zero or one." : error.GetType().FullName));
     }
 }

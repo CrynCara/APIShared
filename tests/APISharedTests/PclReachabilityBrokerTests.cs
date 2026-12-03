@@ -86,6 +86,60 @@ namespace APISharedTests
         }
 
         [TestMethod]
+        public void ObserversSeeTheFinalResultEvenWhenTheirOrderPrecedesTransforms()
+        {
+            var seen = new List<(int Original, int Final)>();
+            int nested = -1;
+            var registry = new PclReachabilityRegistry(() => { }, _ => { }, (_, __) => { });
+            Assert.IsTrue(registry.TryObserve("proof", "read", -1, PclReachabilityScope.DispatcherBoolean,
+                (in PclReachabilityResult q) =>
+                {
+                    seen.Add((q.OriginalResult, q.CurrentResult));
+                    nested = registry.Invoke(q.Manager, q.Player, q.FirstComponent, q.SecondComponent,
+                        q.Mode, CursorReturn, Original);
+                }, out var proof, out _));
+            Assert.IsTrue(registry.TryObserve("diagnostics", "read", -2, PclReachabilityScope.AllQueries,
+                (in PclReachabilityResult _) => throw new InvalidOperationException(), out var diagnostics, out _));
+            Assert.IsTrue(registry.TryRegister("first", "modify", 0, PclReachabilityScope.AllQueries,
+                (in PclReachabilityResult _) => 0, out var first, out _));
+            Assert.IsTrue(registry.TryRegister("last", "modify", int.MaxValue, PclReachabilityScope.AllQueries,
+                (in PclReachabilityResult _) => 7, out var last, out _));
+            proof.SetEnabled(true);
+            diagnostics.SetEnabled(true);
+            first.SetEnabled(true);
+            last.SetEnabled(true);
+
+            Assert.AreEqual(7, registry.Invoke(IntPtr.Zero, 1, 10, 20, 11, CursorReturn, Original));
+            CollectionAssert.AreEqual(new[] { (42, 7) }, seen);
+            Assert.AreEqual(42, nested);
+            Assert.AreEqual(7, registry.Invoke(IntPtr.Zero, 1, 10, 20, 11, ComponentReturn, Original));
+            Assert.AreEqual(1, seen.Count);
+            Assert.AreEqual(2L, registry.CallbackFailures);
+        }
+
+        [TestMethod]
+        public void ForeignTransformGuardIsConservativeAcrossActivationAndDisposal()
+        {
+            var registry = new PclReachabilityRegistry(() => { }, _ => { }, (_, __) => { });
+            Assert.IsTrue(registry.TryRegister("ours", "path", 0, PclReachabilityScope.AllQueries,
+                Observe, out _, out _));
+            Assert.IsTrue(registry.TryRegister("dispatcher", "input", 0, PclReachabilityScope.DispatcherBoolean,
+                Observe, out _, out _));
+            Assert.IsTrue(registry.TryObserve("diagnostics", "log", 0, PclReachabilityScope.AllQueries,
+                (in PclReachabilityResult _) => { }, out _, out _));
+            Assert.IsFalse(registry.HasRegisteredForeignUnrestrictedTransform("ours"));
+            Assert.IsTrue(registry.HasRegisteredForeignUnrestrictedTransform("other"));
+
+            Assert.IsTrue(registry.TryRegister("other", "path", 0, PclReachabilityScope.AllQueries,
+                Observe, out var other, out _));
+            Assert.IsTrue(registry.HasRegisteredForeignUnrestrictedTransform("ours"));
+            other.SetEnabled(true);
+            other.Dispose();
+            Assert.IsTrue(registry.HasRegisteredForeignUnrestrictedTransform("ours"));
+            Assert.IsTrue(registry.HasRegisteredForeignUnrestrictedTransform("other"));
+        }
+
+        [TestMethod]
         public void BooleanScopePreservesOtherCallersAndNestedCalls()
         {
             int originalCalls = 0, observedCalls = 0, nested = 0;

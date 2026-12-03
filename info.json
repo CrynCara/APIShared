@@ -3,13 +3,20 @@
   "Author": "Serpens66",
   "Name": "APIShared",
   "Description": "Shared typed native infrastructure and extensible lobby ModSettings preset API for Serps and third-party mods.",
-  "Version": "0.84.0",
+  "Version": "0.85.0",
   "Website": "https://github.com/SHCDE-APIShared/APIShared",
   "MinimumScriptExtenderVersion": "2.14.0",
   "MaximumScriptExtenderVersion": "",
   "Manifest": 1,
   "NetworkMode": 1,
   "SerpChangelog": [
+    {
+      "Version": "0.85.0",
+      "Changes": [
+        "Allow lord graphic variants to recognize original sprites repacked by an atlas optimizer.",
+        "Share the native tile refresh and reachability hooks with Pathfinding and expose the final reachability result to observers."
+      ]
+    },
     {
       "Version": "0.84.0",
       "Changes": [

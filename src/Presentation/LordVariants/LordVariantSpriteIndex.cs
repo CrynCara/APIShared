@@ -1,8 +1,49 @@
 using System;
 using System.Collections.Generic;
+using System.Runtime.CompilerServices;
 
 namespace APIShared.Presentation
 {
+    // Unity equality can treat destroyed and uninitialized objects as equal.
+    internal sealed class LordVariantReferenceComparer<T> : IEqualityComparer<T> where T : class
+    {
+        internal static readonly LordVariantReferenceComparer<T> Instance = new LordVariantReferenceComparer<T>();
+        public bool Equals(T x, T y) => ReferenceEquals(x, y);
+        public int GetHashCode(T obj) => System.Runtime.CompilerServices.RuntimeHelpers.GetHashCode(obj);
+    }
+
+    // Admission copies the reporter's map. Only exact source resource identities qualify at index time.
+    internal sealed class LordVariantRepackedSprites<TSprite> where TSprite : class
+    {
+        // The current tables own their replacements. Provenance must not keep obsolete clones alive.
+        private readonly ConditionalWeakTable<TSprite, TSprite> sources = new ConditionalWeakTable<TSprite, TSprite>();
+
+        private LordVariantRepackedSprites() { }
+
+        internal static bool TryCreate(LordVariantRepackedSprites<TSprite> previous,
+            IReadOnlyDictionary<TSprite, TSprite> replacements, out LordVariantRepackedSprites<TSprite> result)
+        {
+            result = null;
+            var origins = previous ?? new LordVariantRepackedSprites<TSprite>();
+            var map = new Dictionary<TSprite, TSprite>(replacements.Count, LordVariantReferenceComparer<TSprite>.Instance);
+            foreach (var pair in replacements)
+            {
+                if (ReferenceEquals(pair.Key, null) || ReferenceEquals(pair.Value, null) ||
+                    ReferenceEquals(pair.Key, pair.Value) ||
+                    (origins.sources.TryGetValue(pair.Value, out TSprite existing) && !ReferenceEquals(existing, pair.Key)) ||
+                    (map.TryGetValue(pair.Value, out TSprite original) && !ReferenceEquals(original, pair.Key))) return false;
+                map[pair.Value] = pair.Key;
+            }
+            foreach (var pair in map)
+                if (!origins.sources.TryGetValue(pair.Key, out _)) origins.sources.Add(pair.Key, pair.Value);
+            result = origins;
+            return true;
+        }
+
+        internal TSprite FindOriginal(TSprite replacement, HashSet<TSprite> resources) =>
+            sources.TryGetValue(replacement, out TSprite source) && resources.Contains(source) ? source : null;
+    }
+
     // One published snapshot of the GM tables. A name can select a position, while only the
     // actual sprite object can authorize replacing the current drawing.
     internal sealed class LordVariantSpriteIndex<TSprite> where TSprite : class
