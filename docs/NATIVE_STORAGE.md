@@ -688,6 +688,11 @@ Content library's trusted internal prepared commit. Only prebuilt publication
 follows the native gold store. Native hot paths read an immutable marked-building
 index; empty demand follows the complete original path.
 
+Each publication also records its distinct occupied slots in ascending order.
+Reconciliation reads those slots once each, regardless of the number of empty
+slots or goods per store. The direct building lookup, loss order and canonical
+save format retain their existing contracts.
+
 Batch operations reuse that prepared exchange and publication. A kind-5/version-1
 intent stores a 34-byte versioned SHA-256 fingerprint of the canonical complete
 physical changes and gold intent. It fits the existing opaque Content schema-2
@@ -760,10 +765,19 @@ See [private Armory election and publication](#share-capacity-for-private-armory
 
 Core fixtures execute the production state and codec. After warm-up, 1,000
 unchanged reconciliations with two marked-index reads each allocate zero bytes;
-prepared publication also allocates zero bytes. A separate timing loop on .NET
-10.0.8 took 67.216 ms for 10,000 such reconciliation/read iterations with one
-claimed store. This synthetic result excludes Unity/Mono, native callbacks and
-consumer work; it establishes no game frame-rate improvement.
+prepared publication also allocates zero bytes. Paired Release measurements on
+.NET 10.0.8 used the same managed probes and measured allocation separately from
+elapsed time.
+
+| Occupied stores | Median reconciliation before | Median with occupied-slot list | Extra bytes per exchange preparation and publication |
+| ---: | ---: | ---: | ---: |
+| 1 | 3.74 µs | 0.007 µs | 48 |
+| 64 | 4.61 µs | 0.278 µs | 296 |
+| 3,999 | 21.96 µs | 17.84 µs | 16,040 |
+
+Warm reconciliation allocated zero bytes in all six samples. The extra storage
+is built during preparation. Preparation and publication timing varied between
+samples. The fixture excludes Unity/Mono, native probes and other game work.
 
 Installed-reference tests call the production SDK-layout and pristine native-byte
 validators and exercise the actual SE wrapper transformation. Two Windows x64
