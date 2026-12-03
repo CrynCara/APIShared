@@ -935,6 +935,7 @@ APIShared.Economy.NativeStorageArmoryClaim | public int PlayerId { get; }
 APIShared.Economy.NativeStorageArmoryClaim | public int Quantity { get; }
 APIShared.Economy.NativeStorageArmoryClaim | public uint GlobalId { get; }
 APIShared.Economy.NativeStorageArmoryWorld<TState> | public sealed class APIShared.Economy.NativeStorageArmoryWorld<TState> where TState : class
+APIShared.Economy.NativeStorageArmoryWorld<TState> | public bool TryBindAndPublishLoadedMap(out APIShared.Goods.GoodsTransactionStatus status, out string reason)
 APIShared.Economy.NativeStorageArmoryWorld<TState> | public bool TryPublish(out APIShared.Goods.GoodsTransactionStatus status, out string reason)
 APIShared.Economy.NativeStorageArmoryWorld<TState> | public bool TryPublishCapacityOnly(out string reason)
 APIShared.Economy.NativeStorageArmoryWorld<TState> | public bool TryReadCurrent(out TState state, out string reason)
