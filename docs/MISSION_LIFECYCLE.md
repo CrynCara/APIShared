@@ -164,7 +164,9 @@ int owner = map.OwnerAt(gameX, gameY);
 The radius is 1 to 10 tiles. Distance is the larger of the two axis offsets to the
 nearest resolved tile of a live, owned building. Stockpile sectors count, including
 their verified connection tiles. Neutral buildings and free-standing walls do not
-supply an owner. Two different owners tied at the closest distance, unavailable
+supply an owner. Ownership is the building record's owner, consistent with the
+tile query. Temporary control of a captured gatehouse leaves that record's owner
+intact. Two different owners tied at the closest distance, unavailable
 results and tiles outside the requested radius give 0. Owners are one-based.
 
 `OwnerAt` uses only the last published table and is callable on any thread.
