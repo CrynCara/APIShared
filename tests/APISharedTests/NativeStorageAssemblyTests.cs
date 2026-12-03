@@ -59,17 +59,49 @@ namespace APISharedTests
             NativeStorageNativeRuntime.ValidatePristine(image);
             for (int site = 0; site < NativeStorageNativeDefinition.GranaryTickApertureRvas.Length; site++)
                 NativeStorageAssembly.ExpectedTickStub(Image, site, Image + 0x20000000, Demand, Callback);
-            foreach (int changed in NativeStorageNativeDefinition.GranaryTickApertureRvas.Concat(new[] { NativeStorageNativeDefinition.GranaryFinderApertureRva }))
+            image[NativeStorageNativeDefinition.GranaryFinderApertureRva] ^= 1;
+            Assert.ThrowsExactly<InvalidOperationException>(() => NativeStorageNativeRuntime.ValidatePristine(image),
+                "A changed installed aperture must fail the production pristine-image gate.");
+            image[NativeStorageNativeDefinition.GranaryFinderApertureRva] ^= 1;
+            // Each Granary tick aperture and JGE continuation has its own exact snapshot. The
+            // diagnostic names the changed RVA, proving the snapshot (not only the later
+            // whole-function identity hash) rejects it.
+            foreach (int rva in NativeStorageNativeDefinition.GranaryTickApertureRvas)
+            foreach (int changed in new[] { rva + 5, rva + NativeStorageNativeDefinition.GranaryTickApertureLength + 1 })
             {
+                int snapshot = changed < rva + NativeStorageNativeDefinition.GranaryTickApertureLength ? rva : rva + NativeStorageNativeDefinition.GranaryTickApertureLength;
                 image[changed] ^= 1;
-                Assert.ThrowsExactly<InvalidOperationException>(() => NativeStorageNativeRuntime.ValidatePristine(image),
-                    "A changed installed aperture must fail the production pristine-image gate.");
+                var error = Assert.ThrowsExactly<InvalidOperationException>(() => NativeStorageNativeRuntime.ValidatePristine(image));
+                Assert.AreEqual("Native storage pristine bytes differ at RVA 0x" + snapshot.ToString("X") + ".", error.Message);
                 image[changed] ^= 1;
             }
-            int continuation = NativeStorageNativeDefinition.GranaryTickApertureRvas[3] + NativeStorageNativeDefinition.GranaryTickApertureLength;
-            image[continuation + 1] ^= 1;
-            Assert.ThrowsExactly<InvalidOperationException>(() => NativeStorageNativeRuntime.ValidatePristine(image),
-                "A changed Granary tick JGE continuation must fail the production pristine-image gate.");
+            // A change elsewhere in B23F0 is caught only by the load-image identity hash.
+            image[NativeStorageNativeDefinition.GranaryTickRva + 0x400] ^= 1;
+            Assert.AreEqual("Native storage function differs at RVA 0xB23F0.",
+                Assert.ThrowsExactly<InvalidOperationException>(() => NativeStorageNativeRuntime.ValidatePristine(image)).Message);
+            image[NativeStorageNativeDefinition.GranaryTickRva + 0x400] ^= 1;
+            NativeStorageNativeRuntime.ValidatePristine(image);
+        }
+
+        // Shared decision of the finder and tick filters (NativeStorageNativeRuntime). A read that
+        // is unavailable or faults must skip only a finder candidate, but must not stop every
+        // incoming-food transfer of the Granary tick; ledger refusals stay full at both sites.
+        [TestMethod]
+        public void GranaryTickKeepsTheNativeAggregateWhenOccupancyCannotBeRead()
+        {
+            foreach (bool tick in new[] { false, true })
+            {
+                Assert.AreEqual(120, NativeStorageNativeRuntime.FilteredAggregate(120, NativeStorageNativeRuntime.AggregateRead.Unsupported, 0, tick));
+                Assert.AreEqual(tick ? 120 : int.MaxValue,
+                    NativeStorageNativeRuntime.FilteredAggregate(120, NativeStorageNativeRuntime.AggregateRead.Unavailable, 0, tick));
+                Assert.AreEqual(int.MaxValue, NativeStorageNativeRuntime.FilteredAggregate(120, NativeStorageNativeRuntime.AggregateRead.LedgerRefused, 0, tick));
+                Assert.AreEqual(120, NativeStorageNativeRuntime.FilteredAggregate(120, NativeStorageNativeRuntime.AggregateRead.Occupied, 0, tick));
+                Assert.AreEqual(250, NativeStorageNativeRuntime.FilteredAggregate(120, NativeStorageNativeRuntime.AggregateRead.Occupied, 130, tick),
+                    "Native 120 plus 130 virtual units fills the 250 Granary.");
+                Assert.AreEqual(int.MaxValue, NativeStorageNativeRuntime.FilteredAggregate(int.MaxValue - 1, NativeStorageNativeRuntime.AggregateRead.Occupied, 5, tick));
+                Assert.AreEqual(int.MaxValue, NativeStorageNativeRuntime.FilteredAggregate(-1, NativeStorageNativeRuntime.AggregateRead.Occupied, 5, tick));
+                Assert.AreEqual(int.MaxValue, NativeStorageNativeRuntime.FilteredAggregate(120, NativeStorageNativeRuntime.AggregateRead.Occupied, -1, tick));
+            }
         }
 
         // The Granary tick B23F0 moves incoming food only while the C05B0 aggregate is below

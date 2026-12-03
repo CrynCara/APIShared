@@ -730,7 +730,16 @@ Armory admission/free count, Granary free count, the existing Granary finder
 comparison, the four incoming-food comparisons of the native Granary tick and the
 Script Extender's managed add-goods Original call. Queued incoming food therefore
 stops at the same native-plus-virtual 250 limit as worker deliveries and market
-buys. The Extender retains its native entry and Pre/Post order. No second B6100 native detour is
+buys. If custom occupancy cannot be read in the Granary tick, for example without a
+protected world read or after a callback fault, that transfer uses the native
+aggregate and logs once. Otherwise all incoming food of that Granary would stop
+for as long as the fault lasted. A ledger refusal still treats the Granary as
+full. The finder keeps skipping such a candidate. The tick's live validation
+covers only its food-transfer section. A foreign patch there, or a different
+`B23F0` load image, leaves the whole native cohort unavailable, including Armory
+admission and the finder. The tick's separate 230 check for AI Granary expansion
+still counts only native goods. The Extender retains its native entry and
+Pre/Post order. No second B6100 native detour is
 installed. The Granary finder still performs its original aggregate recomputation
 and reachability search. See [the native update contract](../UpdateToNewDLL.md#native-pooled-storage).
 

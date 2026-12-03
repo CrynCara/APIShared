@@ -168,9 +168,14 @@ continuation against these production spans, not the longer audit windows.
 
 The Granary building tick `B23F0` (vtable type `0x13`, 1854 bytes to `B2B2E`,
 SHA-256 `470AC40D86BD0AB55BF9ED10C7A484E119CC482BBF5FA32E1AF667632EBBD6C5`)
-moves queued incoming food into the current Granary. Every fourth tick, for each of
-bread, cheese, meat and apples with a positive owner queue, it calls `C05B0` and moves
-one unit only while the returned native aggregate is below 250. Without an
+moves queued incoming food into the current Granary. The transfer runs only when
+the tick counter at RVA `3665F58` has its low two bits clear (every fourth tick),
+the global state DWORD at RVA `3665F28` is neither 1 nor 6 (`B2472..B2483`), and
+the owner record's DWORD at `+0x392C` (`[RDI+RSI+0x1324EC]`, `B2490`) is zero;
+otherwise it jumps to `B26F8`. The meanings of that state and owner field were not
+qualified. When the transfer runs, it handles bread, cheese, meat and apples in turn.
+For each type with a positive owner queue, it calls `C05B0` and moves one unit only
+while the returned native aggregate is below 250. Without an
 adjustment, virtual Granary goods would not count and native food could overfill a
 Granary that already holds custom stock.
 
@@ -182,14 +187,37 @@ Granary that already holds custom stock.
 | `[B2642,B2655)` | same as above | `JGE B26B2` |
 
 `ESI` is the current building slot and the RIP-relative LEA target is the building
-manager at RVA `64CCBB0`. Each stub reproduces both arguments, runs the native
-recomputation once, adds custom occupancy to EAX through the shared finder filter
-when demand is active, replays `CMP EAX,250` and continues at the unchanged JGE.
+manager at RVA `64CCBB0`. Each stub reproduces both arguments and runs the native
+recomputation once. When demand is active, a tick-specific callback adds custom
+occupancy to EAX; it shares its decision with the finder filter. The stub then
+replays `CMP EAX,250` and continues at the unchanged JGE. Unlike the finder, an
+unavailable occupancy read or a callback fault keeps the native aggregate (logged
+once). A full answer there would stop every incoming-food transfer into that
+Granary for as long as the fault lasted. A ledger refusal still reports the Granary as full.
 A Ghidra flow-reference scan of the whole function found no branch into any
-aperture interior; the four JGE targets lie outside the apertures. The later
-`CALL C05B0; CMP EAX,230` at `B26D2`/`B26DE` only maintains a native near-full
-marker and remains native. Validate the full function hash, every aperture,
-its two-byte JGE continuation and current ownership before publication.
+aperture interior; the four JGE targets lie outside the apertures.
+
+The later `CALL C05B0; CMP EAX,230` at `B26D2`/`B26DE` writes zero to the owner
+record's `+0x2AD8` while this Granary's native aggregate is below 230. A full
+operand scan finds no other direct writer. The only readers are the AI build-step
+functions `51790` (at `51C22`) and `52270` (at `532DF`). Each of them skips AIV
+build item `0x50` while that field is zero; the neighbouring field `+0x2ADC` gates
+item `0x51` in the same way. The field therefore steers AI construction only, not
+food buying or delivery. The set path, and whether item `0x50` is a Granary, were
+not qualified. The comparison counts native goods only and stays native, so AI
+Granary expansion ignores virtual Granary goods.
+
+Validation is split. The load snapshot must match the full-function SHA-256,
+every aperture and its two-byte JGE continuation. Before publication, the live
+food-transfer section `[B24AB,B26B7)` must still equal that snapshot. This
+section covers the slot loads into ESI, the four transfer blocks, the JGE
+continuations and their targets. Only that section is registered: the apertures
+as Exclusive, the rest as Observe. A foreign patch elsewhere in `B23F0` (for
+example at its entry or in the pile/stock aggregation after `B26B7`) therefore
+does not disable the cohort. A foreign patch inside the section, or a load image
+with a different `B23F0`, makes the whole NativeStorage native cohort unavailable.
+That cohort includes Armory admission, the finder and the AddGood coordination,
+because the cohort is published as one unit.
 
 ### Shared AddGood invocation
 

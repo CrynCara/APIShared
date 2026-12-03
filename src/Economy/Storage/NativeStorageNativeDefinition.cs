@@ -89,9 +89,13 @@ namespace APIShared.Economy
         // the current building slot; RCX is the RIP-relative building manager. The stub uses
         // the finder's adjustment: one native call, custom occupancy added only to EAX.
         // The full flow-reference scan of [B23F0,B2B2E) found no branch into any aperture
-        // interior. The later CMP EAX,230 at B26DE (a native near-full marker) is
-        // deliberately left native; it moves no goods.
+        // interior. The whole function is hashed only on the load snapshot (identity); live
+        // validation covers the food-transfer section [B24AB,B26B7): the slot loads into ESI,
+        // the four blocks, their JGE continuations and targets. The later CMP EAX,230 at
+        // B26DE clears per-owner record +0x2AD8, read only by the AI build-step functions
+        // 51790/52270 as a gate for build item 0x50; it moves no goods and stays native.
         internal const int GranaryTickRva = 0xB23F0, GranaryTickLength = 1854;
+        internal const int GranaryTickObservedRva = 0xB24AB, GranaryTickObservedEnd = 0xB26B7;
         internal const string GranaryTickSha256 = "470AC40D86BD0AB55BF9ED10C7A484E119CC482BBF5FA32E1AF667632EBBD6C5";
         internal const int BuildingManagerRva = 0x64CCBB0, GranaryTickApertureLength = 19;
         internal static readonly int[] GranaryTickApertureRvas = { 0xB24B2, 0xB2534, 0xB25BB, 0xB2642 };
