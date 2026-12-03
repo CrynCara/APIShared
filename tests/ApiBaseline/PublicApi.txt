@@ -3627,6 +3627,28 @@ APIShared.Presentation.MapperSelectionCameraPreEventArgs | public bool SuppressC
 APIShared.Presentation.MapperSelectionCameraPreEventArgs | public int Mapper { get; }
 APIShared.Presentation.MapperSelectionCameraPreEventArgs | public long SessionId { get; }
 APIShared.Presentation.MapperSelectionCameraPreEventArgs | public object State { get; set; }
+APIShared.Presentation.MarketSelectionContext | public struct APIShared.Presentation.MarketSelectionContext
+APIShared.Presentation.MarketSelectionContext | public int BuildingId { get; }
+APIShared.Presentation.MarketSelectionContext | public int NativeAnchor { get; }
+APIShared.Presentation.MarketSelectionContext | public int PlayerId { get; }
+APIShared.Presentation.MarketSelectionContext | public uint BuildingGlobalId { get; }
+APIShared.Presentation.MarketSelectionLease | public sealed class APIShared.Presentation.MarketSelectionLease
+APIShared.Presentation.MarketSelectionLease | public APIShared.Presentation.MarketSelectionStatus GetStatus(out APIShared.Presentation.MarketSelectionContext context)
+APIShared.Presentation.MarketSelectionLease | public bool TrySubmit(APIShared.Economy.MarketPriceDirection direction, int quantity)
+APIShared.Presentation.MarketSelectionLease | public void Close()
+APIShared.Presentation.MarketSelectionRegistration | public sealed class APIShared.Presentation.MarketSelectionRegistration
+APIShared.Presentation.MarketSelectionRegistration | public bool TryBegin(CrusaderDE.MainViewModel viewModel, int nativeAnchor, out APIShared.Presentation.MarketSelectionLease lease)
+APIShared.Presentation.MarketSelectionStatus | public enum APIShared.Presentation.MarketSelectionStatus : int
+APIShared.Presentation.MarketSelectionStatus | Active = 2
+APIShared.Presentation.MarketSelectionStatus | Closed = 0
+APIShared.Presentation.MarketSelectionStatus | Pending = 1
+APIShared.Presentation.MarketSelectionTrade | public struct APIShared.Presentation.MarketSelectionTrade
+APIShared.Presentation.MarketSelectionTrade | public APIShared.Economy.MarketPriceDirection Direction { get; }
+APIShared.Presentation.MarketSelectionTrade | public APIShared.Presentation.MarketSelectionContext Context { get; }
+APIShared.Presentation.MarketSelectionTrade | public int Quantity { get; }
+APIShared.Presentation.MarketSelections | public static class APIShared.Presentation.MarketSelections
+APIShared.Presentation.MarketSelections | public static bool TryRegister(string ownerGuid, string selectionId, System.Func<APIShared.Presentation.MarketSelectionTrade, bool> submit, out APIShared.Presentation.MarketSelectionRegistration registration, out string reason)
+
 APIShared.Presentation.MissionOverContinuation | public sealed class APIShared.Presentation.MissionOverContinuation
 APIShared.Presentation.MissionOverContinuation | public bool TryInvoke()
 APIShared.Presentation.MissionOverEvents | public static class APIShared.Presentation.MissionOverEvents
