@@ -12,6 +12,54 @@ namespace APISharedTests
     public sealed class AutomationSetupTests
     {
         [TestMethod]
+        public void ExplicitPositionsReserveSlotsBeforeUnpinnedPlayersArePlaced()
+        {
+            var current = new[] { 0, 2, -10, -10, -10, -10, -10, -10 };
+            var map = new[,] { { 1, 1 }, { 2, 2 }, { -1, -1 }, { 3, 3 },
+                { -1, -1 }, { -1, -1 }, { -1, -1 }, { -1, -1 } };
+            int[] result = SkirmishSetupRules.AssignStarts(current, map, new[] { 1, 3, 4 },
+                new int?[] { null, 0, 3 });
+            CollectionAssert.AreEqual(new[] { 2, 0, -10, 3, -10, -10, -10, -10 }, result);
+            Assert.AreEqual(0, current[0], "Planning must leave the live setup untouched.");
+            Assert.ThrowsExactly<InvalidOperationException>(() => SkirmishSetupRules.AssignStarts(
+                current, map, new[] { 1, 3 }, new int?[] { 2, null }));
+        }
+
+        [TestMethod]
+        public void StartPlanRejectsDuplicatePositionsAndAmbiguousRotation()
+        {
+            var opponent = new SkirmishAiSlot(AILords.SK_ABBOT)
+            {
+                Placement = new SkirmishSlotPlacement(startPosition: 0),
+                AivRotationDegrees = 90,
+                Aivs = new[] { new SkirmishAiv(1), new SkirmishAiv(2) }
+            };
+            var options = new SkirmishStartOptions("map", new[] { opponent })
+            {
+                Human = new SkirmishSlotPlacement(startPosition: 0)
+            };
+            Assert.ThrowsExactly<ArgumentException>(() => new SkirmishSetupPlan(options));
+            var candidate = new[] { new SkirmishAiv(1) };
+            opponent.Aivs = candidate;
+            Assert.ThrowsExactly<ArgumentException>(() => new SkirmishSetupPlan(options));
+            options.Human = new SkirmishSlotPlacement(startPosition: 1);
+            var plan = new SkirmishSetupPlan(options);
+            candidate[0] = new SkirmishAiv(2);
+            opponent.AivRotationDegrees = 270;
+            Assert.AreEqual(1, plan.Opponents[0].Aivs[0].Variant);
+            Assert.AreEqual(90, plan.Opponents[0].Rotation);
+        }
+
+        [TestMethod]
+        public void FixedVariantAndRotationEncodeVanillasNativeSelectors()
+        {
+            Assert.AreEqual(0, -1 - SkirmishSetupRules.LobbyRotation(0, null));
+            Assert.AreEqual(102, -1 - SkirmishSetupRules.LobbyRotation(2, 0));
+            Assert.AreEqual(400, -1 - SkirmishSetupRules.LobbyRotation(0, 270));
+            Assert.AreEqual(-1, -1 - SkirmishSetupRules.LobbyRotation(null, null));
+        }
+
+        [TestMethod]
         public void EveryAcceptedNativeLordMapsToItsVanillaLobbyType()
         {
             // The names/order are the actual audited Vanilla SkirmishAIAddClick
