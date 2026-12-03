@@ -129,17 +129,18 @@ namespace APIShared.Economy
 
         // Custody classification only, on the existing engine-protected simulation boundary.
         // The caller supplies the freshly read native worker generation. Saved home identity
-        // is provenance, not proof of a live/owned workshop, role, route or mutation authority;
-        // delivery and actor mutation must still perform their existing full validation.
+        // and phase are provenance. Dispatch still has to validate the active native route,
+        // actor and world before touching cargo or storage.
         internal static bool TryGetWorkerBatch(int unitId, uint unitGid, out WeaponProductionOption option,
-            out int homeId, out uint homeGid)
+            out int homeId, out uint homeGid, out bool hasIssuedCargo)
         {
-            option = null; homeId = 0; homeGid = 0;
+            option = null; homeId = 0; homeGid = 0; hasIssuedCargo = false;
             if (unitId <= 0 || unitId > MaxUnitId || unitGid == 0 ||
                 !workers.TryGetValue(unitId, out var batch) || batch.UnitId != unitId ||
                 batch.UnitGlobalId != unitGid || batch.Option == null)
                 return false;
             option = batch.Option; homeId = batch.BuildingId; homeGid = batch.BuildingGlobalId;
+            hasIssuedCargo = batch.Phase == BatchPhase.Cargo;
             return true;
         }
 
