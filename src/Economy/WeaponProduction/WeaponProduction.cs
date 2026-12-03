@@ -201,6 +201,20 @@ namespace APIShared.Economy
         public static bool TryGetWorkerBatch(int unitId, uint globalId, out WeaponProductionWorkerBatch batch) =>
             WeaponProductionRuntime.TryGetWorkerBatch(unitId, globalId, out batch);
 
+        /// <summary>Verifies that an exact live Armourer carrier has no current or admissible framework custody.</summary>
+        /// <remarks>Hold the actual engine monitor in a confirmed offline or editor world.
+        /// The admitted frozen catalogue must contain no Armourer recipes. Other workshop roles may
+        /// have recipes. The worker must be alive, have the exact owner and identity, and be in native
+        /// carrying state with positive cargo. Any framework row in that slot refuses until it clears.
+        /// This reads the existing production and delivery state without granting or recording a claim.
+        /// The consuming owner remains responsible for its own batch provenance and exclusive native
+        /// route. Recheck before acting across a callback boundary or after any world or actor change.</remarks>
+        /// <param name="unitId">One-based native worker slot from 1 through 9999.</param>
+        /// <param name="globalId">Exact nonzero native worker Global ID.</param>
+        /// <param name="playerId">Expected controlling player from 1 through 8.</param>
+        public static bool TryVerifyUnclaimedArmourerCarrier(int unitId, uint globalId, int playerId) =>
+            WeaponProductionRuntime.TryVerifyUnclaimedArmourerCarrier(unitId, globalId, playerId);
+
         /// <summary>Submit on Unity as the real local participant. A group request resolves own live workshops of that type at execution.</summary>
         public static NetworkSendResult RequestSelection(int buildingId, uint globalId, WeaponProductionOptionId optionId,
             bool allOfType = false) => WeaponProductionRuntime.RequestSelection(buildingId, globalId, optionId, allOfType);
