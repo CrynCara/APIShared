@@ -809,6 +809,120 @@ namespace APISharedTests
             Assert.AreSame(source, tile.tileImage);
         }
 
+        private sealed class GroundSource : IGroundOwnerSource
+        {
+            internal readonly Dictionary<(int x, int y), int> Buildings = new Dictionary<(int x, int y), int>();
+            public string PermanentFailure => null;
+            public bool TryBegin(out long worldId, out int width, out int height)
+            { worldId = 1; width = 400; height = 400; return true; }
+            public bool TryReadRows(long worldId, int firstRow, int endRow, Action<int, int, int> add)
+            {
+                foreach (var b in Buildings)
+                    if (b.Key.y >= firstRow && b.Key.y < endRow) add(b.Key.x, b.Key.y, b.Value);
+                return true;
+            }
+        }
+
+        private static GroundOwnerMap ScannedMap(int radius, params (int x, int y, int owner)[] buildings)
+        {
+            var source = new GroundSource();
+            foreach (var b in buildings) source.Buildings[(b.x, b.y)] = b.owner;
+            var sweep = new GroundOwnerSweep(source);
+            GroundOwnerMap map = sweep.Map(radius);
+            Assert.IsTrue(sweep.Step(400));
+            return map;
+        }
+
+        private static Sprite PaintGround(FakeWorld world, int x, int y, Sprite source)
+        {
+            var tile = TileAt(x, y);
+            tile.tileImage = source;
+            var entries = world.Tile.ForFile(8);
+            var paint = new TileGraphicPaint(tile, 8, 676, 0, entries, TileGraphicPass.VisibleTile);
+            world.Tile.Notify(entries, ref paint);
+            return tile.tileImage;
+        }
+
+        [TestMethod]
+        public void OwnerRadiusUsesThePreparedGroundMap()
+        {
+            var world = new FakeWorld { Tile = new PaintRegistry<TileGraphicPaint>("fixture", () => null) };
+            Sprite source = world.AddVanilla(8, 676), abbotArt = NewSprite();
+            world.Lords[2] = new LordIdentity("", "SK_ABBOT", 0, LordCulture.European, true);
+            world.Buildings[(100, 100)] = 2;
+            GroundOwnerMap map = ScannedMap(2, (100, 100, 2));
+            var requested = new List<int>();
+            current = world;
+            var service = new LordGraphicVariantService(world, world.Sources(), () => world.Frame,
+                (int radius, out GroundOwnerMap result, out string why) => { requested.Add(radius); result = map; why = ""; return true; });
+            Assert.IsTrue(service.TryRegister("a.mod", Package("ground", Ai("SK_ABBOT"), 2, (8, 676, abbotArt)), out string reason), reason);
+            CollectionAssert.AreEqual(new[] { 2 }, requested, "The package radius selects the shared map.");
+            Assert.AreSame(abbotArt, PaintGround(world, 102, 100, source), "Ground within the radius uses the owner's variant.");
+            Assert.AreSame(source, PaintGround(world, 103, 100, source), "Ground outside the radius stays vanilla.");
+            Assert.AreEqual(0, world.Warnings.Count(w => w.Contains("ownerRadius")));
+        }
+
+        [TestMethod]
+        public void GroundMapTieKeepsVanilla()
+        {
+            var world = new FakeWorld { Tile = new PaintRegistry<TileGraphicPaint>("fixture", () => null) };
+            Sprite source = world.AddVanilla(8, 676);
+            world.Lords[2] = new LordIdentity("", "SK_ABBOT", 0, LordCulture.European, true);
+            world.Lords[3] = new LordIdentity("", "SK_RAT", 0, LordCulture.European, true);
+            GroundOwnerMap map = ScannedMap(3, (100, 100, 2), (104, 100, 3));
+            current = world;
+            var service = new LordGraphicVariantService(world, world.Sources(), () => world.Frame,
+                (int radius, out GroundOwnerMap result, out string why) => { result = map; why = ""; return true; });
+            var both = new LordVariantSelector(aiLords: new[] { "SK_ABBOT", "SK_RAT" });
+            Assert.IsTrue(service.TryRegister("a.mod", Package("ground", both, 3, (8, 676, NewSprite())), out string reason), reason);
+            Assert.AreSame(source, PaintGround(world, 102, 100, source), "Equal distance to two lords leaves the ground vanilla.");
+            Assert.AreNotSame(source, PaintGround(world, 101, 100, source));
+        }
+
+        [TestMethod]
+        public void ResolveOwnerTakesPrecedenceOverOwnerRadius()
+        {
+            var world = new FakeWorld { Tile = new PaintRegistry<TileGraphicPaint>("fixture", () => null) };
+            Sprite source = world.AddVanilla(8, 676), abbotArt = NewSprite();
+            world.Lords[2] = new LordIdentity("", "SK_ABBOT", 0, LordCulture.European, true);
+            int requests = 0;
+            current = world;
+            var service = new LordGraphicVariantService(world, world.Sources(), () => world.Frame,
+                (int radius, out GroundOwnerMap result, out string why) => { requests++; result = null; why = "unused"; return false; });
+            var package = new LordVariantPackage("custom", Ai("SK_ABBOT"),
+                new Dictionary<(int, int), Sprite> { [(8, 676)] = abbotArt }, ownerRadius: 4,
+                resolveOwner: (x, y) => x == 150 ? 2 : 0);
+            Assert.IsTrue(service.TryRegister("a.mod", package, out string reason), reason);
+            Assert.AreEqual(0, requests, "A consumer lookup is used as supplied.");
+            Assert.AreSame(abbotArt, PaintGround(world, 150, 100, source));
+        }
+
+        [TestMethod]
+        public void UnavailableGroundMapWarnsAndKeepsGroundVanilla()
+        {
+            var world = new FakeWorld { Tile = new PaintRegistry<TileGraphicPaint>("fixture", () => null) };
+            Sprite source = world.AddVanilla(8, 676);
+            world.Lords[2] = new LordIdentity("", "SK_ABBOT", 0, LordCulture.European, true);
+            world.Buildings[(100, 100)] = 2;
+            var service = NewService(world);
+            Assert.IsTrue(service.TryRegister("a.mod", Package("ground", Ai("SK_ABBOT"), 2, (8, 676, NewSprite())), out string reason), reason);
+            Assert.AreEqual(1, world.Warnings.Count(w => w.Contains("a.mod/ground") && w.Contains("ownerRadius 2 unavailable")));
+            Assert.AreSame(source, PaintGround(world, 101, 100, source));
+        }
+
+        [TestMethod]
+        public void OwnerRadiusWithoutTileFilesStartsNoScan()
+        {
+            var world = new FakeWorld { Tile = new PaintRegistry<TileGraphicPaint>("fixture", () => null) };
+            world.AddVanilla(54, 47);
+            int requests = 0;
+            current = world;
+            var service = new LordGraphicVariantService(world, world.Sources(), () => world.Frame,
+                (int radius, out GroundOwnerMap result, out string why) => { requests++; result = null; why = ""; return false; });
+            service.TryRegister("a.mod", Package("walls", Ai("SK_ABBOT"), 3, (54, 47, NewSprite())), out _);
+            Assert.AreEqual(0, requests, "Only ground tiles read the map.");
+        }
+
         [TestMethod]
         public void TilePackageCanMatchStockpileWithoutLordIdentity()
         {

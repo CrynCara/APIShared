@@ -91,7 +91,7 @@ reject the package with a message.
 | `cultures` | array | `"European"` or `"NonEuropean"` (case-insensitive) |
 | `allAi` | bool | Applies to every AI player |
 | `includeHumans` | bool | Extends `allAi` and `cultures` to human players |
-| `ownerRadius` | integer 0 to 10 | Legacy PR metadata. Drawing performs no area search |
+| `ownerRadius` | integer 0 to 10 | Opt-in ground colouring: unoccupied ground within this many tiles of a building takes the nearest building owner, from the shared [ground owner map](#ground-owner-map). 0 or absent: ground stays vanilla |
 | `priority` | integer | Lower values are tried first within a selection stage, default 0 |
 | `replaceExtenderOverrides` | bool | Allows this package to replace confirmed Script Extender overrides, default false |
 | `description` | string | Free text for authors |
@@ -108,9 +108,12 @@ Rename the manifest to `package.json` and use these equivalent fields.
 | `alleSpieler` | `includeHumans` |
 | `beschreibung` | `description` |
 
-Migrate any previous PR package that used an ownership radius to a consumer-provided prepared
-ground assignment. Use the independent [world queries](MISSION_LIFECYCLE.md) outside paint
-and look up the prepared result via `resolveOwner` during paint.
+`ownerRadius` no longer searches while painting. It requests the shared
+[ground owner map](#ground-owner-map) for that radius, which APIShared prepares outside paint.
+A code package can instead supply its own prepared lookup through `resolveOwner`.
+Packages up to 0.84.0 read `ownerRadius` only as metadata; from this version a value above 0
+colours unoccupied ground near the owner's buildings. Remove the field or set it to 0 to keep
+vanilla ground.
 
 Packages built in code: the key of the `sprites` dictionary is now the actual slot in the GM
 file's sprite table (the index `spriteLoader.GetGMSprite` takes), not the number in the sprite
@@ -211,8 +214,40 @@ Within the same selector stage, priority, owner GUID and package name decide ord
 A code package's optional `resolveOwner` can return a prepared owner for unoccupied
 background tiles. The callback runs during paint. Compute area rules separately using
 world state and publish a lookup that can be read without waiting on the simulation.
+Without `resolveOwner`, a package with `ownerRadius` above 0 and ground or building tile
+images uses the shared [ground owner map](#ground-owner-map) of that radius.
 Building animations and wall fill-ins report current tilemap coordinates. The service
 converts these to game tiles for world reads.
+
+## Ground owner map
+
+`GroundOwnerMap.TryGet(radius, out map, out reason)` returns the process-wide map for a radius
+from 1 to 10. Call it on the Unity main thread, for example during plugin startup. `map.OwnerAt(x, y)`
+returns the prepared one-based owner of a game tile, or 0, from any thread and without reading the
+game; pass `map.OwnerAt` as `resolveOwner`, or use it for your own presentation.
+
+- A tile takes the owner of the nearest live building within the radius, measured as the larger
+  of the X and Y offsets. Buildings of different players at the same smallest distance leave
+  the tile at 0, as do tiles outside every radius. Free-standing walls are not buildings.
+- APIShared scans the building grid only while at least one map exists and a mission is loaded.
+  A scan starts at mission start, when a radius is first requested and after a building is
+  spawned, deleted, bulldozed or captured (Script Extender building events); otherwise no
+  work runs, and nothing runs in menus. One scan feeds every requested radius and reads 25
+  map rows per rendered frame; only the outline tiles of each player's buildings spread.
+  A completed scan replaces the table atomically; until then the previous table stays
+  readable. A world change during a scan restarts it on the next frame. Changes during a
+  scan queue one more scan, at least one second after the previous one.
+- If native world reads are unavailable for this game build, one warning is logged and
+  the maps stay empty.
+- Mission start and end clear the table at once, before the next frame (`IsReady` false,
+  `OwnerAt` 0). `Version` increases with every published or cleared table.
+- Ground that is already drawn keeps its image until the game repaints that tile. A building
+  change updates the table after one scan (a few dozen frames); the drawn ground follows at
+  the tile's next repaint.
+
+The variant service requests the map only for packages with `ownerRadius` above 0, no
+`resolveOwner` and at least one ground or building tile file. Packages without such a radius
+start no scan.
 
 ## Sprite index startup diagnostics
 

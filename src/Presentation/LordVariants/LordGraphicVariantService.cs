@@ -20,7 +20,14 @@ namespace APIShared.Presentation
         internal readonly HashSet<int> UnmaskedUnitFiles = new HashSet<int>();
         // False while the owner is switched off (LordGraphicVariants.TrySetActive); written under the registration lock.
         internal volatile bool Active = true;
-        internal LordVariantEntry(string owner, LordVariantPackage package) { Owner = owner; Package = package; }
+        // Prepared owner of unoccupied ground: the package's resolveOwner, else the shared map for its ownerRadius.
+        internal Func<int, int, int> AreaOwner;
+        internal LordVariantEntry(string owner, LordVariantPackage package)
+        {
+            Owner = owner;
+            Package = package;
+            AreaOwner = package.ResolveOwner;
+        }
         internal LordVariantSelector Selector => Package.Selector;
         internal string Label => Owner + "/" + Package.Name;
     }
@@ -47,6 +54,7 @@ namespace APIShared.Presentation
         private static readonly object InstanceGate = new object();
 
         private readonly ILordVariantWorld world;
+        private readonly GroundOwnerMapProvider groundMaps;
         private readonly LordIdentityReader identity;
         private readonly Func<int> now;
         private readonly bool live;
@@ -89,10 +97,12 @@ namespace APIShared.Presentation
             public int Image, RetryAt, Version, X, Y;
         }
 
-        internal LordGraphicVariantService(ILordVariantWorld world, LordIdentitySources sources = null, Func<int> now = null)
+        internal LordGraphicVariantService(ILordVariantWorld world, LordIdentitySources sources = null, Func<int> now = null,
+            GroundOwnerMapProvider groundMaps = null)
         {
             this.world = world ?? throw new ArgumentNullException(nameof(world));
             live = world is LordVariantGameWorld;
+            this.groundMaps = groundMaps ?? (live ? (GroundOwnerMapProvider)GroundOwnerMap.TryGet : NoGroundMaps);
             this.now = now ?? (() => Time.frameCount);
             identity = new LordIdentityReader(sources, message => WarnOnce("identity:" + message, message), this.now);
             units = new LordVariantUnitBindings(Sync);
@@ -116,7 +126,16 @@ namespace APIShared.Presentation
         // APISharedPlugin.Awake: logging only; nothing is registered or hooked here.
         internal static void Initialize(ManualLogSource logger) => log = logger;
 
+        internal static ManualLogSource Log => log;
+
         internal LordVariantUnitBindings Units => units;
+
+        private static bool NoGroundMaps(int radius, out GroundOwnerMap map, out string reason)
+        {
+            map = null;
+            reason = "No ground owner maps outside the game.";
+            return false;
+        }
 
         internal static long Key(int file, int image) => ((long)file << 32) | (uint)image;
         internal static int FileOf(long key) => (int)(key >> 32);
@@ -133,9 +152,6 @@ namespace APIShared.Presentation
                     if (existing.Owner == ownerGuid && existing.Package.Name == package.Name)
                     { reason = "This owner already registered a package named \"" + package.Name + "\"."; return false; }
                 LordVariantEntry entry = Index(ownerGuid, package);
-                if (package.OwnerRadius > 0)
-                    WarnOnce("legacy-radius:" + entry.Label, "[" + entry.Label +
-                        "] ownerRadius no longer searches while painting. Supply a prepared resolveOwner lookup for ground.");
                 if (entry.Files.Count == 0)
                 { reason = "Package \"" + package.Name + "\" has no usable sprites."; return false; }
                 if (!started)
@@ -150,6 +166,14 @@ namespace APIShared.Presentation
                 }
                 if (!InstallPaints(entry, out string failures))
                 { reason = "No paint site is available for package \"" + package.Name + "\": " + failures; return false; }
+                // ownerRadius asks for the shared ground owner map; only ground tiles use it, so packages without
+                // tile files start no scan. A code package's own resolveOwner takes precedence.
+                if (entry.AreaOwner == null && package.OwnerRadius > 0 && HasTileFiles(entry))
+                {
+                    if (groundMaps(package.OwnerRadius, out GroundOwnerMap map, out string why)) entry.AreaOwner = map.OwnerAt;
+                    else WarnOnce("ground-map:" + entry.Label, "[" + entry.Label + "] ownerRadius " + package.OwnerRadius +
+                        " unavailable, ground stays vanilla: " + why);
+                }
                 // The shared tile-pass edit is needed only for building and ground tiles, not for unit or animation files.
                 if (!tilePassEnabled && HasTileFiles(entry))
                 {
@@ -404,7 +428,7 @@ namespace APIShared.Presentation
             foreach (LordVariantEntry entry in packages)
             {
                 if (!entry.Active || (entry.Package.TileMatches == null &&
-                    (!mayResolveArea || entry.Package.ResolveOwner == null))) continue;
+                    (!mayResolveArea || entry.AreaOwner == null))) continue;
                 if (!TryVariant(entry, key, requireMask, extenderOverride, out Sprite sprite)) continue;
 
                 int rank;
@@ -417,7 +441,7 @@ namespace APIShared.Presentation
                     }
                     else
                     {
-                        int owner = entry.Package.ResolveOwner(gameX, gameY);
+                        int owner = entry.AreaOwner(gameX, gameY);
                         if (!identity.TryGet(owner, out LordIdentity who)) continue;
                         rank = LordVariantSelection.Rank(entry.Selector, who);
                     }

@@ -3432,6 +3432,13 @@ APIShared.Presentation.ChevronPaint | public bool TryReplace(UnityEngine.Sprite 
 APIShared.Presentation.ChevronPaint | public int File { get; }
 APIShared.Presentation.ChevronPaint | public int Image { get; }
 APIShared.Presentation.ChevronPaint | public string ClaimedBy { get; }
+APIShared.Presentation.GroundOwnerMap | public sealed class APIShared.Presentation.GroundOwnerMap
+APIShared.Presentation.GroundOwnerMap | public bool IsReady { get; }
+APIShared.Presentation.GroundOwnerMap | public const int MaxRadius = 10
+APIShared.Presentation.GroundOwnerMap | public int OwnerAt(int x, int y)
+APIShared.Presentation.GroundOwnerMap | public int Radius { get; }
+APIShared.Presentation.GroundOwnerMap | public long Version { get; }
+APIShared.Presentation.GroundOwnerMap | public static bool TryGet(int radius, out APIShared.Presentation.GroundOwnerMap map, out string reason)
 APIShared.Presentation.ITroopActionButtonRegistration | public interface APIShared.Presentation.ITroopActionButtonRegistration
 APIShared.Presentation.ITroopActionButtonRegistration | public void RequestButtonRefresh()
 APIShared.Presentation.ITroopActionButtonRegistration | public void SetEnabled(bool enabled)
