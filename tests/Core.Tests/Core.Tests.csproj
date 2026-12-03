@@ -22,6 +22,9 @@
     <Compile Include="../../src/Economy/Storage/NativeStoragePrivateArmoryOccupancy.cs" Link="Production/NativeStoragePrivateArmoryOccupancy.cs" />
     <Compile Include="../../src/Economy/Storage/NativeStorageBatch.cs" Link="Production/NativeStorageBatch.cs" />
     <Compile Include="../../src/Economy/Storage/NativeStorageState.Batch.cs" Link="Production/NativeStorageState.Batch.cs" />
+    <Compile Include="../../src/Economy/Storage/NativeStorageStockpile.cs" Link="Production/NativeStorageStockpile.cs" />
+    <Compile Include="../../src/Economy/Storage/NativeStorageState.Stockpile.cs" Link="Production/NativeStorageState.Stockpile.cs" />
+    <Compile Include="../../src/Economy/Storage/NativeStorageState.StockpileReconcile.cs" Link="Production/NativeStorageState.StockpileReconcile.cs" />
   </ItemGroup>
   <ItemGroup>
     <Compile Include="../../src/Modifiers/*.cs" Link="Production/Modifiers/%(Filename)%(Extension)" />

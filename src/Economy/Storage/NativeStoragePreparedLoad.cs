@@ -38,7 +38,7 @@ namespace APIShared.Economy
                 {
                     var empty = new NativeStorageState();
                     foreach (var entry in definitions)
-                        if (!empty.TryRegister(entry.Good, entry.Kind, out string error)) throw new InvalidDataException(error);
+                        if (!empty.TryRegisterDefinition(entry, out string error)) throw new InvalidDataException(error);
                     MayContainCargo = false; State = empty; return;
                 }
                 // A readable schema-1 stores header proves this pair has no cargo tail even if

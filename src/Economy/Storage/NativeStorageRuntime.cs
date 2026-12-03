@@ -325,7 +325,7 @@ namespace APIShared.Economy
         {
             var empty = new NativeStorageState();
             foreach (var entry in definitions)
-                if (!empty.TryRegister(entry.Good, entry.Kind, out string error)) throw new InvalidDataException(error);
+                if (!empty.TryRegisterDefinition(entry, out string error)) throw new InvalidDataException(error);
             return empty;
         }
 

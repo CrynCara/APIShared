@@ -6,13 +6,19 @@ using APIShared.Goods;
 namespace APIShared.Economy
 {
     // Pure values shared with the engine adapter. They carry no native pointer or game enum.
-    internal enum StoragePool { Armory = 1, Granary = 2 }
+    // Stockpile (3) is a whole-sector claim kind with a per-good stack size. It is never a
+    // pooled kind: ValidKind and every pooled exchange, batch, cargo, import and retirement
+    // path keep refusing it. Only the separate stockpile methods accept it.
+    internal enum StoragePool { Armory = 1, Granary = 2, Stockpile = 3 }
 
     internal readonly struct NativeStorageGoodRegistration
     {
         internal readonly CustomGoodId Good;
         internal readonly StoragePool Kind;
-        internal NativeStorageGoodRegistration(CustomGoodId good, StoragePool kind) { Good = good; Kind = kind; }
+        // Units per claimed 2x2 goods-yard sector; zero for pooled kinds.
+        internal readonly int StackSize;
+        internal NativeStorageGoodRegistration(CustomGoodId good, StoragePool kind) { Good = good; Kind = kind; StackSize = 0; }
+        internal NativeStorageGoodRegistration(CustomGoodId good, StoragePool kind, int stackSize) { Good = good; Kind = kind; StackSize = stackSize; }
     }
 
     internal readonly struct NativeStorageProbe
@@ -57,7 +63,7 @@ namespace APIShared.Economy
             var result = new NativeStorageGoodRegistration[count];
             int index = 0;
             foreach (var entry in catalog)
-                if (!activeOnly || entry.Value.Active) result[index++] = new NativeStorageGoodRegistration(entry.Key, entry.Value.Kind);
+                if (!activeOnly || entry.Value.Active) result[index++] = new NativeStorageGoodRegistration(entry.Key, entry.Value.Kind, entry.Value.StackSize);
             return result;
         }
 
@@ -76,15 +82,22 @@ namespace APIShared.Economy
 
         internal bool TryRegister(CustomGoodId good, StoragePool kind, out string reason)
         {
-            if (activePlan != null || activeCargoPlan != null) { reason = "An exchange is prepared."; return false; }
+            if (HasPreparedPublication) { reason = "An exchange is prepared."; return false; }
             if (!ValidKind(kind) || !ValidGood(good)) { reason = "Invalid storage good or pool."; return false; }
             if (catalog.TryGetValue(good, out CatalogEntry prior))
             {
                 if (prior.Kind != kind) { reason = "The storage pool for this good changed."; return false; }
-                catalog[good] = new CatalogEntry(kind, true); reason = string.Empty; return true;
+                catalog[good] = new CatalogEntry(kind, true, 0); reason = string.Empty; return true;
             }
             return TryAddCatalogGood(good, kind, true, out reason);
         }
+
+        // Saved and current definitions pass through one dispatcher so restore, reconciliation
+        // clones and empty-world preparation register stockpile goods with their stack size.
+        internal bool TryRegisterDefinition(NativeStorageGoodRegistration definition, out string reason) =>
+            definition.Kind == StoragePool.Stockpile
+                ? TryRegisterStockpile(definition.Good, definition.StackSize, out reason)
+                : TryRegister(definition.Good, definition.Kind, out reason);
 
         // A freshly created protected world can checkpoint an exact retired identity
         // with zero stock. A dormant identity confers no active exchange or cargo handle.
@@ -101,11 +114,11 @@ namespace APIShared.Economy
             return TryAddCatalogGood(good, StoragePool.Armory, false, out reason);
         }
 
-        private bool TryAddCatalogGood(CustomGoodId good, StoragePool kind, bool active, out string reason)
+        private bool TryAddCatalogGood(CustomGoodId good, StoragePool kind, bool active, out string reason, int stackSize = 0)
         {
             if (catalog.Count >= MaximumGoods) { reason = "The storage-good catalog is full."; return false; }
             if (!ledger.ForOwner(good.OwnerGuid).TryRegister(good.LocalId, int.MaxValue, out _, out reason)) return false;
-            catalog.Add(good, new CatalogEntry(kind, active)); reason = string.Empty; return true;
+            catalog.Add(good, new CatalogEntry(kind, active, stackSize)); reason = string.Empty; return true;
         }
 
         internal long GetLastSequence(string owner) => ledger.ForOwner(owner).LastAcceptedSequence;
@@ -175,7 +188,7 @@ namespace APIShared.Economy
             NativeStoragePrivateArmoryOccupancy privateOccupancy = null)
         {
             prepared = null; reason = string.Empty;
-            if (activePlan != null || activeCargoPlan != null) return Reject(GoodsTransactionStatus.InvalidRequest, "An exchange is already prepared.", out reason);
+            if (HasPreparedPublication) return Reject(GoodsTransactionStatus.InvalidRequest, "An exchange is already prepared.", out reason);
             if (!catalog.TryGetValue(good, out CatalogEntry registration) || !registration.Active)
                 return Reject(GoodsTransactionStatus.UnknownGood, "This storage good is not currently registered.", out reason);
             if (quantityDelta == 0)
@@ -290,7 +303,8 @@ namespace APIShared.Economy
         {
             internal readonly StoragePool Kind;
             internal readonly bool Active;
-            internal CatalogEntry(StoragePool kind, bool active) { Kind = kind; Active = active; }
+            internal readonly int StackSize;
+            internal CatalogEntry(StoragePool kind, bool active, int stackSize = 0) { Kind = kind; Active = active; StackSize = stackSize; }
         }
         internal readonly struct Row
         {
