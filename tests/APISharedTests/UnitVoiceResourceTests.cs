@@ -27,6 +27,83 @@ namespace APISharedTests
         }
 
         [TestMethod]
+        public void OwnedPcm16CopiesExactSamplesBeforeDeferredCompletion()
+        {
+            var store = new UnitVoiceResourceStore(); var queue = new Queue<Action>(); int completed = 0;
+            // Three stereo frames: minimum, negative-one, zero, positive-one, maximum, zero.
+            byte[] bytes = { 0, 128, 255, 255, 0, 0, 1, 0, 255, 127, 0, 0 };
+            Assert.IsTrue(store.TryPreparePcm16("third.party", "memory", bytes, 2, 44100, 0.75f,
+                queue.Enqueue, handle => { completed++; Assert.IsTrue(handle.IsReady); }, out var value, out var reason), reason);
+            Assert.AreEqual(UnitVoiceResourceState.Pending, value.State); Assert.IsFalse(value.IsReady);
+            Assert.AreEqual(0, completed); Assert.AreEqual(1, queue.Count); Assert.IsFalse(value.MapScoped);
+            Array.Clear(bytes, 0, bytes.Length); // Ownership transferred to converted samples before this return.
+            queue.Dequeue()();
+            Assert.AreEqual(1, completed); Assert.IsTrue(value.IsReady); Assert.AreEqual(0.75f, value.BaseVolume);
+            Assert.AreEqual(3, value.SamplesPerChannel); Assert.AreEqual(2, value.Channels); Assert.AreEqual(44100, value.Frequency);
+            Assert.AreEqual(24L, value.DecodedByteCount);
+            float[] expected = { -1f, -1f / 32768f, 0f, 1f / 32768f, 32767f / 32768f, 0f };
+            CollectionAssert.AreEqual(expected, value.ReadSamples().CopySamples());
+            float[] alias = value.ReadSamples().CopySamples(); alias[0] = 0f;
+            CollectionAssert.AreEqual(expected, value.ReadSamples().CopySamples());
+            store.InvalidateMapResources(); Assert.IsTrue(value.IsReady, "Owned PCM is process-scoped.");
+        }
+
+        [TestMethod]
+        public void Pcm16RefusesInvalidShapeRateAndGainWithoutRegisteringOrQueueing()
+        {
+            var store = new UnitVoiceResourceStore(); int queued = 0;
+            foreach (var input in new[] {
+                (Bytes: (byte[])null, Channels: 1, Frequency: 44100),
+                (Bytes: Array.Empty<byte>(), Channels: 1, Frequency: 44100),
+                (Bytes: new byte[1], Channels: 1, Frequency: 44100),
+                (Bytes: new byte[2], Channels: 2, Frequency: 44100),
+                (Bytes: new byte[4], Channels: 0, Frequency: 44100),
+                (Bytes: new byte[6], Channels: 3, Frequency: 44100),
+                (Bytes: new byte[2], Channels: 1, Frequency: 0),
+                (Bytes: new byte[2], Channels: 1, Frequency: -1),
+                (Bytes: new byte[2], Channels: 1, Frequency: 48000) })
+            {
+                Assert.IsFalse(store.TryPreparePcm16("owner", "invalid", input.Bytes, input.Channels, input.Frequency,
+                    1f, action => { queued++; }, null, out var handle, out var reason));
+                Assert.IsNull(handle); Assert.IsFalse(string.IsNullOrEmpty(reason));
+            }
+            foreach (float gain in new[] { -1f, float.NaN, float.PositiveInfinity })
+                Assert.IsFalse(store.TryPreparePcm16("owner", "invalid", new byte[2], 1, 44100,
+                    gain, action => { queued++; }, null, out _, out _));
+            Assert.AreEqual(0, queued);
+            Assert.IsTrue(store.TryPreparePcm16("owner", "invalid", new byte[2], 1, 44100,
+                1f, action => action(), null, out var valid, out var validReason), validReason);
+            Assert.IsTrue(valid.IsReady, "Refused inputs must not reserve the owner/ID.");
+        }
+
+        [TestMethod]
+        public void Pcm16SharesFileResourceDuplicatesAndCanRetryAfterQueueFailure()
+        {
+            var store = new UnitVoiceResourceStore(); var queue = new Queue<Action>(); byte[] bytes = { 0, 0 };
+            Assert.IsTrue(store.TryPreparePcm16("owner", "shared", bytes, 1, 44100, 1f,
+                queue.Enqueue, null, out var pending, out _));
+            Assert.IsFalse(store.TryPrepare("owner", "shared", "voice.wav", false, 1f,
+                () => throw new Exception("duplicate must not decode"), queue.Enqueue, null, out _, out _));
+            Assert.IsFalse(store.TryPreparePcm16("owner", "shared", bytes, 1, 44100, 1f,
+                queue.Enqueue, null, out _, out _));
+            Assert.AreEqual(1, queue.Count); queue.Dequeue()(); Assert.IsTrue(pending.IsReady);
+            Assert.IsTrue(store.TryPrepare("owner", "file-first", "voice.wav", false, 1f,
+                Samples, action => action(), null, out var indexed, out _));
+            Assert.IsFalse(store.TryPreparePcm16("owner", "file-first", bytes, 1, 44100, 1f,
+                queue.Enqueue, null, out _, out _));
+            Assert.IsTrue(indexed.IsReady);
+            Assert.IsFalse(store.TryPreparePcm16("owner", "retry", bytes, 1, 44100, 1f,
+                action => throw new InvalidOperationException("queue unavailable"), null, out var failed, out var reason));
+            Assert.IsNull(failed); StringAssert.Contains(reason, "queue unavailable");
+            Assert.IsTrue(store.TryPreparePcm16("owner", "retry", bytes, 1, 44100, 1f,
+                queue.Enqueue, handle => throw new InvalidOperationException("completion"), out var retried, out reason), reason);
+            queue.Dequeue()(); Assert.IsTrue(retried.IsReady); Assert.AreEqual(1L, store.CallbackFailures);
+            Assert.IsTrue(store.TryPreparePcm16("other.owner", "shared", bytes, 1, 44100, 1f,
+                action => action(), null, out var other, out _));
+            Assert.IsTrue(other.IsReady, "Another owner's resource remains independent.");
+        }
+
+        [TestMethod]
         public void MapBoundaryInvalidatesPendingAndReadyHandlesWithoutRetargetingThem()
         {
             var store = new UnitVoiceResourceStore(); var queue = new Queue<Action>(); int decoded = 0;

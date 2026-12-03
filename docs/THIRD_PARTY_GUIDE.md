@@ -2306,7 +2306,9 @@ acting unit's game ID and GlobalId, the killed victim for melee kill cues, and
 
 Use the separate `APIShared.Audio.UnitVoiceEvents` for troop/civilian voices,
 recruitment and special actions. Register on any thread, retain the process-owned
-handle and prepare private mod/map resources outside callbacks. Pre/Post run on
+handle and prepare private mod/map resources outside callbacks. Owned audio
+decoders can instead prepare process-scoped PCM16 memory without a resource index;
+see the guide for the synchronous copy and deferred completion contract. Pre/Post run on
 Unity. Source/player/bank/situation selections filter each registration; request
 gain remains separate from game speech-volume controls. Inspect availability
 and nullable source evidence before applying a policy. See the authoritative

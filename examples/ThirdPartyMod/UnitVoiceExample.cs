@@ -6,9 +6,9 @@ namespace ThirdPartyMod
     // This example is compiled, not automatically registered by the example plugin.
     internal static class UnitVoiceExample
     {
-        internal enum Replacement { Original, Vanilla, ModResource, MapResource }
+        internal enum Replacement { Original, Vanilla, ModResource, MapResource, OwnedPcm16 }
         private static UnitVoiceRegistration registration;
-        private static UnitVoiceResourceHandle modVoice, mapVoice;
+        private static UnitVoiceResourceHandle modVoice, mapVoice, memoryVoice;
         private static UnitVoiceCue vanillaVoice;
         private static int replacement;
 
@@ -24,6 +24,13 @@ namespace ThirdPartyMod
         internal static bool PrepareCurrentMapVoice(string ownerGuid, out string reason) =>
             UnitVoiceResources.TryPrepareMapResource(ownerGuid, "map-selection-voice", "Voices/map-selection.ogg",
                 value => mapVoice = value, out mapVoice, out reason, baseVolume: 0.8f);
+
+        // Supply decoded PCM16LE at 44100 Hz from this mod's own container, outside voice callbacks.
+        // Keep bytes stable during this synchronous copy; they may be reused immediately after return.
+        // Completion remains deferred on Unity and no Extender resource index is required.
+        internal static bool PrepareOwnedPcm16Voice(string ownerGuid, byte[] bytes, int channels, out string reason) =>
+            UnitVoiceResources.TryPreparePcm16Resource(ownerGuid, "memory-selection-voice", bytes, channels, 44100,
+                value => memoryVoice = value, out memoryVoice, out reason);
 
         // Any thread, including before runtime readiness. The game invokes Pre/Post only on Unity.
         // ownerGuid must be the calling mod's own stable GUID; no dependency on another consumer is implied.
@@ -48,6 +55,7 @@ namespace ThirdPartyMod
                 case Replacement.Vanilla: args.TryReplaceVanillaCue(vanillaVoice); break;
                 case Replacement.ModResource: args.TryReplaceResource(modVoice); break;
                 case Replacement.MapResource: args.TryReplaceResource(mapVoice); break;
+                case Replacement.OwnedPcm16: args.TryReplaceResource(memoryVoice); break;
             }
             // A not-ready resource leaves the current choice unchanged. Never prepare/decode inside Pre/Post.
         }
