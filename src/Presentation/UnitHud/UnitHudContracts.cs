@@ -346,7 +346,8 @@ namespace APIShared
     {
         /// <summary>Registers one process-lifetime custom category.</summary>
         bool TryRegisterCategory(UnitHudCategoryDefinition definition, UnitHudCategoryMatcher matcher, out NativeCapabilityDiagnostic diagnostic);
-        /// <summary>Registers one process-lifetime interaction observer.</summary>
+        /// <summary>Registers one process-lifetime interaction observer. A troop selection category click
+        /// requires a complete live selection and at least one current member of the clicked category.</summary>
         bool TryRegisterInteraction(string registrationId, UnitHudInteractionHandler handler, out NativeCapabilityDiagnostic diagnostic);
         /// <summary>Registers one deterministic post-Vanilla image override.</summary>
         bool TryRegisterImageOverride(UnitHudImageOverrideDefinition definition, UnitHudImageOverrideResolver resolver, out NativeCapabilityDiagnostic diagnostic);

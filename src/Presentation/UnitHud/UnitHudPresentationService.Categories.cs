@@ -173,17 +173,20 @@ namespace APIShared
             else return;
             CategoryRegistration category = GetCategory(key);
             if (category == null) return;
-            List<UnitHudUnitSnapshot> matches = CaptureSelectedUnits().Where(x => ReferenceEquals(Classify(x, UnitHudSurface.TroopSelection), category)).ToList();
+            args.Handled = true;
+            if (!TryCaptureSelectedUnits(out List<UnitHudUnitSnapshot> selected)) return;
+            List<UnitHudUnitSnapshot> matches = selected
+                .Where(x => ReferenceEquals(Classify(x, UnitHudSurface.TroopSelection), category)).ToList();
+            if (matches.Count == 0) return;
             UnitHudCategorySnapshot snapshot = Snapshot(category, matches);
             if (mouse == UnitHudMouseButton.Left)
                 SetSelection(matches.Select(x => x.GameId));
             else if (mouse == UnitHudMouseButton.Right)
             {
                 var ids = new HashSet<int>(matches.Select(x => x.GameId));
-                SetSelection(CaptureSelectedUnits().Where(x => !ids.Contains(x.GameId)).Select(x => x.GameId));
+                SetSelection(selected.Where(x => !ids.Contains(x.GameId)).Select(x => x.GameId));
             }
             NotifyInteraction(new UnitHudInteractionContext(mouse, snapshot));
-            args.Handled = true;
         }
 
         // Runs after Vanilla's control-group populate every frame while the panel is open, over

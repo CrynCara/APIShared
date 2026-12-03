@@ -20,12 +20,6 @@ namespace APIShared
 {
     internal sealed unsafe partial class UnitHudPresentationService
     {
-        private List<UnitHudUnitSnapshot> CaptureSelectedUnits()
-        {
-            TryCaptureSelectedUnits(out List<UnitHudUnitSnapshot> result);
-            return result;
-        }
-
         private static bool TryCaptureSelectedUnits(out List<UnitHudUnitSnapshot> result)
         {
             result = new List<UnitHudUnitSnapshot>();
