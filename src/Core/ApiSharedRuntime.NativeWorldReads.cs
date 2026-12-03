@@ -54,7 +54,11 @@ namespace APIShared
                 }
                 diagnostic = nativeWorldReadDiagnostic;
                 if (nativeWorldReadReader == null) return false;
-                client = new NativeWorldReadClient(nativeWorldReadReader);
+                client = new NativeWorldReadClient(nativeWorldReadReader)
+                {
+                    WallCornerLayoutAvailable = string.Equals(binaryHash, WorldWallCornerQueries.AuditedHash,
+                        StringComparison.OrdinalIgnoreCase)
+                };
                 return true;
             }
         }

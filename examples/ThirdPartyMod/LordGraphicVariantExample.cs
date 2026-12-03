@@ -1,5 +1,8 @@
 using System;
 using System.IO;
+using System.Collections.Generic;
+using SHCDESE.Interop;
+using UnityEngine;
 using APIShared.Presentation;
 
 namespace ThirdPartyMod
@@ -10,6 +13,19 @@ namespace ThirdPartyMod
     // A refused registration leaves the vanilla graphics alone and returns a diagnostic.
     internal static class LordGraphicVariantExample
     {
+        // A consumer can register both packages with its own atlas sprites and the same broker.
+        internal static bool TryRegisterWallAndStockpile(string ownerGuid,
+            IReadOnlyDictionary<(int file, int image), Sprite> wallSprites,
+            IReadOnlyDictionary<(int file, int image), Sprite> stockpileSprites, out string reason)
+        {
+            var abbotWalls = new LordVariantPackage("abbot-walls",
+                new LordVariantSelector(aiLords: new[] { "SK_ABBOT" }), wallSprites);
+            var allStockpiles = LordVariantPackage.CreateForTiles("stockpiles",
+                tile => tile.BuildingType == eStructs.STRUCT_GOODS_YARD, stockpileSprites);
+            return LordGraphicVariants.TryRegister(ownerGuid, abbotWalls, out reason) &&
+                LordGraphicVariants.TryRegister(ownerGuid, allStockpiles, out reason);
+        }
+
         internal static void Register(string ownerGuid, string pluginFolder, Action<string> logger)
         {
             // Each subfolder of this folder that holds a package.json is one package.

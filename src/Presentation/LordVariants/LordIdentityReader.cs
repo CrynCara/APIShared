@@ -54,6 +54,12 @@ namespace APIShared.Presentation
 
         public bool TryGet(int playerId, out LordIdentity who)
         {
+            if (playerId <= 0 || playerId > GamePlayerManagerAPI.MAX_PLAYERS)
+            {
+                who = default;
+                return false;
+            }
+
             int frame = now();
             lock (gate)
             {

@@ -15,9 +15,9 @@ namespace APIShared.Presentation
         internal readonly Dictionary<long, Sprite> Sprites = new Dictionary<long, Sprite>();
         internal readonly HashSet<int> Files = new HashSet<int>();
         // Unit files this package has sprites for but no mask; checked before any warning is formatted (main thread).
-        internal readonly HashSet<int> UnmaskedUnitFiles = new HashSet<int>();
         // Unit materials per file, built on first use on the main thread; a null value records a failure.
         internal readonly Dictionary<int, Material[]> Materials = new Dictionary<int, Material[]>();
+        internal readonly HashSet<int> UnmaskedUnitFiles = new HashSet<int>();
         // False while the owner is switched off (LordGraphicVariants.TrySetActive); written under the registration lock.
         internal volatile bool Active = true;
         internal LordVariantEntry(string owner, LordVariantPackage package) { Owner = owner; Package = package; }
@@ -49,7 +49,6 @@ namespace APIShared.Presentation
         private readonly ILordVariantWorld world;
         private readonly LordIdentityReader identity;
         private readonly Func<int> now;
-        private readonly Func<int, int, int> buildingOwnerAt;
         private readonly bool live;
         private IUiFrameWorkRegistration refreshWork;
         private bool spriteIndexReady;
@@ -66,8 +65,6 @@ namespace APIShared.Presentation
         private volatile LordVariantEntry[] packages = NoPackages;
         private volatile int packagesVersion;
         private int generation;
-        // Largest owner radius of the active packages: how far the ring search looks at most.
-        private volatile int searchRadius;
 
         // Main-thread paint state.
         private int seenGeneration, seenVersion;
@@ -98,7 +95,6 @@ namespace APIShared.Presentation
             live = world is LordVariantGameWorld;
             this.now = now ?? (() => Time.frameCount);
             identity = new LordIdentityReader(sources, message => WarnOnce("identity:" + message, message), this.now);
-            buildingOwnerAt = world.BuildingOwnerAt;
             units = new LordVariantUnitBindings(Sync);
         }
 
@@ -122,9 +118,6 @@ namespace APIShared.Presentation
 
         internal LordVariantUnitBindings Units => units;
 
-        /// <summary>How far the ring search looks at most: the largest owner radius of the active packages.</summary>
-        internal int SearchRadius => searchRadius;
-
         internal static long Key(int file, int image) => ((long)file << 32) | (uint)image;
         internal static int FileOf(long key) => (int)(key >> 32);
         private static long LayerId(PaintLayer layer, int objectId) => ((long)layer << 32) | (uint)objectId;
@@ -140,6 +133,9 @@ namespace APIShared.Presentation
                     if (existing.Owner == ownerGuid && existing.Package.Name == package.Name)
                     { reason = "This owner already registered a package named \"" + package.Name + "\"."; return false; }
                 LordVariantEntry entry = Index(ownerGuid, package);
+                if (package.OwnerRadius > 0)
+                    WarnOnce("legacy-radius:" + entry.Label, "[" + entry.Label +
+                        "] ownerRadius no longer searches while painting. Supply a prepared resolveOwner lookup for ground.");
                 if (entry.Files.Count == 0)
                 { reason = "Package \"" + package.Name + "\" has no usable sprites."; return false; }
                 if (!started)
@@ -214,13 +210,10 @@ namespace APIShared.Presentation
         private void RefreshActivation()
         {
             activePackages = false;
-            searchRadius = 0;
             foreach (LordVariantEntry entry in packages)
             {
                 if (!entry.Active) continue;
                 activePackages = true;
-                if (entry.Package.ResolveOwner == null && entry.Package.OwnerRadius > searchRadius)
-                    searchRadius = entry.Package.OwnerRadius;
             }
         }
 
@@ -359,8 +352,8 @@ namespace APIShared.Presentation
                                 if (!entry.Files.Contains(pair.Key.file)) continue;
                                 if (world.TryResolveSpriteSlot(pair.Key.file, pair.Key.frame, out int slot))
                                     entry.Sprites[Key(pair.Key.file, slot)] = pair.Value;
-                                else WarnOnce("atlas-frame:" + entry.Label + ":" + pair.Key.frame,
-                                    "[" + entry.Label + "] unresolved atlas frame: " + pair.Key.frame);
+                                else WarnOnce("atlas-frame:" + entry.Label + ":" + pair.Key.file,
+                                    "[" + entry.Label + "] unresolved atlas frames for GM " + pair.Key.file + " (first: " + pair.Key.frame + ").");
                             }
                         foreach (long key in entry.Sprites.Keys) wantedFrames.Add(key);
                     }
@@ -385,40 +378,91 @@ namespace APIShared.Presentation
             return wantedFrames.Contains(key);
         }
 
-        private Sprite PickAt(int gameX, int gameY, long key, bool extenderOverride, out LordVariantEntry chosen)
+        private bool HasActiveTileVariant(long key, bool extenderOverride, bool corner, bool requireMask = false)
         {
-            int owner = world.BuildingOwnerAt(gameX, gameY);
-            if (owner > 0) return Pick(owner, key, false, extenderOverride, out chosen);
+            foreach (LordVariantEntry entry in packages)
+                if (entry.Active && (!corner || entry.Package.TileMatches == null) &&
+                    TryVariant(entry, key, requireMask, extenderOverride, out _)) return true;
+            return false;
+        }
 
+        private Sprite PickAt(int gameX, int gameY, long key, bool extenderOverride, bool allowAreaOwner,
+            out LordVariantEntry chosen, bool requireMask = false)
+        {
             chosen = null;
+            if (!HasActiveTileVariant(key, extenderOverride, corner: false, requireMask: requireMask) ||
+                !world.TryReadTile(gameX, gameY, out WorldTileInfo tile)) return null;
+
+            Sprite direct = Pick(tile.OwnerPlayerId, key, requireMask, extenderOverride, out chosen);
+            if (!ReferenceEquals(direct, null)) return direct;
+
             Sprite result = null;
             int bestRank = int.MaxValue;
-            int nearOwner = 0, ring = 0;
-            bool searched = false;
+            bool mayResolveArea = allowAreaOwner && tile.OwnerPlayerId <= 0 && tile.RegisteredBuildingId == 0 &&
+                (tile.Flags & (SHCDESE.Interop.Enums.TilePropertyFlag.IsWall | SHCDESE.Interop.Enums.TilePropertyFlag.IsBuilding |
+                    SHCDESE.Interop.Enums.TilePropertyFlag.GoodsyardRelated)) == 0;
             foreach (LordVariantEntry entry in packages)
             {
-                if (!entry.Active || !TryVariant(entry, key, false, extenderOverride, out Sprite sprite)) continue;
-                if (entry.Package.ResolveOwner != null)
+                if (!entry.Active || (entry.Package.TileMatches == null &&
+                    (!mayResolveArea || entry.Package.ResolveOwner == null))) continue;
+                if (!TryVariant(entry, key, requireMask, extenderOverride, out Sprite sprite)) continue;
+
+                int rank;
+                try
                 {
-                    try { owner = entry.Package.ResolveOwner(gameX, gameY); }
-                    catch (Exception error)
+                    if (entry.Package.TileMatches != null)
                     {
-                        WarnOnce("resolver:" + entry.Label, "[" + entry.Label + "] owner resolver failed: " + error.Message);
-                        continue;
+                        if (!entry.Package.TileMatches(tile)) continue;
+                        rank = 5;
+                    }
+                    else
+                    {
+                        int owner = entry.Package.ResolveOwner(gameX, gameY);
+                        if (!identity.TryGet(owner, out LordIdentity who)) continue;
+                        rank = LordVariantSelection.Rank(entry.Selector, who);
                     }
                 }
-                else
+                catch (Exception error)
                 {
-                    if (entry.Package.OwnerRadius == 0) continue;
-                    if (!searched)
-                    {
-                        nearOwner = LordOwnerSearch.Nearest(gameX, gameY, searchRadius, buildingOwnerAt, out ring);
-                        searched = true;
-                    }
-                    if (ring > entry.Package.OwnerRadius) continue;
-                    owner = nearOwner;
+                    WarnOnce("tile-selector:" + entry.Label, "[" + entry.Label + "] tile selector failed: " + error.Message);
+                    continue;
                 }
-                if (owner <= 0 || owner > 8 || !identity.TryGet(owner, out LordIdentity who)) continue;
+                if (rank >= bestRank) continue;
+                bestRank = rank;
+                chosen = entry;
+                result = sprite;
+                if (rank == 0) break;
+            }
+            return result;
+        }
+
+        private Sprite PickWallCorner(int x, int y, int frame, int quarterTurns, long key, bool extenderOverride,
+            out LordVariantEntry chosen)
+        {
+            chosen = null;
+            if (!HasActiveTileVariant(key, extenderOverride, corner: true) ||
+                !world.TryReadWallCorner(x, y, out WorldWallCorner corner) || !corner.MatchesFrame(frame, quarterTurns))
+                return null;
+
+            int defaultOwner = corner.First.OwnerPlayerId == corner.Second.OwnerPlayerId ? corner.First.OwnerPlayerId : 0;
+            int bestRank = int.MaxValue;
+            Sprite result = null;
+            foreach (LordVariantEntry entry in packages)
+            {
+                if (!entry.Active || entry.Package.TileMatches != null ||
+                    !TryVariant(entry, key, false, extenderOverride, out Sprite sprite)) continue;
+
+                int owner = defaultOwner;
+                try
+                {
+                    if (entry.Package.WallCornerOwner != null) owner = entry.Package.WallCornerOwner(corner);
+                }
+                catch (Exception error)
+                {
+                    WarnOnce("corner-selector:" + entry.Label, "[" + entry.Label + "] wall corner selector failed: " + error.Message);
+                    continue;
+                }
+                if (!identity.TryGet(owner, out LordIdentity who)) continue;
                 int rank = LordVariantSelection.Rank(entry.Selector, who);
                 if (rank >= bestRank) continue;
                 bestRank = rank;
@@ -429,23 +473,25 @@ namespace APIShared.Presentation
             return result;
         }
 
-        private Sprite Pick(int owner, long key, bool unit, bool extenderOverride, out LordVariantEntry chosen)
+        private Sprite Pick(int owner, long key, bool requireMask, bool extenderOverride, out LordVariantEntry chosen,
+            bool warnIfUnmasked = false)
         {
             chosen = null;
-            if (owner <= 0 || !identity.TryGet(owner, out LordIdentity who)) return null;
+            if (!identity.TryGet(owner, out LordIdentity who)) return null;
             foreach (LordVariantEntry entry in OrderFor(owner, who).Order)
-                if (TryVariant(entry, key, unit, extenderOverride, out Sprite sprite))
+                if (TryVariant(entry, key, requireMask, extenderOverride, out Sprite sprite, warnIfUnmasked))
                 { chosen = entry; return sprite; }
             return null;
         }
 
-        private bool TryVariant(LordVariantEntry entry, long key, bool unit, bool extenderOverride, out Sprite sprite)
+        private bool TryVariant(LordVariantEntry entry, long key, bool requireMask, bool extenderOverride, out Sprite sprite,
+            bool warnIfUnmasked = false)
         {
             sprite = null;
             if (extenderOverride && !entry.Package.ReplaceExtenderOverrides) return false;
             if (!entry.Sprites.TryGetValue(key, out sprite)) return false;
-            if (!unit || entry.Package.TeamMasks.ContainsKey(FileOf(key))) return true;
-            if (entry.UnmaskedUnitFiles.Add(FileOf(key)))
+            if (!requireMask || entry.Package.TeamMasks.ContainsKey(FileOf(key))) return true;
+            if (warnIfUnmasked && entry.UnmaskedUnitFiles.Add(FileOf(key)))
                 WarnOnce("unit-mask:" + entry.Label + ":" + FileOf(key),
                     "[" + entry.Label + "] unit sprites of file " + FileOf(key) + " skipped: no team-colour mask.");
             return false;

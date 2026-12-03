@@ -4,6 +4,8 @@ using APIShared.Internal;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 using System;
 using System.Reflection;
+using SHCDESE.Interop;
+using SHCDESE.Interop.Enums;
 
 namespace APISharedTests
 {
@@ -12,6 +14,52 @@ namespace APISharedTests
     [TestClass]
     public sealed class NativeWorldReadTests
     {
+        [TestMethod]
+        public void TileFactsKeepWallFlagsOnBuildingsAndRecognizeStockpileConnections()
+        {
+            var wall = new WorldTileInfo(12, TilePropertyFlag.IsWall, 0, 0, default, WorldTileQueries.DecodeOwner(8));
+            var gate = new WorldTileInfo(13, TilePropertyFlag.IsWall, 6, 6, eStructs.STRUCT_GATEHOUSE, 2);
+            var connection = new WorldTileInfo(14, TilePropertyFlag.GoodsyardConnection, 0, 9,
+                eStructs.STRUCT_GOODS_YARD, 2);
+
+            Assert.IsTrue(wall.IsFreeStandingWall);
+            Assert.AreEqual(1, wall.OwnerPlayerId, "Upper wall-state bits do not change the stored player.");
+            Assert.IsFalse(gate.IsFreeStandingWall);
+            Assert.AreEqual(TilePropertyFlag.IsWall, gate.Flags);
+            Assert.IsTrue(connection.IsStockpileConnection);
+            Assert.IsFalse(connection.IsFreeStandingWall);
+            Assert.AreEqual(9, connection.BuildingId);
+            Assert.IsTrue(WorldTileQueries.IsExpectedStockpileSector(10, 10, 13, 13, eStructs.STRUCT_GOODS_YARD, 2, 1));
+            Assert.IsFalse(WorldTileQueries.IsExpectedStockpileSector(10, 10, 13, 13, eStructs.STRUCT_HOVEL, 2, 1));
+            Assert.IsFalse(WorldTileQueries.IsExpectedStockpileSector(10, 10, 13, 13, eStructs.STRUCT_GOODS_YARD, 3, 1));
+            Assert.IsFalse(WorldTileQueries.IsExpectedStockpileSector(10, 10, 30, 30, eStructs.STRUCT_GOODS_YARD, 2, 1));
+        }
+
+        [TestMethod]
+        public void NearbyBuildingsUseNearestFootprintTileAndRetainNeutralOwner()
+        {
+            bool Read(int x, int y, out WorldTileInfo tile)
+            {
+                tile = default;
+                if (x == 0 || y == 0) return false;
+                int id = x == 2 && y == 2 ? 8 : (x == 4 && y == 1) || (x == 3 && y == 2) ? 5 : 0;
+                tile = new WorldTileInfo(1, 0, id, id, eStructs.STRUCT_HOVEL, id == 5 ? 2 : 0);
+                return true;
+            }
+
+            Assert.IsTrue(WorldTileQueries.TryFindBuildings(1, 1, 3, Read, out var near));
+            Assert.AreEqual(2, near.Count);
+            Assert.AreEqual(8, near[0].BuildingId);
+            Assert.AreEqual(1, near[0].DistanceInTiles);
+            Assert.AreEqual(0, near[0].OwnerPlayerId);
+            Assert.AreEqual(5, near[1].BuildingId);
+            Assert.AreEqual(2, near[1].DistanceInTiles);
+            Assert.IsTrue(WorldTileQueries.TryFindBuildings(1, 1, 0, Read, out var empty));
+            Assert.AreEqual(0, empty.Count);
+            Assert.IsFalse(WorldTileQueries.TryFindBuildings(0, 1, 5, Read, out _));
+            Assert.IsFalse(WorldTileQueries.TryFindBuildings(1, 1, -1, Read, out _));
+        }
+
         [TestMethod]
         public void ReadsRequireTheExactHeldMonitorAndCoherentManagedReadiness()
         {
@@ -29,6 +77,8 @@ namespace APISharedTests
             state.Ready(id, state.Context);
             int published = notifications;
             var clock = state.NativeClock;
+            Assert.IsFalse(client.TryReadTile(400, 400, out _));
+            Assert.IsFalse(client.TryFindBuildingsNearTile(400, 400, 2, out _));
             Assert.IsFalse(client.TryReadCurrent(out var denied, out string reason));
             Assert.AreEqual(0L, denied.WorldId); Assert.IsNull(denied.Mission);
             Assert.IsFalse(string.IsNullOrEmpty(reason));

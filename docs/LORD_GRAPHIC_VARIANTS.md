@@ -46,12 +46,12 @@ Script Extender), and the mission lifecycle is available at that point, so no la
 is needed.
 
 Packages built in code use `LordGraphicVariants.TryRegister(ownerGuid, new LordVariantPackage(name,
-selector, sprites, teamMasks, ownerRadius), out reason)`. Key the sprite dictionary by GM file
+selector, sprites, teamMasks), out reason)`. Key the sprite dictionary by GM file
 and the actual image index in that file, as passed to `spriteLoader.GetGMSprite`. Atlas frame names
 can use a group-local number. Folder registration handles that translation for you. Supply a
 mask in `teamMasks` for every file the game draws with team colour (most units, flags and many
 building animations); without one the service logs one warning per package and file and skips
-those images. Leave `ownerRadius` null for the [automatic default](#owner-fallback). Sprites and
+those images. See [the world data used for selection](#owner-fallback). Sprites and
 masks supplied in code remain owned by the caller and must live as long as the process. The
 service owns the assets it loads from a folder and releases them if registration fails.
 
@@ -91,7 +91,7 @@ reject the package with a message.
 | `cultures` | array | `"European"` or `"NonEuropean"` (case-insensitive) |
 | `allAi` | bool | Applies to every AI player |
 | `includeHumans` | bool | Extends `allAi` and `cultures` to human players |
-| `ownerRadius` | integer 0 to 10 | [Owner fallback](#owner-fallback) radius in tiles. Without the field: 3 when the package has any non-unit art (any group other than `body_*`), 0 when it has only unit art |
+| `ownerRadius` | integer 0 to 10 | Legacy PR metadata. Drawing performs no area search |
 | `priority` | integer | Lower values are tried first within a selection stage, default 0 |
 | `replaceExtenderOverrides` | bool | Allows this package to replace confirmed Script Extender overrides, default false |
 | `description` | string | Free text for authors |
@@ -108,13 +108,9 @@ Rename the manifest to `package.json` and use these equivalent fields.
 | `alleSpieler` | `includeHumans` |
 | `beschreibung` | `description` |
 
-Combine lists if the old manifest supplied multiple aliases. `gebaeude.json` is no longer read:
-a folder that holds only `gebaeude.json` is skipped with a note that explains this rename, and
-old field names left in `package.json` are reported but not read. Packages with building art keep
-a three-tile search without setting `ownerRadius` (the automatic default is 3); set
-`"ownerRadius": 0` to turn it off. Ties between nearby buildings of different owners now leave
-the tile unassigned. Give one package a lower priority if it previously relied on being
-registered first among equally specific packages.
+Migrate any previous PR package that used an ownership radius to a consumer-provided prepared
+ground assignment. Use the independent [world queries](MISSION_LIFECYCLE.md) outside paint
+and look up the prepared result via `resolveOwner` during paint.
 
 Packages built in code: the key of the `sprites` dictionary is now the actual slot in the GM
 file's sprite table (the index `spriteLoader.GetGMSprite` takes), not the number in the sprite
@@ -123,8 +119,7 @@ name. Only groups that the game loads at a slot offset are affected; in vanilla 
 number 7 is slot 2167 + 7 (under the old key its images also collided with `tile_sea_new_01`
 images of the same number). For every other group, including names that contain '-' or
 spaces, the name number equals the slot, so existing keys stay valid. Re-key `tile_sea_shore`
-sprites by slot, or build the package from a folder, where frame names are translated for you. `ownerRadius` is now `int?`; omitting it selects the automatic default
-described in [Owner fallback](#owner-fallback) instead of 0.
+sprites by slot, or build the package from a folder, where frame names are translated for you.
 
 ### Graphics groups and atlases
 
@@ -191,7 +186,8 @@ For each player, the packages whose selector matches are tried in this order:
 
 Within a stage, lower numeric priority comes first, followed by ordinal owner GUID and package
 name. A package appears at most once. For each painted image, the first eligible package in this
-order that has the image wins. A missing image falls through to the next package. Choices are cached per player and
+order that can supply the image wins. A missing image or required team-colour mask falls through
+to the next package. Choices are cached per player and
 cleared at mission start and end. A lord identity that could not be read completely (a failed
 read, or a culture that is still Unknown because the lord has not spawned) is probed again after
 60 frames; until then, stages that need the missing information do not match, so the player keeps
@@ -199,29 +195,37 @@ the vanilla graphics unless an earlier stage matched.
 
 ## Owner fallback
 
-A paint belongs to a player:
+Lord selection uses a unit's controlling player or the confirmed owner of a building,
+free-standing wall or registered stockpile surface. A wall-filler uses the two confirmed
+walls that produce it. By default a matching package can replace the filler when both
+owners are the same known player. `WithWallCornerOwner` returns a package with a different
+rule. Return zero to leave the current image available to other packages. Changes
+to the contributing owners are read on paint. A native owner change alone need
+not repaint an existing filler.
 
-- Units belong to their controlling player.
-- Tiles, chevrons, building animations and wall fill-ins belong to the owner of the building
-  on their game tile.
-- On a tile without a building owner, a package can opt in to using the owner of the nearest
-  building. A tie between buildings of different owners leaves the tile unassigned.
+Code packages can use `LordVariantPackage.CreateForTiles` to select from tile facts rather
+than player identity. A package for every stockpile can compare
+`BuildingType` with `eStructs.STRUCT_GOODS_YARD`. Matching lord packages have precedence.
+Within the same selector stage, priority, owner GUID and package name decide order.
 
-Set `ownerRadius` from 0 to 10 on each package. Only that package can use the result within
-its radius; 0 disables the search. Without an explicit value the radius is automatic: 3 when
-the package contains any non-unit art (any GM file that is not a unit body file: buildings,
-castle and walls, chevrons, ground tiles, building animations, wall fill-ins), and 0 when it
-contains only unit (`body_*`) art. `LordVariantPackage.OwnerRadius` reports the effective value.
-An explicit value always wins. A package built in code can supply
-`resolveOwner` for a custom territory assignment on a tile without a direct building owner.
-Building animations and wall fill-ins report coordinates in the current tilemap view. The
-service converts them back to game tiles before resolving the owner.
+A code package's optional `resolveOwner` can return a prepared owner for unoccupied
+background tiles. The callback runs during paint. Compute area rules separately using
+world state and publish a lookup that can be read without waiting on the simulation.
+Building animations and wall fill-ins report current tilemap coordinates. The service
+converts these to game tiles for world reads.
+
+## Sprite index startup diagnostics
+
+When the service builds a sprite index, it logs the number of resource paths and
+sprites, the time spent loading and collecting resource sprites (`resourcesMs`),
+and the time spent identifying and indexing the GM entries (`indexMs`). These
+timings describe the one-time build for the current sprite loader. Paint
+callbacks use the prepared index.
 
 ## Switching packages off
 
 `LordGraphicVariants.TrySetActive(ownerGuid, false, out reason)` switches all packages of an owner
-off; `true` switches them on again. Inactive packages are skipped by every paint and no longer
-widen the owner search; images they already replaced change back when the game repaints them.
+off; `true` switches them on again. Inactive packages are skipped by every paint. Images they already replaced change back when the game repaints them.
 Packages the owner registers later start in the owner's current state. The call returns false for
 an owner without registered packages. Registrations themselves are never removed.
 
@@ -294,19 +298,24 @@ registering one package from `Awake` for the custom lord "Bischof" and `SK_ABBOT
 - The replacement stayed correct in all four view rotations.
 - The same result held in a second, newly started mission of the same session.
 
-## Remaining live acceptance
+## Follow-up acceptance
 
-Unit tests exercise the production paint-site code with a fake game world. The updated
-registration, selection and slot identification still need running-game acceptance:
+The workspace UiAcceptance scenarios cover these live cases in offline skirmishes.
 
-- Team colour: unit sprites drawn with the package mask and the `Unlit/TeamColour` material,
-  including chop feet and transparency; team-colour building animations (for example
-  `anim_windmill`, `anim_flags`) drawn with the package mask.
-- Script Extender atlas and individual sprite overrides with replacement disabled and enabled.
-- Sprite-name and group matching for files other than `tile_buildings2`, and the frame numbers
-  of unit bodies (drawn as image - 1), light tiles and alternate frames.
-- Chevrons (wall sides) and units with package images.
-- Wall fill-in and building animation owners in all four view rotations, including a rotation
-  during a mission.
-- Load timing with a loaded savegame.
-- Performance: frame time with many walls, animations and units on screen.
+- `SP-lord-variant-overrides` checks Atlas and single-image Script Extender overrides,
+  preserves them by default, replaces them with opt-in in all four views, and checks
+  the replacements again after loading a save.
+- `SP-lord-variant-world` checks stockpile sectors and connectors, on-demand nearby
+  buildings, a stockpile graphics package, and same- and mixed-owner wall corners.
+  It compares both corner rules against the original sprite in each of the four views.
+- `SP-lord-variant-team-colour` observes two live windmill animations and reuses their
+  frames with two controlled palette inputs. It compares the replacement renderer
+  with the original tint and checks the imported atlas and mask.
+- `SP-lord-variant-performance` records frame time with 25 visible wells and switches
+  the variant off, on and off in one mission. Sprite-index diagnostics separately time
+  resource collection and indexing.
+- `SP-skin-compatibility` and `SP-skin-visual` exercise another consumer through
+  the shared paint hooks, including build preview and animation ownership.
+
+The runtime and core tests also cover the slot calculations, aliases and paint claims.
+The live timings describe the tested scenes and installation.

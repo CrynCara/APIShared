@@ -51,7 +51,6 @@
     <Compile Include="../../src/Presentation/LordVariants/LordVariantSelection.cs" Link="Production/LordVariantSelection.cs" />
     <Compile Include="../../src/Presentation/LordVariants/LordVariantManifest.cs" Link="Production/LordVariantManifest.cs" />
     <Compile Include="../../src/Presentation/LordVariants/LordVariantSpriteIndex.cs" Link="Production/LordVariantSpriteIndex.cs" />
-    <Compile Include="../../src/Presentation/LordVariants/LordOwnerSearch.cs" Link="Production/LordOwnerSearch.cs" />
     <Compile Include="../../src/Presentation/LordVariants/LordTilemapCoordinates.cs" Link="Production/LordTilemapCoordinates.cs" />
     <Compile Include="../../src/Presentation/Tooltips/TooltipLayout.cs" Link="Production/TooltipLayout.cs" />
     <Compile Include="../../src/Presentation/Tooltips/TooltipContracts.cs" Link="Production/TooltipContracts.cs" />

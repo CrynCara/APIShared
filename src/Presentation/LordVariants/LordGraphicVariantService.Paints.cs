@@ -25,7 +25,7 @@ namespace APIShared.Presentation
             {
                 if (!Prepare()) return;
                 if (!TryGetFrame(tile.tileImage, PaintSite.TileGraphic, paint.File, paint.Image, out long key, out bool extenderOverride)) return;
-                Sprite variant = PickAt(tile.gameMapX, tile.gameMapY, key, extenderOverride, out _);
+                Sprite variant = PickAt(tile.gameMapX, tile.gameMapY, key, extenderOverride, true, out _);
                 if (ReferenceEquals(variant, null) || !paint.TryClaim()) return;
                 tile.tileImage = variant;
             }
@@ -41,7 +41,7 @@ namespace APIShared.Presentation
             {
                 if (!Prepare()) return;
                 if (!TryGetFrame(paint.NativeResult, PaintSite.Chevron, paint.File, paint.Image, out long key, out bool extenderOverride)) return;
-                Sprite variant = PickAt(tile.gameMapX, tile.gameMapY, key, extenderOverride, out _);
+                Sprite variant = PickAt(tile.gameMapX, tile.gameMapY, key, extenderOverride, false, out _);
                 if (!ReferenceEquals(variant, null)) paint.TryReplace(variant);
             }
             catch (Exception error) { Failed(FailedChevron, "chevron", error); }
@@ -70,7 +70,8 @@ namespace APIShared.Presentation
                 }
                 if (!activePackages || paint.IsClaimed || !units.TryGet(renderer, out int unitId)) return;
                 if (!TryGetFrame(world.GetSprite(renderer), PaintSite.BodySprite, paint.File, paint.Image, out long key, out bool extenderOverride)) return;
-                Sprite variant = Pick(world.UnitOwner(unitId), key, true, extenderOverride, out LordVariantEntry chosen);
+                Sprite variant = Pick(world.UnitOwner(unitId), key, true, extenderOverride, out LordVariantEntry chosen,
+                    warnIfUnmasked: true);
                 if (ReferenceEquals(variant, null)) return;
                 Material[] materials = MaterialsFor(chosen, paint.File);
                 if (materials == null) return;
@@ -170,7 +171,18 @@ namespace APIShared.Presentation
                 if (activePackages && world.TryGetTilemapView(out int size, out int quarterTurns))
                 {
                     LordTilemapCoordinates.ToGameTile(paint.X, paint.Y, size, quarterTurns, out int gameX, out int gameY);
-                    variant = PickAt(gameX, gameY, entry.Key, entry.ExtenderOverride, out LordVariantEntry chosen);
+                    LordVariantEntry chosen = null;
+                    Material plainMaterial = null;
+                    bool isBuildingAnimation = paint.Layer == PaintLayer.BuildingAnim;
+                    if (isBuildingAnimation)
+                    {
+                        // An unmasked frame cannot win if this animation has no plain material.
+                        bool requireMask = !world.TryGetLayerMaterial(paint.File, out plainMaterial);
+                        variant = PickAt(gameX, gameY, entry.Key, entry.ExtenderOverride, false, out chosen, requireMask);
+                    }
+                    else if (paint.Layer == PaintLayer.WallFillin)
+                        variant = PickWallCorner(gameX, gameY, paint.Image, quarterTurns, entry.Key,
+                            entry.ExtenderOverride, out chosen);
                     if (!ReferenceEquals(variant, null))
                     {
                         material = applied ? entry.SourceMaterial : world.GetMaterial(entry.Renderer);
@@ -181,6 +193,8 @@ namespace APIShared.Presentation
                             if (materials == null) variant = null;
                             else material = materials[0];
                         }
+                        else if (isBuildingAnimation)
+                            material = plainMaterial;
                         else if (!world.TryGetLayerMaterial(paint.File, out material))
                             variant = null;
                         if (!ReferenceEquals(variant, null) && entry.ExtenderOverride)
