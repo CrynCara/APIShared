@@ -335,6 +335,7 @@ APIShared.Automation.AutomationRun | public APIShared.MissionContext CurrentMiss
 APIShared.Automation.AutomationRun | public System.Collections.Generic.IEnumerable<APIShared.Automation.AutomationWait> ClickNoesis(string elementName)
 APIShared.Automation.AutomationRun | public System.Collections.Generic.IEnumerable<APIShared.Automation.AutomationWait> LoadSave(string path)
 APIShared.Automation.AutomationRun | public System.Collections.Generic.IEnumerable<APIShared.Automation.AutomationWait> SetPause(APIShared.MissionContext mission, bool paused)
+APIShared.Automation.AutomationRun | public System.Collections.Generic.IEnumerable<APIShared.Automation.AutomationWait> StartSkirmish(APIShared.Automation.SkirmishStartOptions options)
 APIShared.Automation.AutomationRun | public System.Collections.Generic.IEnumerable<APIShared.Automation.AutomationWait> StartSkirmish(string map, System.Collections.Generic.IEnumerable<SHCDESE.Interop.AILords> opponents, int? peaceTimeMinutes = null)
 APIShared.Automation.AutomationRun | public System.Collections.Generic.IEnumerable<APIShared.Automation.AutomationWait> StartSkirmish(string map, System.Collections.Generic.IEnumerable<SHCDESE.Interop.AILords> opponents, int? peaceTimeMinutes, System.Action beforeLaunch)
 APIShared.Automation.AutomationRun | public System.Collections.Generic.IEnumerable<APIShared.Automation.AutomationWait> StartSkirmish(string map, System.Collections.Generic.IEnumerable<SHCDESE.Interop.AILords> opponents, int? peaceTimeMinutes, System.Action beforeLaunch, bool spectator)
@@ -367,6 +368,46 @@ APIShared.Automation.DrawnSpriteLayer | public enum APIShared.Automation.DrawnSp
 APIShared.Automation.DrawnSpriteLayer | Chevron = 1
 APIShared.Automation.DrawnSpriteLayer | Tile = 0
 APIShared.Automation.DrawnSpriteLayer | UnitBody = 2
+APIShared.Automation.SkirmishAiSlot | public sealed class APIShared.Automation.SkirmishAiSlot
+APIShared.Automation.SkirmishAiSlot | public .ctor(SHCDESE.Interop.AILords lord)
+APIShared.Automation.SkirmishAiSlot | public .ctor(string customLord)
+APIShared.Automation.SkirmishAiSlot | public APIShared.Automation.SkirmishSlotPlacement Placement { get; set; }
+APIShared.Automation.SkirmishAiSlot | public SHCDESE.Interop.AILords? Lord { get; }
+APIShared.Automation.SkirmishAiSlot | public System.Collections.Generic.IEnumerable<APIShared.Automation.SkirmishAiv> Aivs { get; set; }
+APIShared.Automation.SkirmishAiSlot | public int? AivRotationDegrees { get; set; }
+APIShared.Automation.SkirmishAiSlot | public string Aic { get; set; }
+APIShared.Automation.SkirmishAiSlot | public string CustomLord { get; }
+APIShared.Automation.SkirmishAiv | public sealed class APIShared.Automation.SkirmishAiv
+APIShared.Automation.SkirmishAiv | public .ctor(int variant, APIShared.Automation.SkirmishAivSet set = (APIShared.Automation.SkirmishAivSet)0)
+APIShared.Automation.SkirmishAiv | public .ctor(string nameOrPath)
+APIShared.Automation.SkirmishAiv | public APIShared.Automation.SkirmishAivSet Set { get; }
+APIShared.Automation.SkirmishAiv | public int? Variant { get; }
+APIShared.Automation.SkirmishAiv | public string NameOrPath { get; }
+APIShared.Automation.SkirmishAivSet | public enum APIShared.Automation.SkirmishAivSet : int
+APIShared.Automation.SkirmishAivSet | Community = 1
+APIShared.Automation.SkirmishAivSet | Default = 0
+APIShared.Automation.SkirmishAivSet | Historical = 2
+APIShared.Automation.SkirmishSlotPlacement | public sealed class APIShared.Automation.SkirmishSlotPlacement
+APIShared.Automation.SkirmishSlotPlacement | public .ctor(int? startPosition = null, int? team = null)
+APIShared.Automation.SkirmishSlotPlacement | public int? StartPosition { get; }
+APIShared.Automation.SkirmishSlotPlacement | public int? Team { get; }
+APIShared.Automation.SkirmishStartOptions | public sealed class APIShared.Automation.SkirmishStartOptions
+APIShared.Automation.SkirmishStartOptions | public .ctor(string map, System.Collections.Generic.IEnumerable<APIShared.Automation.SkirmishAiSlot> opponents)
+APIShared.Automation.SkirmishStartOptions | public APIShared.Automation.SkirmishSlotPlacement Human { get; set; }
+APIShared.Automation.SkirmishStartOptions | public APIShared.Automation.SkirmishStartingGoods? StartingGoods { get; set; }
+APIShared.Automation.SkirmishStartOptions | public System.Action BeforeLaunch { get; set; }
+APIShared.Automation.SkirmishStartOptions | public System.Collections.Generic.IReadOnlyList<APIShared.Automation.SkirmishAiSlot> Opponents { get; }
+APIShared.Automation.SkirmishStartOptions | public bool Spectator { get; set; }
+APIShared.Automation.SkirmishStartOptions | public bool? AutoTrade { get; set; }
+APIShared.Automation.SkirmishStartOptions | public bool? PrebuiltCastles { get; set; }
+APIShared.Automation.SkirmishStartOptions | public int? AutosaveMinutes { get; set; }
+APIShared.Automation.SkirmishStartOptions | public int? GameSpeed { get; set; }
+APIShared.Automation.SkirmishStartOptions | public int? PeaceTimeMinutes { get; set; }
+APIShared.Automation.SkirmishStartOptions | public string Map { get; }
+APIShared.Automation.SkirmishStartingGoods | public enum APIShared.Automation.SkirmishStartingGoods : int
+APIShared.Automation.SkirmishStartingGoods | High = 3
+APIShared.Automation.SkirmishStartingGoods | Low = 1
+APIShared.Automation.SkirmishStartingGoods | Medium = 2
 APIShared.BriefingGoldAdjuster | public delegate int APIShared.BriefingGoldAdjuster(APIShared.BriefingGoldContext context)
 APIShared.BriefingGoldAdjustmentStage | public enum APIShared.BriefingGoldAdjustmentStage : int
 APIShared.BriefingGoldAdjustmentStage | ModAdjustment = 100
