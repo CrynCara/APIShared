@@ -148,7 +148,6 @@ namespace APIShared
             groupRecordsAvailable = recordsAvailable;
         }
 
-        private static void SetSelection(IEnumerable<int> ids) => EngineInterface.TroopSelectionChanged(ids.Where(x => x > 0).Distinct().ToArray());
 
         private readonly Stack<ArmyWorkBuffers> armyBufferPool = new Stack<ArmyWorkBuffers>();
 

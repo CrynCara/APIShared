@@ -37,8 +37,15 @@ public sealed class UnitHudCategoryLayoutTests
     [DataRow("custom-incomplete")]
     [DataRow("stock-incomplete")]
     [DataRow("custom-no-matches")]
+    [DataRow("stock-no-matches")]
+    [DataRow("custom-left")]
     [DataRow("custom-right")]
-    public void CategoryClicksRequireOneCompleteSelection(string scenario) => Run.Value(scenario);
+    [DataRow("custom-only-left")]
+    [DataRow("custom-only-right")]
+    [DataRow("custom-middle")]
+    [DataRow("stock-left")]
+    [DataRow("stock-right")]
+    public void CategoryClicksSendOnlyTheUnitsToDeselect(string scenario) => Run.Value(scenario);
 
     private static Action<string> CompileFixture()
     {
@@ -55,10 +62,15 @@ public sealed class UnitHudCategoryLayoutTests
             .Single(m => m.Identifier.ValueText == "OnCategoryMouseDown");
         var stockClick = hooks.GetRoot().DescendantNodes().OfType<MethodDeclarationSyntax>()
             .Single(m => m.Identifier.ValueText == "HandleCategoryClick");
+        var selection = CSharpSyntaxTree.ParseText(File.ReadAllText(Path.Combine(root,
+            "src", "Presentation", "UnitHud", "UnitHudPresentationService.TroopSelection.cs")));
+        var applySelection = selection.GetRoot().DescendantNodes().OfType<MethodDeclarationSyntax>()
+            .Single(m => m.Identifier.ValueText == "ApplyTroopGroupSelection");
         var tree = CSharpSyntaxTree.ParseText(Fixture.Replace("/* RENDERER */", renderer.ToFullString())
             .Replace("/* HOOK */", hook.ToFullString())
             .Replace("/* CUSTOM_CLICK */", customClick.ToFullString())
-            .Replace("/* STOCK_CLICK */", stockClick.ToFullString()));
+            .Replace("/* STOCK_CLICK */", stockClick.ToFullString())
+            .Replace("/* APPLY_SELECTION */", applySelection.ToFullString()));
         var references = ((string)AppContext.GetData("TRUSTED_PLATFORM_ASSEMBLIES")!).Split(Path.PathSeparator)
             .Select(path => MetadataReference.CreateFromFile(path));
         var compilation = CSharpCompilation.Create("HudLayoutFixture", new[] { tree }, references,
@@ -155,16 +167,20 @@ public sealed class UnitHudCategoryLayoutTests
             /* HOOK */
             /* CUSTOM_CLICK */
             /* STOCK_CLICK */
+            /* APPLY_SELECTION */
 
             readonly Category group = new Category();
             readonly Queue<(bool Complete, UnitHudUnitSnapshot[] Units)> clickReadbacks = new();
             readonly List<int[]> selectionCommands = new();
             int interactions;
+            static class EngineInterface {
+                [ThreadStatic] public static Action<int[]> Dispatch;
+                public static void TroopSelectionChanged(int[] idsToDeselect) => Dispatch(idsToDeselect);
+            }
             Category GetCategory(string key) => key == group.Key ? group : null;
             bool HasDerivedCategory(int type) => type == 7;
             bool IsClaimed(UnitHudUnitSnapshot unit, UnitHudSurface surface) => unit.Claimed;
             Category Classify(UnitHudUnitSnapshot unit, UnitHudSurface surface) => unit.Claimed ? group : null;
-            void SetSelection(IEnumerable<int> ids) => selectionCommands.Add(ids.ToArray());
             void NotifyInteraction(UnitHudInteractionContext context) { interactions++; }
             void leftClickOriginal(MainViewModel self, object parameter) => throw new Exception("Ran stock left-click");
             void rightClickOriginal(MainViewModel self, object parameter) => throw new Exception("Ran stock right-click");
@@ -177,31 +193,53 @@ public sealed class UnitHudCategoryLayoutTests
             void Click(string scenario) {
                 var custom = new UnitHudUnitSnapshot { GameId = 12, VanillaType = 7, Claimed = true };
                 var stock = new UnitHudUnitSnapshot { GameId = 24, VanillaType = 7 };
-                if (scenario == "stock-incomplete") {
-                    foreach (bool left in new[] { true, false }) {
-                        clickReadbacks.Enqueue((false, new[] { stock }));
-                        HandleCategoryClick(new MainViewModel(), "7", left);
+                bool complete = !scenario.EndsWith("-incomplete", StringComparison.Ordinal);
+                bool stockClick = scenario.StartsWith("stock-", StringComparison.Ordinal);
+                var current = scenario switch {
+                    "stock-incomplete" or "custom-no-matches" => new[] { stock },
+                    "stock-no-matches" or "custom-only-left" or "custom-only-right" => new[] { custom },
+                    _ => new[] { custom, stock }
+                };
+                EngineInterface.Dispatch = selectionCommands.Add;
+                try {
+                    if (stockClick) {
+                        bool[] directions = scenario is "stock-incomplete" or "stock-no-matches" ?
+                            new[] { true, false } : new[] { scenario == "stock-left" };
+                        foreach (bool left in directions) {
+                            clickReadbacks.Enqueue((complete, current));
+                            HandleCategoryClick(new MainViewModel(), "7", left);
+                        }
+                    } else {
+                        var button = new Button { Tag = group.Key };
+                        var directions = scenario switch {
+                            "custom-incomplete" => Enum.GetValues<MouseButton>(),
+                            "custom-left" or "custom-only-left" => new[] { MouseButton.Left },
+                            "custom-middle" => new[] { MouseButton.Middle },
+                            _ => new[] { MouseButton.Right }
+                        };
+                        foreach (var mouse in directions) {
+                            clickReadbacks.Enqueue((complete, current));
+                            var args = new MouseButtonEventArgs { ChangedButton = mouse };
+                            OnCategoryMouseDown(button, args);
+                            Check(args.Handled, "Custom button passed its click to another handler");
+                        }
                     }
-                } else {
-                    var button = new Button { Tag = group.Key };
-                    foreach (var mouse in scenario == "custom-incomplete" ? Enum.GetValues<MouseButton>() :
-                        new[] { MouseButton.Right }) {
-                        var current = scenario == "custom-no-matches" ? new[] { stock } : new[] { custom, stock };
-                        clickReadbacks.Enqueue((scenario != "custom-incomplete", current));
-                        var args = new MouseButtonEventArgs { ChangedButton = mouse };
-                        OnCategoryMouseDown(button, args);
-                        Check(args.Handled, "Custom button passed its click to another handler");
-                    }
+                } finally {
+                    EngineInterface.Dispatch = null;
                 }
                 Check(clickReadbacks.Count == 0, "The click did not read the selection");
-                if (scenario == "custom-right") {
-                    Check(selectionCommands.Count == 1 && selectionCommands[0].SequenceEqual(new[] { stock.GameId }),
-                        "Right-click must remove only the category members from the captured selection");
-                    Check(interactions == 1, "Valid right-click must publish one interaction");
-                } else {
-                    Check(selectionCommands.Count == 0, "An unresolved group changed the selection");
-                    Check(interactions == 0, "An unresolved group published an interaction");
-                }
+                int? expected = scenario switch {
+                    "custom-right" or "custom-only-right" or "stock-left" => custom.GameId,
+                    "custom-left" or "stock-right" => stock.GameId,
+                    _ => null
+                };
+                if (expected.HasValue)
+                    Check(selectionCommands.Count == 1 && selectionCommands[0].SequenceEqual(new[] { expected.Value }),
+                        "Click submitted the wrong IDs to the native deselection command");
+                else
+                    Check(selectionCommands.Count == 0, "The click should require no native selection command");
+                Check(interactions == (complete && !stockClick && scenario != "custom-no-matches" ? 1 : 0),
+                    "Unexpected number of category interactions");
             }
 
             void Draw(HUD_Troops panel, params bool[] categories) {
@@ -331,7 +369,14 @@ public sealed class UnitHudCategoryLayoutTests
                     case "custom-incomplete":
                     case "stock-incomplete":
                     case "custom-no-matches":
-                    case "custom-right": fixture.Click(scenario); break;
+                    case "stock-no-matches":
+                    case "custom-left":
+                    case "custom-right":
+                    case "custom-only-left":
+                    case "custom-only-right":
+                    case "custom-middle":
+                    case "stock-left":
+                    case "stock-right": fixture.Click(scenario); break;
                     default: fixture.Paging(scenario, panel); break;
                 }
             }

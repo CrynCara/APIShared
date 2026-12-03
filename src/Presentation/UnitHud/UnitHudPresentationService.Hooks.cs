@@ -205,10 +205,9 @@ namespace APIShared
             // A partial readback can omit still-selected units. Applying either
             // filter to that prefix would change units outside the clicked group.
             if (!TryCaptureSelectedUnits(out List<UnitHudUnitSnapshot> selected)) return;
-            if (left)
-                SetSelection(selected.Where(x => x.VanillaType == type && !IsClaimed(x, UnitHudSurface.TroopSelection)).Select(x => x.GameId));
-            else
-                SetSelection(selected.Where(x => x.VanillaType != type || IsClaimed(x, UnitHudSurface.TroopSelection)).Select(x => x.GameId));
+            List<UnitHudUnitSnapshot> group = selected
+                .Where(x => x.VanillaType == type && !IsClaimed(x, UnitHudSurface.TroopSelection)).ToList();
+            ApplyTroopGroupSelection(selected, group, left);
         }
 
         private void PopulateGroupsHook(HUD_ControlGroups panel)

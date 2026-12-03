@@ -44,6 +44,21 @@ namespace APIShared
             return true;
         }
 
+        private static void ApplyTroopGroupSelection(
+            IReadOnlyList<UnitHudUnitSnapshot> selected, IReadOnlyList<UnitHudUnitSnapshot> group, bool keepGroup)
+        {
+            // The game's command consumes IDs to remove. Both lists come from the
+            // same validated readback, so a keep click sends only its complement.
+            if (group.Count == 0 || (keepGroup && group.Count == selected.Count)) return;
+            IEnumerable<UnitHudUnitSnapshot> removed = group;
+            if (keepGroup)
+            {
+                var groupIds = new HashSet<int>(group.Select(unit => unit.GameId));
+                removed = selected.Where(unit => !groupIds.Contains(unit.GameId));
+            }
+            EngineInterface.TroopSelectionChanged(removed.Select(unit => unit.GameId).ToArray());
+        }
+
         private bool HasRenderedTroopSelectionChanged()
         {
             if (!hasRenderedTroopSelection || !TryGetTroopSelection(out LocalSelectionSnapshot selection))

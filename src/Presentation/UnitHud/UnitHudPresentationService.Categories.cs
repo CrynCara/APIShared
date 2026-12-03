@@ -179,13 +179,8 @@ namespace APIShared
                 .Where(x => ReferenceEquals(Classify(x, UnitHudSurface.TroopSelection), category)).ToList();
             if (matches.Count == 0) return;
             UnitHudCategorySnapshot snapshot = Snapshot(category, matches);
-            if (mouse == UnitHudMouseButton.Left)
-                SetSelection(matches.Select(x => x.GameId));
-            else if (mouse == UnitHudMouseButton.Right)
-            {
-                var ids = new HashSet<int>(matches.Select(x => x.GameId));
-                SetSelection(selected.Where(x => !ids.Contains(x.GameId)).Select(x => x.GameId));
-            }
+            if (mouse != UnitHudMouseButton.Middle)
+                ApplyTroopGroupSelection(selected, matches, mouse == UnitHudMouseButton.Left);
             NotifyInteraction(new UnitHudInteractionContext(mouse, snapshot));
         }
 
