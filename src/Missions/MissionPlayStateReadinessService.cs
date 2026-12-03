@@ -80,12 +80,21 @@ namespace APIShared
         private static NativeCapabilityDiagnostic Status(NativeCapabilityState status, string reason) =>
             new NativeCapabilityDiagnostic(NativeCapabilityIds.MissionPlayStateReadiness, status, string.Empty, reason);
         internal IMissionPlayStateReadinessCapability Bind(string owner) => new Binding(this, owner);
+
+        // Keep the same readiness state and observer delivery for both drivers. The manual runner samples
+        // only an outstanding mission before advancing its script and does not pump the UI scheduler.
+        internal static Action BindAutomationPump(IMissionPlayStateReadinessCapability capability)
+        {
+            if (capability is Binding binding) return binding.PumpPending;
+            throw new InvalidOperationException("The shared PlayState readiness binding is unavailable.");
+        }
         private sealed class Binding : IMissionPlayStateReadinessCapability
         {
             private readonly MissionPlayStateReadinessService service;
             private readonly string owner;
             internal Binding(MissionPlayStateReadinessService service, string owner) { this.service = service; this.owner = owner; }
             public MissionContext Current => service.state.Current;
+            internal void PumpPending() { if (service.active && service.state.Pending) service.Pump(); }
             public bool TryRegisterObserver(string registrationId, Action<MissionPlayStateReadyNotification> onReady,
                 out NativeCapabilityDiagnostic diagnostic)
             {

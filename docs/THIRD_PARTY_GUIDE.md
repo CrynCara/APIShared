@@ -218,6 +218,20 @@ continues every frame only while pending and not already loading.
 
 ## In-game test automation
 
+For a batch test with its own Unity Update driver, call
+`client.Automation.StartManual(runId, steps, logger, completed)` on Unity and
+retain the returned run. In the existing driver, call `run.AdvanceFrame()` from
+`Update` and clear the reference when it returns false. Both modes share one
+active run per process. Manual advancement checks pending mission PlayState
+readiness and advances at most once per Unity frame. Readiness observers use
+their ordinary Unity delivery and can run before the manual test step.
+
+Continue advancing after `Cancel()` so iterator cleanup can run. With
+`quitWhenDone: true`, continue advancing after the completion callback until
+the log flush and quit request are issued. Use render-driven `Start` for
+render-phase work. Draw or screenshot assertions still require a rendered
+game view.
+
 Use the four-required-argument overload
 `StartSkirmish(map, opponents, peaceTimeMinutes, beforeLaunch)` for deterministic
 consumer preparation after the SDK has selected the map, added opponents and
