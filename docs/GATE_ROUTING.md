@@ -70,6 +70,21 @@ before acquisition. A callback must invoke its corresponding original exactly
 once where its contract requires an original call. Returned original delegates
 are available only after successful movement installation.
 
+### Effective cursor decisions
+
+Providers that need the shared path-component result can use
+`InstallMovementWithEffectivePcl` in place of `InstallMovement`. Its cursor
+delegate receives the effective result of the single original query, along with the
+same player, component, mode and unit arguments. Apply the provider's cursor
+decision to that value. A provider that repeats the query will run native
+bookkeeping again and can get a different answer.
+
+APIShared supplies the verified boolean cursor provenance for this adapter when
+the shared [reachability broker](PATHFINDING_RULES.md#transforming-the-native-path-component-result)
+owns the entry and its live continuation matches. The regular movement installation
+continues to give its existing callback control of the query. Managed calls made
+by that callback do not inherit the replaced native CALL's provenance.
+
 ## Compatibility and validation
 
 The temporary route-observer bridge exposes `Current` and the demand-aware

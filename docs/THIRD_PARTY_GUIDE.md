@@ -2979,6 +2979,11 @@ construction callback. Check the resulting quarry and pile records after constru
 Use the same engine monitor for these operations. The callbacks must not yield
 or start another quarry build.
 
+### Transforming path-component results
+
+Use [PclReachabilityBroker](PATHFINDING_RULES.md#transforming-the-native-path-component-result)
+when a mod needs to participate in the result of an existing engine query.
+
 ### Observing tile refreshes
 
 Use [TileRefreshBroker](PATHFINDING_RULES.md#observing-the-native-tile-refresh) when

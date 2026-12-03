@@ -46,6 +46,10 @@ namespace APIShared.GateRouting.Native
         [UnmanagedFunctionPointer(CallingConvention.Winapi)]
         public delegate int CursorPclDecisionDelegate(IntPtr manager, int player,
             int targetPcl, int sourcePcl, int mode, int unitId);
+        /// <summary>Returns the cursor decision after receiving the effective result of the one original query.
+        /// Runs synchronously on the native caller's thread and must not repeat that query or let exceptions escape.</summary>
+        public delegate int EffectiveCursorPclDecisionDelegate(IntPtr manager, int player,
+            int targetPcl, int sourcePcl, int mode, int unitId, int effectiveResult);
         /// <summary>Exact audited native ABI; callbacks execute synchronously on the calling native thread. No exception may escape.</summary>
         [UnmanagedFunctionPointer(CallingConvention.Winapi)]
         public delegate void AiTacticalTargetDelegate(IntPtr tribeManager, int tribeId);

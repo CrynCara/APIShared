@@ -8,9 +8,14 @@ using static Iced.Intel.AssemblerRegisters;
 
 namespace APIShared
 {
+    internal interface INativeDemandBridge : IDetourIntermediaryFactory
+    {
+        void Validate<T>(NativeDetour<T> hook) where T : Delegate;
+    }
+
     // For Win64 entries that accept their caller's frame unchanged. RAX and flags are scratch.
     // The active path tails into the rooted managed thunk; the dormant path tails into the trampoline.
-    internal sealed class NativeDemandBridge : IDetourIntermediaryFactory
+    internal sealed class NativeDemandBridge : INativeDemandBridge
     {
         private readonly ulong callback, demand;
         internal NativeDemandBridge(Delegate value, IntPtr demand)
@@ -32,7 +37,7 @@ namespace APIShared
             });
             return new DetourIntermediaryStubs(entry.EntryPoint, context.TrampolineAddress, entry);
         }
-        internal void Validate<T>(NativeDetour<T> hook) where T : Delegate
+        public void Validate<T>(NativeDetour<T> hook) where T : Delegate
         {
             if (hook.OriginalEntryPointAddress != hook.TrampolineAddress || hook.HookEntryPointAddress == new IntPtr(unchecked((long)callback)))
                 throw new InvalidOperationException("Demand intermediary/trampoline identity changed.");

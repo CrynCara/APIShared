@@ -248,6 +248,9 @@ Pathfinding's tile-refresh broker owns one opt-in native observation entry. Its
 published hook has a native dormant path, and prepared consumers enable their
 registrations after their own startup succeeds. Terrain selection, cache state
 and redraw policy stay in the consumers. See [tile refresh](docs/PATHFINDING_RULES.md#observing-the-native-tile-refresh).
+The reachability broker shares the same native startup ownership and active snapshot
+machinery. It captures the direct native caller and leaves reachability policies to
+consumers. See [path-component results](docs/PATHFINDING_RULES.md#transforming-the-native-path-component-result).
 
 Native market query ownership belongs to Economy/MarketPriceEvents; consumer AI
 settings and player classification remain in the consumer. The two native helpers
