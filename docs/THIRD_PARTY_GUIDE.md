@@ -1489,6 +1489,10 @@ complete selection readback. If a selected unit can no longer be resolved, the
 click leaves the selection unchanged. A custom group that has no current members
 also leaves it unchanged and emits no category interaction.
 
+Left-click keeps only the clicked group's members. Right-click deselects those
+members. For a carrier type split by a custom category, the stock group applies
+these actions to its unclaimed members.
+
 ### Side-HUD overlays
 
 With APIShared 0.37.0 or later, call `APIShared.Presentation.SideHudVisibility.TryGetState` with the current
