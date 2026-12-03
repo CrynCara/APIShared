@@ -399,6 +399,7 @@ APIShared.Automation.SkirmishStartOptions | public System.Action BeforeLaunch { 
 APIShared.Automation.SkirmishStartOptions | public System.Collections.Generic.IReadOnlyList<APIShared.Automation.SkirmishAiSlot> Opponents { get; }
 APIShared.Automation.SkirmishStartOptions | public bool Spectator { get; set; }
 APIShared.Automation.SkirmishStartOptions | public bool? AutoTrade { get; set; }
+APIShared.Automation.SkirmishStartOptions | public bool? ExtremeTroops { get; set; }
 APIShared.Automation.SkirmishStartOptions | public bool? PrebuiltCastles { get; set; }
 APIShared.Automation.SkirmishStartOptions | public int? AutosaveMinutes { get; set; }
 APIShared.Automation.SkirmishStartOptions | public int? GameSpeed { get; set; }
