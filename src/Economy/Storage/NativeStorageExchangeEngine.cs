@@ -51,6 +51,7 @@ namespace APIShared.Economy
 
         internal bool TryExchange(NativeStorageState state, CustomGoodId good, NativeStorageSnapshot expected,
             NativeStorageProbe current, long sequence, int quantityDelta, int goldDelta,
+            Func<int, NativeStorageProbe> readFinal,
             out GoodsTransactionStatus status, out string reason,
             NativeStorageRuntime.ArmoryTransaction armory = default)
         {
@@ -63,8 +64,8 @@ namespace APIShared.Economy
             NativeStorageRuntime.ArmoryTransaction.CommitLease publicationLease = default;
             try
             {
-                if (state == null || !expected.Probe.IsLive)
-                { reason = "A private storage state and a previously live building snapshot are required."; return false; }
+                if (state == null || !expected.Probe.IsLive || readFinal == null)
+                { reason = "A private storage state, previously live building snapshot and final probe are required."; return false; }
                 if (!Context(out object world, out reason)) return false;
                 if (!ReferenceEquals(expected.World, world))
                 { reason = "The storage observation belongs to another native world."; return false; }
@@ -108,13 +109,16 @@ namespace APIShared.Economy
                     { status = GoodsTransactionStatus.CapacityExceeded; reason = "The exchange would overflow native signed gold."; return false; }
                     target = (int)after;
                 }
+                if (!prepared.IsPrepared || !Context(out object preparedWorld, out reason) || !ReferenceEquals(world, preparedWorld) ||
+                    (cell != null && *cell != before))
+                { status = GoodsTransactionStatus.InvalidRequest; reason = "The prepared storage/world/wallet context changed before publication."; return false; }
+
+                // Use the same exact final identity and occupancy comparison as a batch.
+                if (!SameProbe(current, readFinal(requested.Slot)))
+                { status = GoodsTransactionStatus.InvalidRequest; reason = "The storage identity or native occupancy changed before publication."; return false; }
                 if (!prepared.IsPrepared || !Context(out object finalWorld, out reason) || !ReferenceEquals(world, finalWorld) ||
                     (cell != null && *cell != before))
                 { status = GoodsTransactionStatus.InvalidRequest; reason = "The prepared storage/world/wallet context changed before publication."; return false; }
-                reason = string.Empty;
-                if (armory.IsElected && (!armory.ConfirmDestination(current, out reason) ||
-                    !prepared.IsPrepared || (cell != null && *cell != before)))
-                { status = GoodsTransactionStatus.InvalidRequest; return false; }
                 if (!armory.TryAcquire(out publicationLease, out reason))
                 { status = GoodsTransactionStatus.InvalidRequest; return false; }
                 commit = true;

@@ -121,6 +121,11 @@ reads retain their existing behavior. Genuine reconciliation failures after the
 prepared change is released still block the affected world. Native recruitment
 holds require separate verification at the callback and payment boundary.
 
+Single-store exchanges and batches both recheck the exact live storage identity and
+native occupancy before publishing a new exchange. After that read, the service
+rechecks the prepared state, native world, mutation authority and any wallet cell
+before publishing. Retained receipts still resolve without reading the store again.
+
 Sequences share the owner's existing storage stream, including automatic loss
 maintenance. Read `TryGetLastSequence` at execution and use the next positive
 sequence while retaining the protected boundary; the read reserves nothing.
