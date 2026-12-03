@@ -76,25 +76,26 @@ namespace APIShared.DependencyBootstrap
             {
                 bool exists=false;foreach(var known in modules)if(SamePath(known.Path,plugin.Identity.AssemblyPath)){exists=true;break;}
                 if(exists)continue;
-                try{modules.Add(ReadModule(plugin.Identity.AssemblyPath));}
+                try{modules.Add(ReadModule(plugin.Identity.AssemblyPath, discoverProviders:true));}
                 catch{Report("Early provider metadata unreadable for selected plugin: "+plugin.Identity.Guid);}
             }
         }
-        private static EarlyProviderModule ReadModule(string path)
+        private static EarlyProviderModule ReadModule(string path, bool discoverProviders)
         {
             using(var assembly=AssemblyDefinition.ReadAssembly(path,new ReaderParameters{ReadSymbols=false,ReadingMode=ReadingMode.Deferred}))
             {
                 var module=assembly.MainModule;
                 var result=new EarlyProviderModule{Path=System.IO.Path.GetFullPath(path),Mvid=module.Mvid,
                     FullName=assembly.Name.FullName,SimpleName=assembly.Name.Name};
-                foreach(var type in module.Types)if(type.Name=="<Module>")foreach(var method in type.Methods)
-                    if(method.Name==".cctor")result.HasInitializer=true;
                 foreach(var attribute in assembly.CustomAttributes)
                 {
                     if(attribute.AttributeType.FullName!=typeof(EarlyPluginActivationProviderAttribute).FullName)continue;
                     // Reject a lookalike attribute from a different assembly; no type resolution is necessary.
                     if(!(attribute.AttributeType.Scope is AssemblyNameReference scope) ||
                         scope.FullName!=typeof(EarlyPluginActivationProviderAttribute).Assembly.GetName().FullName)continue;
+                    // Rechecks still read the attribute metadata. The observer uses the frozen declaration,
+                    // and its payload was already parsed at selection.
+                    if(!discoverProviders)continue;
                     try
                     {
                         if(attribute.ConstructorArguments.Count!=6 || attribute.HasFields || attribute.HasProperties)continue;
@@ -105,6 +106,14 @@ namespace APIShared.DependencyBootstrap
                             result.Declarations.Add(d);
                     }
                     catch{/* Invalid declaration cannot authorize code or disable another consumer. */}
+                }
+                // Cecil's Types getter materializes the full definition table. At selection only a
+                // declaring DLL can supply early code. Keep ordinary modules as identity records for
+                // dependency checks. Both binding rechecks still inspect the owner DLL for an initializer.
+                if(!discoverProviders || result.Declarations.Count!=0)
+                {
+                    foreach(var type in module.Types)if(type.Name=="<Module>")foreach(var method in type.Methods)
+                        if(method.Name==".cctor")result.HasInitializer=true;
                 }
                 return result;
             }
@@ -216,7 +225,7 @@ namespace APIShared.DependencyBootstrap
         private static void CheckDisk(EarlyProviderModule expected)
         {
             EarlyProviderModule actual;
-            try{actual=ReadModule(expected.Path);}catch{throw new EarlyProviderRejectedException("Selected provider module became unreadable.");}
+            try{actual=ReadModule(expected.Path, discoverProviders:false);}catch{throw new EarlyProviderRejectedException("Selected provider module became unreadable.");}
             if(actual.Mvid!=expected.Mvid || actual.FullName!=expected.FullName || actual.HasInitializer)
                 throw new EarlyProviderRejectedException("Selected provider disk identity changed after discovery.");
         }
