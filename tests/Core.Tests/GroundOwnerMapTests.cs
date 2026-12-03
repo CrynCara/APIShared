@@ -15,6 +15,7 @@ namespace Core.Tests
             internal readonly List<(int first, int end)> Rows = new List<(int, int)>();
             internal int Scans, Width = 23, Height = 19;
             internal bool Busy, Replaced;
+            internal readonly HashSet<(int x, int y)> Outside = new HashSet<(int, int)>();
             internal Action LastRow;
 
             public GroundOwnerRead TryBegin(out int width, out int height)
@@ -32,8 +33,10 @@ namespace Core.Tests
                 var state = Validate();
                 if (state != GroundOwnerRead.Ready) return state;
                 Rows.Add((firstRow, endRow));
-                foreach (var b in Buildings)
-                    if (b.Key.y >= firstRow && b.Key.y < endRow) add(b.Key.x, b.Key.y, b.Value);
+                for (int y = firstRow; y < endRow; y++)
+                    for (int x = 0; x < Width; x++)
+                        if (!Outside.Contains((x, y)))
+                            add(x, y, Buildings.TryGetValue((x, y), out int owner) ? owner : 0);
                 if (endRow == Height) LastRow?.Invoke();
                 return GroundOwnerRead.Ready;
             }
@@ -99,6 +102,19 @@ namespace Core.Tests
                     map.Dispose();
                 }
             }
+        }
+
+        [TestMethod]
+        public void NonPlayableCellIsNeverAssignedEvenInsideTheSearchRadius()
+        {
+            var frames = new Frames();
+            frames.Source.Buildings[(4, 4)] = 2;
+            frames.Source.Outside.Add((5, 4));
+            using var map = frames.Owners.Acquire(3);
+            frames.Owners.Boundary(true);
+            frames.Until(() => map.IsReady);
+            Assert.AreEqual(0, map.OwnerAt(5, 4));
+            Assert.AreEqual(2, map.OwnerAt(6, 4), "Distance is geometric and does not depend on pathing.");
         }
 
         private static int Reference(Source source, int radius, int x, int y)

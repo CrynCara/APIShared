@@ -149,7 +149,7 @@ namespace APIShared
             finally { Monitor.Exit(reads.SyncRoot); }
         }
 
-        public GroundOwnerRead TryReadRows(int firstRow, int endRow, Action<int, int, int> add)
+        public GroundOwnerRead TryReadRows(int firstRow, int endRow, Action<int, int, int> copyTile)
         {
             if (!Monitor.TryEnter(reads.SyncRoot)) return GroundOwnerRead.Busy;
             try
@@ -161,9 +161,8 @@ namespace APIShared
                 {
                     for (int x = 0; x < GameTileManagerAPI.MAX_WIDTH; x++)
                     {
-                        if (WorldTileQueries.TryReadBuilding(tiles, x, y, out var tile) &&
-                            tile.BuildingId > 0 && tile.OwnerPlayerId > 0)
-                            add(x, y, tile.OwnerPlayerId);
+                        if (WorldTileQueries.TryReadBuilding(tiles, x, y, out var tile))
+                            copyTile(x, y, tile.BuildingId > 0 ? tile.OwnerPlayerId : 0);
                     }
                 }
                 return reads.TryReadCurrent(world, out _, out _) ? GroundOwnerRead.Ready : GroundOwnerRead.Unavailable;

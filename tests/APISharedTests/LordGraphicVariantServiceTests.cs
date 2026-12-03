@@ -887,7 +887,9 @@ namespace APISharedTests
         private static GroundOwnerMap ScannedMap(int radius, params (int x, int y, int owner)[] buildings)
         {
             var grid = new GroundOwnerGrid(120, 120, radius);
-            foreach (var b in buildings) grid.AddSource(b.x, b.y, b.owner);
+            for (int y = 0; y < grid.Height; y++)
+                for (int x = 0; x < grid.Width; x++) grid.SetPlayableTile(x, y, 0);
+            foreach (var b in buildings) grid.SetPlayableTile(b.x, b.y, b.owner);
             while (!grid.Step(1024)) { }
             var map = new GroundOwnerMap(radius, request => request.Publish(null));
             map.Publish(grid.Complete());

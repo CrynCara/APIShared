@@ -13,11 +13,13 @@ namespace APIShared
         internal sealed class Table
         {
             internal readonly byte[] Cells;
+            internal readonly bool[] Playable;
             internal readonly int Width, Height, Radius;
 
-            internal Table(byte[] cells, int width, int height, int radius)
+            internal Table(byte[] cells, bool[] playable, int width, int height, int radius)
             {
                 Cells = cells;
+                Playable = playable;
                 Width = width;
                 Height = height;
                 Radius = radius;
@@ -49,7 +51,9 @@ namespace APIShared
         {
             Table current = Volatile.Read(ref table);
             if (current == null || (uint)x >= (uint)current.Width || (uint)y >= (uint)current.Height) return 0;
-            int cell = current.Cells[y * current.Width + x];
+            int index = y * current.Width + x;
+            if (!current.Playable[index]) return 0;
+            int cell = current.Cells[index];
             int owner = cell & 15;
             return owner != GroundOwnerGrid.Tie && (cell >> 4) <= Radius ? owner : 0;
         }

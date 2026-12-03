@@ -12,25 +12,29 @@ namespace APIShared
     {
         internal const byte Tie = 15;
         private readonly byte[] cells;
+        private readonly bool[] playable;
         private readonly int[] queue;
         private int head, tail;
 
-        internal GroundOwnerGrid(int width, int height, int radius)
+        internal GroundOwnerGrid(int width, int height, int radius, int[] queue = null)
         {
             Width = width;
             Height = height;
             Radius = radius;
             cells = new byte[width * height];
-            queue = new int[cells.Length];
+            playable = new bool[cells.Length];
+            this.queue = queue ?? new int[cells.Length];
         }
 
         internal int Width { get; }
         internal int Height { get; }
         internal int Radius { get; }
 
-        internal void AddSource(int x, int y, int owner)
+        internal void SetPlayableTile(int x, int y, int owner)
         {
             int index = y * Width + x;
+            playable[index] = true;
+            if (owner == 0) return;
             if (cells[index] == 0) queue[tail++] = index;
             cells[index] = (byte)owner;
         }
@@ -68,7 +72,7 @@ namespace APIShared
             return head == tail;
         }
 
-        internal GroundOwnerMap.Table Complete() => new GroundOwnerMap.Table(cells, Width, Height, Radius);
+        internal GroundOwnerMap.Table Complete() => new GroundOwnerMap.Table(cells, playable, Width, Height, Radius);
     }
 
     internal enum GroundOwnerRead { Ready, Busy, Unavailable }
@@ -76,24 +80,25 @@ namespace APIShared
     internal interface IGroundOwnerSource
     {
         GroundOwnerRead TryBegin(out int width, out int height);
-        GroundOwnerRead TryReadRows(int firstRow, int endRow, Action<int, int, int> add);
+        GroundOwnerRead TryReadRows(int firstRow, int endRow, Action<int, int, int> copyTile);
         GroundOwnerRead Validate();
     }
 
     internal sealed class GroundOwnerSweep
     {
         private readonly IGroundOwnerSource source;
-        private readonly Action<int, int, int> add;
+        private readonly Action<int, int, int> copyTile;
         private readonly List<GroundOwnerMap> requests = new List<GroundOwnerMap>();
         private GroundOwnerMap.Table published;
         private GroundOwnerGrid grid;
+        private int[] frontier;
         private int row;
         private bool computed;
 
         internal GroundOwnerSweep(IGroundOwnerSource source)
         {
             this.source = source;
-            add = (x, y, owner) => grid.AddSource(x, y, owner);
+            copyTile = (x, y, owner) => grid.SetPlayableTile(x, y, owner);
         }
 
         internal int Demand => requests.Count;
@@ -117,6 +122,7 @@ namespace APIShared
         internal void Invalidate()
         {
             grid = null;
+            frontier = null;
             published = null;
             foreach (var request in requests) request.Publish(null);
         }
@@ -127,10 +133,16 @@ namespace APIShared
             if (grid == null)
             {
                 var begin = source.TryBegin(out int width, out int height);
-                if (begin != GroundOwnerRead.Ready) return begin;
+                if (begin != GroundOwnerRead.Ready)
+                {
+                    if (begin == GroundOwnerRead.Unavailable) Invalidate();
+                    return begin;
+                }
                 int radius = 0;
                 foreach (var request in requests) radius = Math.Max(radius, request.Radius);
-                grid = new GroundOwnerGrid(width, height, radius);
+                // Only the cell values are published. Reuse the private search queue across refreshes.
+                if (frontier == null || frontier.Length < width * height) frontier = new int[width * height];
+                grid = new GroundOwnerGrid(width, height, radius, frontier);
                 row = 0;
                 computed = false;
             }
@@ -139,7 +151,7 @@ namespace APIShared
             if (row < grid.Height)
             {
                 int end = Math.Min(grid.Height, row + rows);
-                status = source.TryReadRows(row, end, add);
+                status = source.TryReadRows(row, end, copyTile);
                 if (status == GroundOwnerRead.Ready) row = end;
                 else if (status == GroundOwnerRead.Unavailable) Invalidate();
                 return status;
