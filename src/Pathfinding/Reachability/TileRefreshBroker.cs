@@ -1,5 +1,4 @@
 using System;
-using System.Collections.Generic;
 using System.Threading;
 using APIShared.Events;
 
@@ -65,20 +64,15 @@ namespace APIShared.Pathfinding
     internal sealed class TileRefreshRegistry
     {
         private static readonly Func<TileRefreshRegistration, RegistrationKey> KeyOf = item => item.Key;
-        private readonly object sync = new object();
-        private readonly List<TileRefreshRegistration> registrations = new List<TileRefreshRegistration>();
-        private readonly Action ensureInstalled;
-        private readonly Action<bool> setDemand;
+        private readonly OrderedActivationSet<TileRefreshRegistration> registrations;
         private readonly Action<TileRefreshRegistration, Exception> reportFailure;
-        private TileRefreshRegistration[] active = Array.Empty<TileRefreshRegistration>();
         private long failures;
         [ThreadStatic] private static bool notifying;
 
         internal TileRefreshRegistry(Action ensureInstalled, Action<bool> setDemand,
             Action<TileRefreshRegistration, Exception> reportFailure)
         {
-            this.ensureInstalled = ensureInstalled;
-            this.setDemand = setDemand;
+            registrations = new OrderedActivationSet<TileRefreshRegistration>(KeyOf, ensureInstalled, setDemand);
             this.reportFailure = reportFailure;
         }
 
@@ -93,68 +87,19 @@ namespace APIShared.Pathfinding
                 reason = "Owner GUID, registration ID and callback are required.";
                 return false;
             }
-            lock (sync)
-            {
-                foreach (TileRefreshRegistration existing in registrations)
-                {
-                    if (!existing.Key.Matches(owner, id)) continue;
-                    reason = "This owner already registered that ID.";
-                    return false;
-                }
-                try { ensureInstalled(); }
-                catch (InvalidOperationException error)
-                {
-                    reason = error.Message;
-                    return false;
-                }
-                registration = new TileRefreshRegistration(this, new RegistrationKey(owner, id, order), post);
-                registrations.Add(registration);
-            }
-            reason = string.Empty;
+            var candidate = new TileRefreshRegistration(this, new RegistrationKey(owner, id, order), post);
+            if (!registrations.TryAdd(candidate, out reason)) return false;
+            registration = candidate;
             return true;
         }
 
-        internal void SetEnabled(TileRefreshRegistration registration, bool enabled)
-        {
-            lock (sync)
-            {
-                if (!registrations.Contains(registration)) return;
-                int index = Array.IndexOf(active, registration);
-                if (enabled == (index >= 0)) return;
-                if (enabled)
-                {
-                    TileRefreshRegistration[] next = OrderedRegistrations.WithAdded(active, registration, KeyOf);
-                    // During the first enable, a native reader may enter managed early and see the
-                    // empty snapshot. The inverse order could miss a published active registration.
-                    if (active.Length == 0) setDemand(true);
-                    Volatile.Write(ref active, next);
-                }
-                else RemoveActive(index);
-            }
-        }
+        internal void SetEnabled(TileRefreshRegistration registration, bool enabled) => registrations.SetEnabled(registration, enabled);
 
-        internal void Remove(TileRefreshRegistration registration)
-        {
-            lock (sync)
-            {
-                int index = Array.IndexOf(active, registration);
-                if (index >= 0) RemoveActive(index);
-                registrations.Remove(registration);
-            }
-        }
-
-        private void RemoveActive(int index)
-        {
-            var next = new TileRefreshRegistration[active.Length - 1];
-            Array.Copy(active, 0, next, 0, index);
-            Array.Copy(active, index + 1, next, index, next.Length - index);
-            Volatile.Write(ref active, next);
-            if (next.Length == 0) setDemand(false);
-        }
+        internal void Remove(TileRefreshRegistration registration) => registrations.Remove(registration);
 
         internal void Invoke(IntPtr manager, int tileY, int tileId, TileRefreshNative.NativeCall original)
         {
-            TileRefreshRegistration[] snapshot = Volatile.Read(ref active);
+            TileRefreshRegistration[] snapshot = registrations.Active;
             original(manager, tileY, tileId);
             if (snapshot.Length == 0 || notifying) return;
             notifying = true;

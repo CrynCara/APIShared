@@ -2556,6 +2556,42 @@ both loader extent and payment consumer, the genuine managed field/array/method 
 and installed enum meanings, then rerun alias and sentinel-buffer tests before rebinding.
 
 
+## Path-component reachability broker
+
+`PclReachabilityNative` requires the reference image
+`FBCB93195FC7EFCA9BDAC5204852EFDD76F9818F59A6711750D77C9CEF2831E2`.
+The Win64 helper at `0xE2610` takes RCX, EDX, R8D, R9D and a fifth
+32-bit mode at entry RSP+0x28. It returns a 32-bit value in EAX. The 6-byte
+Indirect patch displaces the first three pushes. The remaining PUSH, LEA RBP
+and SUB RSP are in the verified continuation window. Revalidate the whole
+23-byte prefix and the emitted trampoline. Respect the original's query
+effects, including the write through RCX seen at 0xE2660.
+
+The active bridge packs the original return address into the unused high halves
+of the two 32-bit arguments in RDX and R8. Both paths tail-jump with the entry
+stack intact. The active thunk unpacks the address before dispatch and preserves
+the low halves as signed arguments. The mode stays in the caller's stack. Keep
+follow-jump and follow-call disabled. The Windows synthetic fixture verifies
+the signed mode, EAX result and exact observed caller address through the
+actual RedBird prepared entry.
+
+The audited input dispatcher at `0x8C5F0` uses the returned value as a boolean
+at offsets `0x8D632`, `0x8D71D`, `0x8DA4D`, `0x8E460`, `0x8E549`,
+`0x8E872`, `0x8E8EF` and `0x8F1C4`. These are return addresses. The broker
+rechecks the corresponding short CALL and result-consumer window on attributed
+queries. Audit the use at each site again after an update. The call at `0x196523` stores AX as
+a path-component ID. GateRouting can replace the call leading to `0x8F1C4`.
+Its opt-in effective-result adapter forwards the provenance for that one query
+after validating the live MOV and CMOVNE at `0x8F1CD`. Legacy provider queries
+remain unattributed. The adapter leaves the provider's final cursor decision
+after the effective result.
+
+The warmed .NET Framework 4.8.1 fixture measured median dispatch times of
+3.72 ns for the direct delegate, 6.93 ns through the empty managed dispatcher
+and 37.83 ns with one pass-through transform. Both managed scenarios allocated
+zero bytes per call. These are fixture timings for the compiled dispatcher.
+They exclude live native work, the bridge and caller-byte reads.
+
 ## Tile refresh observation
 
 `TileRefreshNative` binds the reference image

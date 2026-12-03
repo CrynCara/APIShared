@@ -1418,6 +1418,7 @@ APIShared.GateRouting.Native.GateRoutingNativeHooks | public static bool TryRequ
 APIShared.GateRouting.Native.GateRoutingNativeHooks | public void InstallComparisons(APIShared.GateRouting.Native.CapturerComparisonCallback pcl, APIShared.GateRouting.Native.CapturerComparisonCallback builder)
 APIShared.GateRouting.Native.GateRoutingNativeHooks | public void InstallDescent(APIShared.GateRouting.Native.CapturerComparisonCallback decision, APIShared.GateRouting.Native.CapturerComparisonCallback beforeCallback, APIShared.GateRouting.Native.CapturerComparisonCallback afterCallback, System.IntPtr activation, System.IntPtr diagnosticActivation)
 APIShared.GateRouting.Native.GateRoutingNativeHooks | public void InstallMovement(System.IntPtr slots, System.IntPtr tactical, APIShared.GateRouting.Native.GateRoutingNativeHooks.BuildingConsumerDelegate alternate, APIShared.GateRouting.Native.GateRoutingNativeHooks.CandidateSearchDelegate candidates, APIShared.GateRouting.Native.GateRoutingNativeHooks.AiTacticalTargetDelegate ai, APIShared.GateRouting.Native.GateRoutingNativeHooks.DirectTileSearchDelegate direct, APIShared.GateRouting.Native.GateRoutingNativeHooks.CursorPclDecisionDelegate cursor)
+APIShared.GateRouting.Native.GateRoutingNativeHooks | public void InstallMovementWithEffectivePcl(System.IntPtr slots, System.IntPtr tactical, APIShared.GateRouting.Native.GateRoutingNativeHooks.BuildingConsumerDelegate alternate, APIShared.GateRouting.Native.GateRoutingNativeHooks.CandidateSearchDelegate candidates, APIShared.GateRouting.Native.GateRoutingNativeHooks.AiTacticalTargetDelegate ai, APIShared.GateRouting.Native.GateRoutingNativeHooks.DirectTileSearchDelegate direct, APIShared.GateRouting.Native.GateRoutingNativeHooks.EffectiveCursorPclDecisionDelegate cursor)
 APIShared.GateRouting.Native.GateRoutingNativeHooks.AiTacticalTargetDelegate | public delegate void APIShared.GateRouting.Native.GateRoutingNativeHooks.AiTacticalTargetDelegate(System.IntPtr tribeManager, int tribeId)
 APIShared.GateRouting.Native.GateRoutingNativeHooks.AttackApproachDelegate | public delegate void APIShared.GateRouting.Native.GateRoutingNativeHooks.AttackApproachDelegate(System.IntPtr manager, int tribeId, int targetContext, uint x, uint y, int resultCount, int region, int movementClass)
 APIShared.GateRouting.Native.GateRoutingNativeHooks.BuildingApproachDelegate | public delegate void APIShared.GateRouting.Native.GateRoutingNativeHooks.BuildingApproachDelegate(System.IntPtr manager, int tribeId, int buildingId, int resultCount, int region, int movementClass)
@@ -1426,6 +1427,7 @@ APIShared.GateRouting.Native.GateRoutingNativeHooks.CandidateSearchDelegate | pu
 APIShared.GateRouting.Native.GateRoutingNativeHooks.CursorMoveDelegate | public delegate void APIShared.GateRouting.Native.GateRoutingNativeHooks.CursorMoveDelegate(System.IntPtr unitManager, int tribeId, int targetX, int targetY, int targetContext, int actionFlags)
 APIShared.GateRouting.Native.GateRoutingNativeHooks.CursorPclDecisionDelegate | public delegate int APIShared.GateRouting.Native.GateRoutingNativeHooks.CursorPclDecisionDelegate(System.IntPtr manager, int player, int targetPcl, int sourcePcl, int mode, int unitId)
 APIShared.GateRouting.Native.GateRoutingNativeHooks.DirectTileSearchDelegate | public delegate int APIShared.GateRouting.Native.GateRoutingNativeHooks.DirectTileSearchDelegate(System.IntPtr manager, int x, int y, int argument4, int argument5, int argument6)
+APIShared.GateRouting.Native.GateRoutingNativeHooks.EffectiveCursorPclDecisionDelegate | public delegate int APIShared.GateRouting.Native.GateRoutingNativeHooks.EffectiveCursorPclDecisionDelegate(System.IntPtr manager, int player, int targetPcl, int sourcePcl, int mode, int unitId, int effectiveResult)
 APIShared.GateRouting.Native.GateRoutingNativeHooks.PathBuilderDelegate | public delegate int APIShared.GateRouting.Native.GateRoutingNativeHooks.PathBuilderDelegate(System.IntPtr manager, int playerId, int profile)
 APIShared.GateRouting.Native.GateRoutingNativeHooks.PclReachabilityDelegate | public delegate int APIShared.GateRouting.Native.GateRoutingNativeHooks.PclReachabilityDelegate(System.IntPtr manager, int player, int targetPcl, int sourcePcl, int mode)
 APIShared.GateRouting.Native.GateRoutingNativeLayout | public static class APIShared.GateRouting.Native.GateRoutingNativeLayout
@@ -3045,6 +3047,27 @@ APIShared.Pathfinding.PathReachabilityResult | public enum APIShared.Pathfinding
 APIShared.Pathfinding.PathReachabilityResult | Connected = 2
 APIShared.Pathfinding.PathReachabilityResult | Unknown = 0
 APIShared.Pathfinding.PathReachabilityResult | Unreachable = 1
+APIShared.Pathfinding.PclReachabilityBroker | public static class APIShared.Pathfinding.PclReachabilityBroker
+APIShared.Pathfinding.PclReachabilityBroker | public static bool TryRegister(string ownerGuid, string registrationId, int order, APIShared.Pathfinding.PclReachabilityScope scope, APIShared.Pathfinding.PclReachabilityTransform transform, out APIShared.Pathfinding.PclReachabilityRegistration registration, out string reason)
+APIShared.Pathfinding.PclReachabilityBroker | public static int CallOriginal(System.IntPtr manager, int player, int firstComponent, int secondComponent, int mode)
+APIShared.Pathfinding.PclReachabilityBroker | public static long CallbackFailures { get; }
+APIShared.Pathfinding.PclReachabilityRegistration | public sealed class APIShared.Pathfinding.PclReachabilityRegistration : System.IDisposable
+APIShared.Pathfinding.PclReachabilityRegistration | public void Dispose()
+APIShared.Pathfinding.PclReachabilityRegistration | public void SetEnabled(bool enabled)
+APIShared.Pathfinding.PclReachabilityResult | public struct APIShared.Pathfinding.PclReachabilityResult
+APIShared.Pathfinding.PclReachabilityResult | public System.IntPtr Manager { get; }
+APIShared.Pathfinding.PclReachabilityResult | public bool IsDispatcherBoolean { get; }
+APIShared.Pathfinding.PclReachabilityResult | public int CurrentResult { get; }
+APIShared.Pathfinding.PclReachabilityResult | public int FirstComponent { get; }
+APIShared.Pathfinding.PclReachabilityResult | public int Mode { get; }
+APIShared.Pathfinding.PclReachabilityResult | public int NativeReturnRva { get; }
+APIShared.Pathfinding.PclReachabilityResult | public int OriginalResult { get; }
+APIShared.Pathfinding.PclReachabilityResult | public int Player { get; }
+APIShared.Pathfinding.PclReachabilityResult | public int SecondComponent { get; }
+APIShared.Pathfinding.PclReachabilityScope | public enum APIShared.Pathfinding.PclReachabilityScope : int
+APIShared.Pathfinding.PclReachabilityScope | AllQueries = 0
+APIShared.Pathfinding.PclReachabilityScope | DispatcherBoolean = 1
+APIShared.Pathfinding.PclReachabilityTransform | public delegate int? APIShared.Pathfinding.PclReachabilityTransform(in APIShared.Pathfinding.PclReachabilityResult query)
 APIShared.Pathfinding.RouteEngineFeatures | public enum APIShared.Pathfinding.RouteEngineFeatures : int
 APIShared.Pathfinding.RouteEngineFeatures | None = 0
 APIShared.Pathfinding.RouteEngineFeatures | ReplanPolicies = 2

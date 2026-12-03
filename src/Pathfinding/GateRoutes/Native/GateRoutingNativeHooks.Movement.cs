@@ -1,6 +1,7 @@
 using System;
 using System.Runtime.InteropServices;
 using System.Collections.Generic;
+using APIShared.Pathfinding;
 using BepInEx.Logging;
 using RedBird.Abstractions.Hooks;
 using RedBird.Abstractions.Hooks.Transaction;
@@ -20,8 +21,25 @@ namespace APIShared.GateRouting.Native
         /// Existing builder/attack/building/cursor-command function detours are not installed here.</summary>
         public void InstallMovement(IntPtr slots,IntPtr tactical, BuildingConsumerDelegate alternate,
             CandidateSearchDelegate candidates,AiTacticalTargetDelegate ai,DirectTileSearchDelegate direct,CursorPclDecisionDelegate cursor)
+            => InstallMovementCore(slots, tactical, alternate, candidates, ai, direct, cursor, null);
+
+        /// <summary>Installs the same native movement adapters using an effective-result cursor policy.
+        /// The original PCL query runs once before the policy. The shared broker uses the audited
+        /// cursor provenance when it owns the native entry. Otherwise the live entry supplies the
+        /// effective result. The policy runs on the native caller's thread after publication.</summary>
+        /// <remarks>Retain buffers and callbacks for the process. As with InstallMovement, the policy
+        /// may run only after full validation. A published adapter is permanent.</remarks>
+        public void InstallMovementWithEffectivePcl(IntPtr slots, IntPtr tactical, BuildingConsumerDelegate alternate,
+            CandidateSearchDelegate candidates, AiTacticalTargetDelegate ai, DirectTileSearchDelegate direct,
+            EffectiveCursorPclDecisionDelegate cursor)
+            => InstallMovementCore(slots, tactical, alternate, candidates, ai, direct, null, cursor);
+
+        private void InstallMovementCore(IntPtr slots, IntPtr tactical, BuildingConsumerDelegate alternate,
+            CandidateSearchDelegate candidates, AiTacticalTargetDelegate ai, DirectTileSearchDelegate direct,
+            CursorPclDecisionDelegate cursor, EffectiveCursorPclDecisionDelegate effectiveCursor)
         {
-            if(slots==IntPtr.Zero||tactical==IntPtr.Zero||alternate==null||candidates==null||ai==null||direct==null||cursor==null)throw new ArgumentException("Buffers and callbacks required");
+            if(slots==IntPtr.Zero||tactical==IntPtr.Zero||alternate==null||candidates==null||ai==null||direct==null||
+                (cursor==null&&effectiveCursor==null))throw new ArgumentException("Buffers and callbacks required");
             movementPublication.ThrowIfUnavailable();
             if(movementAttempted)throw new InvalidOperationException("Gate movement installation already attempted");
             movementAttempted=true;
@@ -35,8 +53,18 @@ namespace APIShared.GateRouting.Native
                 new IntPtr(unchecked((long)(libraryBase + EnemyGatePathfindingNativeDefinition.PclReachabilityRva))));
             rootedDirectCursorSearch = (manager, x, y, a4, a5, a6) =>
                 movementPublication.IsReady ? direct(manager, x, y, a4, a5, a6) : originalDirectCursorSearch(manager, x, y, a4, a5, a6);
-            rootedCursorPclDecision = (manager, player, target, source, mode, unit) =>
-                movementPublication.IsReady ? cursor(manager, player, target, source, mode, unit) : originalPclReachability(manager, player, target, source, mode);
+            rootedCursorPclDecision = effectiveCursor == null
+                ? (manager, player, target, source, mode, unit) =>
+                    movementPublication.IsReady ? cursor(manager, player, target, source, mode, unit) :
+                        originalPclReachability(manager, player, target, source, mode)
+                : (manager, player, target, source, mode, unit) =>
+                {
+                    if (!movementPublication.IsReady)
+                        return originalPclReachability(manager, player, target, source, mode);
+                    if (!PclReachabilityNative.TryInvokePublishedGateCursor(manager, player, target, source, mode, out int result))
+                        result = originalPclReachability(manager, player, target, source, mode);
+                    return effectiveCursor(manager, player, target, source, mode, unit, result);
+                };
             // Claimed for APIShared before the transaction; released when it was not published.
             ApiSharedNativeSites.Claim(Sites, ApiSharedNativeSites.GateMovement, ApiSharedNativeSites.GateMovementSpans(),
                 reason => new InvalidOperationException(reason));

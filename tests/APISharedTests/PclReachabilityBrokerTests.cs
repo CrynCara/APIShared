@@ -1,0 +1,315 @@
+using System;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.Linq;
+using System.Runtime.InteropServices;
+using APIShared;
+using APIShared.Audio;
+using APIShared.NativeSites;
+using APIShared.Pathfinding;
+using Iced.Intel;
+using Microsoft.VisualStudio.TestTools.UnitTesting;
+using Mono.Cecil;
+using Mono.Cecil.Cil;
+using RedBird.X64.Assembly;
+using static Iced.Intel.AssemblerRegisters;
+
+namespace APISharedTests
+{
+    [TestClass, DoNotParallelize]
+    public sealed class PclReachabilityBrokerTests
+    {
+        private const int CursorReturn = 0x8F1C4;
+        private const int ComponentReturn = 0x196528;
+        private static readonly PclReachabilityNative.NativeCall Original = (_, player, first, second, mode) =>
+            player + first + second + mode;
+        private static readonly PclReachabilityTransform Observe = (in PclReachabilityResult _) => null;
+        private static readonly List<object> NativeRoots = new List<object>();
+
+        public TestContext TestContext { get; set; }
+
+        [TestMethod]
+        public void OriginalRunsOnceAndTransformsComposeWithoutLosingNativeResult()
+        {
+            int calls = 0, reports = 0;
+            var seen = new List<(int Original, int Current, string Callback)>();
+            var registry = new PclReachabilityRegistry(() => { }, _ => { }, (_, __) =>
+            {
+                reports++;
+                throw new InvalidOperationException("unavailable diagnostics");
+            });
+            PclReachabilityRegistration Register(string owner, int order, PclReachabilityScope scope, PclReachabilityTransform transform)
+            {
+                Assert.IsTrue(registry.TryRegister(owner, "id", order, scope, transform, out var result, out _));
+                result.SetEnabled(true);
+                return result;
+            }
+            Register("z", 1, PclReachabilityScope.AllQueries, (in PclReachabilityResult q) =>
+            {
+                seen.Add((q.OriginalResult, q.CurrentResult, "last"));
+                return q.CurrentResult + 12;
+            });
+            Register("b", 0, PclReachabilityScope.DispatcherBoolean, (in PclReachabilityResult q) =>
+            {
+                seen.Add((q.OriginalResult, q.CurrentResult, "invalid"));
+                return 17;
+            });
+            Register("a", 0, PclReachabilityScope.AllQueries, (in PclReachabilityResult q) =>
+            {
+                seen.Add((q.OriginalResult, q.CurrentResult, "throw"));
+                throw new ArgumentException("observer");
+            });
+            var first = Register("first", -1, PclReachabilityScope.DispatcherBoolean, (in PclReachabilityResult q) =>
+            {
+                seen.Add((q.OriginalResult, q.CurrentResult, "first"));
+                return 1;
+            });
+            Assert.IsFalse(registry.TryRegister("z", "id", 5, PclReachabilityScope.AllQueries, Observe, out _, out _));
+            int RunOriginal(IntPtr _, int player, int source, int target, int mode)
+            {
+                calls++;
+                return player + source + target + mode;
+            }
+            Assert.AreEqual(13, registry.Invoke(IntPtr.Zero, 1, 10, 20, 11, CursorReturn, RunOriginal));
+            Assert.AreEqual(1, calls);
+            Assert.AreEqual(2L, registry.CallbackFailures);
+            Assert.AreEqual(2, reports);
+            CollectionAssert.AreEqual(new[] {
+                (42, 42, "first"), (42, 1, "throw"), (42, 1, "invalid"), (42, 1, "last")
+            }, seen);
+            first.Dispose();
+            first.SetEnabled(true);
+            seen.Clear();
+            Assert.AreEqual(54, registry.Invoke(IntPtr.Zero, 1, 10, 20, 11, CursorReturn, RunOriginal));
+            Assert.AreEqual(3, seen.Count);
+            Assert.AreEqual(2, reports);
+        }
+
+        [TestMethod]
+        public void BooleanScopePreservesOtherCallersAndNestedCalls()
+        {
+            int originalCalls = 0, observedCalls = 0, nested = 0;
+            var registry = new PclReachabilityRegistry(() => { }, _ => { }, (_, __) => { });
+            int RunOriginal(IntPtr _, int player, int first, int second, int mode)
+            {
+                originalCalls++;
+                return player + first + second + mode;
+            }
+            Assert.IsTrue(registry.TryRegister("naval-like", "id", 0, PclReachabilityScope.DispatcherBoolean,
+                (in PclReachabilityResult q) =>
+                {
+                    observedCalls++;
+                    nested = registry.Invoke(q.Manager, q.Player, q.FirstComponent, q.SecondComponent,
+                        q.Mode, CursorReturn, RunOriginal);
+                    return 0;
+                }, out var handle, out _));
+            Assert.AreEqual(42, registry.Invoke(IntPtr.Zero, 1, 10, 20, 11, CursorReturn, RunOriginal));
+            handle.SetEnabled(true);
+
+            foreach (int site in new[] { -1, ComponentReturn, 0x18E3BE, 0x8F1CD })
+                Assert.AreEqual(42, registry.Invoke(IntPtr.Zero, 1, 10, 20, 11, site, RunOriginal));
+            foreach (int site in new[] { 0x8D632, 0x8D71D, 0x8DA4D, 0x8E460, 0x8E549, 0x8E872, 0x8E8EF, CursorReturn })
+                Assert.AreEqual(0, registry.Invoke(IntPtr.Zero, 1, 10, 20, 11, site, RunOriginal));
+            Assert.AreEqual(8, observedCalls);
+            Assert.AreEqual(21, originalCalls);
+            Assert.AreEqual(42, nested);
+            var nativeFailure = new InvalidOperationException("original");
+            Assert.AreSame(nativeFailure, Assert.Throws<InvalidOperationException>(() =>
+                registry.Invoke(IntPtr.Zero, 1, 10, 20, 11, CursorReturn, (_, __, ___, ____, _____) => throw nativeFailure)));
+            Assert.AreEqual(8, observedCalls);
+        }
+
+        [TestMethod]
+        public unsafe void ChangedCallerBytesLoseBooleanProvenance()
+        {
+            byte[] witness = PclReachabilityNative.DispatcherWitness(CursorReturn).ToArray();
+            Assert.IsTrue(witness.Length > 6);
+            fixed (byte* start = witness)
+            {
+                ulong image = (ulong)start - (CursorReturn - 5);
+                ulong address = image + CursorReturn;
+                uint length = (uint)(CursorReturn + witness.Length - 5);
+                Assert.AreEqual(CursorReturn, PclReachabilityNative.ClassifyReturnAddress(image, length, address));
+                Assert.IsTrue(PclReachabilityNative.VerifyGateContinuation(image, length));
+                Assert.AreEqual(-1, PclReachabilityNative.ClassifyReturnAddress(image, length - 1, address));
+                witness[5] ^= 1; // Changes the result consumer but leaves the native return address unchanged.
+                Assert.AreEqual(-1, PclReachabilityNative.ClassifyReturnAddress(image, length, address));
+                witness[5] ^= 1;
+                witness[1] ^= 1; // An enclosing foreign adapter can also change the original CALL.
+                Assert.AreEqual(-1, PclReachabilityNative.ClassifyReturnAddress(image, length, address));
+                Assert.IsTrue(PclReachabilityNative.VerifyGateContinuation(image, length));
+                witness[witness.Length - 1] ^= 1;
+                Assert.IsFalse(PclReachabilityNative.VerifyGateContinuation(image, length));
+            }
+        }
+
+        [TestMethod]
+        public void PublishedGateCursorGetsIndependentProvenanceOnlyForItsOwnQuery()
+        {
+            bool match = true;
+            int verifyCalls = 0, transforms = 0, nested = 0;
+            var registry = new PclReachabilityRegistry(() => { }, _ => { }, (_, __) => { }, () =>
+            {
+                verifyCalls++;
+                return match;
+            });
+            Assert.IsTrue(registry.TryRegister("naval-like", "policy", 0, PclReachabilityScope.DispatcherBoolean,
+                (in PclReachabilityResult query) =>
+                {
+                    transforms++;
+                    nested = registry.Invoke(query.Manager, query.Player, query.FirstComponent,
+                        query.SecondComponent, query.Mode, -1, Original);
+                    return 1;
+                }, out var handle, out _));
+            Assert.AreEqual(42, registry.Invoke(IntPtr.Zero, 1, 10, 20, 11, -1, Original, publishedGateCursor: true));
+            Assert.AreEqual(0, verifyCalls);
+            handle.SetEnabled(true);
+            Assert.AreEqual(42, registry.Invoke(IntPtr.Zero, 1, 10, 20, 11, -1, Original));
+            Assert.AreEqual(0, verifyCalls);
+            Assert.AreEqual(1, registry.Invoke(IntPtr.Zero, 1, 10, 20, 11, -1, Original, publishedGateCursor: true));
+            Assert.AreEqual(42, nested);
+            match = false;
+            Assert.AreEqual(42, registry.Invoke(IntPtr.Zero, 1, 10, 20, 11, -1, Original, publishedGateCursor: true));
+            Assert.AreEqual(2, verifyCalls);
+            Assert.AreEqual(1, transforms);
+        }
+
+        [TestMethod]
+        public void CompiledFastReturnAllocatesNothing()
+        {
+            using (var module = ModuleDefinition.ReadModule(typeof(PclReachabilityBroker).Assembly.Location))
+            {
+                foreach (Type type in new[] { typeof(PclReachabilityRegistry), typeof(TileRefreshRegistry) })
+                {
+                    var dispatch = module.GetType(type.FullName).Methods.Single(method => method.Name == "Invoke");
+                    Assert.IsFalse(dispatch.Body.Instructions.Any(i => i.OpCode == OpCodes.Newobj || i.OpCode == OpCodes.Box),
+                        "The dispatcher must not allocate before returning to the existing original path.");
+                }
+            }
+            var registry = new PclReachabilityRegistry(() => { }, _ => { }, (_, __) => { });
+            Assert.IsTrue(registry.TryRegister("fixture", "id", 0, PclReachabilityScope.AllQueries, Observe, out var handle, out _));
+            int Run() => registry.Invoke(IntPtr.Zero, 1, 10, 20, 11, CursorReturn, Original);
+            for (int state = 0; state < 2; state++)
+            {
+                handle.SetEnabled(state != 0);
+                for (int i = 0; i < 2000; i++) Run();
+                long before = GC.GetAllocatedBytesForCurrentThread();
+                for (int i = 0; i < 20000; i++) Run();
+                long allocated = GC.GetAllocatedBytesForCurrentThread() - before;
+                Assert.AreEqual(0L, allocated, "State " + state);
+            }
+        }
+
+        [TestMethod]
+        public void WarmedManagedTimingUsesEquivalentCompiledPaths()
+        {
+            var registry = new PclReachabilityRegistry(() => { }, _ => { }, (_, __) => { });
+            Assert.IsTrue(registry.TryRegister("fixture", "id", 0, PclReachabilityScope.AllQueries, Observe, out var handle, out _));
+            Func<int> direct = () => Original(IntPtr.Zero, 1, 10, 20, 11);
+            Func<int> dispatch = () => registry.Invoke(IntPtr.Zero, 1, 10, 20, 11, CursorReturn, Original);
+            const int repetitions = 250000;
+            double Sample(Func<int> method)
+            {
+                for (int i = 0; i < 4000; i++) method();
+                var timings = new double[5];
+                for (int trial = 0; trial < timings.Length; trial++)
+                {
+                    int sum = 0;
+                    long start = Stopwatch.GetTimestamp();
+                    for (int i = 0; i < repetitions; i++) sum += method();
+                    long elapsed = Stopwatch.GetTimestamp() - start;
+                    Assert.AreEqual(42 * repetitions, sum);
+                    timings[trial] = elapsed * (1e9 / Stopwatch.Frequency / repetitions);
+                }
+                Array.Sort(timings);
+                return timings[timings.Length / 2];
+            }
+            double directTime = Sample(direct);
+            double empty = Sample(dispatch);
+            handle.SetEnabled(true);
+            double one = Sample(dispatch);
+            TestContext.WriteLine("PCL_TIMING median ns/call direct={0:F2}, managed-empty={1:F2}, one-pass-transform={2:F2}", directTime, empty, one);
+        }
+
+        [DllImport("kernel32.dll")]
+        private static extern IntPtr VirtualAlloc(IntPtr address, UIntPtr size, uint allocation, uint protection);
+        [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
+        private delegate int ExecuteCaller();
+
+        [TestMethod]
+        public void ProductionBridgePreservesFifthArgumentReturnAddressAndNativeEax()
+        {
+            var received = new List<(IntPtr Manager, int Player, int First, int Second, int Mode)>();
+            var attributed = new List<ulong>();
+            PclReachabilityNative.NativeCall nativeTail = (m, p, first, second, mode) =>
+            {
+                received.Add((m, p, first, second, mode));
+                return -138719;
+            };
+            using (var template = ExecutableFunction.Create(asm =>
+            {
+                asm.db(PclReachabilityNative.Entry);
+                asm.add(rsp, 0x988);
+                asm.pop(r14); asm.pop(r13); asm.pop(r12); asm.pop(rbp);
+                asm.mov(rax, unchecked((ulong)Marshal.GetFunctionPointerForDelegate(nativeTail).ToInt64()));
+                asm.jmp(rax);
+            }))
+            {
+                // Retain synthetic plugin-like code and the published detour for the test process.
+                IntPtr target = VirtualAlloc(IntPtr.Zero, new UIntPtr(16384), 0x3000, 0x40);
+                Assert.AreNotEqual(IntPtr.Zero, target);
+                var bytes = new byte[64];
+                Marshal.Copy(template.EntryPoint, bytes, 0, bytes.Length);
+                Marshal.Copy(bytes, 0, target, bytes.Length);
+                IntPtr demand = Marshal.AllocHGlobal(1);
+                Marshal.WriteByte(demand, 0);
+                PclReachabilityNative.NativeCall raw = null;
+                PclReachabilityNative.NativeCall fallback = (m, p, x, y, mode) =>
+                    throw new InvalidOperationException("The bridge lost its attributed frame.");
+                PclReachabilityNative.AttributedCall observer = (m, packedPlayer, packedFirst, y, mode) =>
+                {
+                    attributed.Add(PclReachabilityNative.UnpackReturnAddress(packedPlayer, packedFirst));
+                    return raw(m, unchecked((int)packedPlayer), unchecked((int)packedFirst), y, mode) + 3;
+                };
+                var bridge = new PclQueryBridge(observer, demand);
+                var hook = PclReachabilityNative.PrepareHook(target, fallback, bridge);
+                NativeRoots.AddRange(new object[] { nativeTail, fallback, observer, demand, bridge, hook });
+                NativeIndirectEntry.Validate(hook, target, PclReachabilityNative.Entry, PclReachabilityNative.DisplacedLength, installed: false);
+                raw = hook.Original;
+                bridge.Validate(hook);
+                hook.Enable();
+                NativeIndirectEntry.Validate(hook, target, PclReachabilityNative.Entry, PclReachabilityNative.DisplacedLength, installed: true);
+
+                using (var caller = ExecutableFunction.Create(asm =>
+                {
+                    asm.sub(rsp, 0x38);
+                    asm.mov(rcx, 0x23100333);
+                    asm.mov(edx, -9);
+                    asm.mov(r8d, 732);
+                    asm.mov(r9d, -221);
+                    asm.mov(__dword_ptr[rsp + 0x20], -2738291);
+                    asm.mov(rax, unchecked((ulong)target.ToInt64()));
+                    asm.call(rax);
+                    asm.add(rsp, 0x38);
+                    asm.ret();
+                }))
+                {
+                    var decoder = SoundBridgeCode.Open(caller.EntryPoint);
+                    Iced.Intel.Instruction instruction;
+                    do { instruction = decoder.Decode(); } while (instruction.Mnemonic != Mnemonic.Call && !instruction.IsInvalid);
+                    Assert.AreEqual(Mnemonic.Call, instruction.Mnemonic);
+                    var execute = Marshal.GetDelegateForFunctionPointer<ExecuteCaller>(caller.EntryPoint);
+                    Assert.AreEqual(-138719, execute());
+                    Marshal.WriteByte(demand, 1);
+                    Assert.AreEqual(-138716, execute());
+                    Marshal.WriteByte(demand, 0);
+                    Assert.AreEqual(-138719, execute());
+                    CollectionAssert.AreEqual(new[] { instruction.NextIP }, attributed);
+                    Assert.AreEqual(3, received.Count);
+                    foreach (var tuple in received)
+                        Assert.AreEqual((new IntPtr(0x23100333), -9, 732, -221, -2738291), tuple);
+                }
+            }
+        }
+    }
+}

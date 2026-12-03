@@ -8,6 +8,18 @@ namespace ThirdPartyMod
 {
     internal static class PathfindingReplacementExample
     {
+        // Keep an existing consumer's input-scope check inside its transform. The broker
+        // additionally limits this registration to audited direct boolean callers.
+        internal static PclReachabilityRegistration PrepareDispatcherPolicy(
+            string ownerGuid, PclReachabilityTransform transform, Action<string> log)
+        {
+            if (PclReachabilityBroker.TryRegister(ownerGuid, "dispatcher-policy", 0,
+                PclReachabilityScope.DispatcherBoolean, transform, out var registration, out var reason))
+                return registration;
+            log("Dispatcher policy unavailable: " + reason);
+            return null;
+        }
+
         // Register during LibraryLoaded after APIShared. Enable only after any related
         // consumer state is ready. Dispose an unused handle if that preparation fails.
         internal static TileRefreshRegistration PrepareTileRefreshObserver(

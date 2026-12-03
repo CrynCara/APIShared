@@ -61,6 +61,41 @@ count as Vanilla counts them.
   hook between a Vanilla query and Vanilla's use of its result. It keeps no cache; gates and buildings
   change the graph at any moment, so cache briefly and deterministically on the caller side.
 
+## Transforming the native path-component result
+
+Use [PclReachabilityBroker](../src/Pathfinding/Reachability/PclReachabilityBroker.cs)
+for a call-site-sensitive transformation of an existing native query.
+[PathReachability](../src/Pathfinding/Reachability/PathReachability.cs) remains the
+API for a mod that only wants to ask a reachability question. The broker always
+runs the original query first, including its native bookkeeping. Each transform
+receives the original and the effective value so far. Return null to preserve
+the current value, or return a valid replacement. CallOriginal explicitly runs
+the owned Vanilla trampoline and requires a successful broker installation.
+
+Register on the Unity thread during LibraryLoaded after APIShared. The returned
+handle starts disabled. Enable it after the rest of the consumer has initialized.
+Dispose it to remove it from future snapshots. A query already in flight can
+finish with its captured registrations. Callbacks run synchronously on the query's
+thread in ascending priority, owner GUID and registration ID order. A reentrant
+query from a transform runs the original without another set of transforms.
+
+The native result can be a path-component ID. Use DispatcherBoolean for policies
+that return only zero or one. This scope admits only eight audited direct boolean
+calls in the native input dispatcher whose live CALL and result-consumer bytes
+match the audit. It also admits the same cursor branch when APIShared's published
+[effective gate cursor adapter](GATE_ROUTING.md#effective-cursor-decisions) forwards
+the query and verifies the live continuation. The consumer must establish its own
+conditions, such as the current selected units. Ordinary managed queries have no
+dispatcher provenance. Keep any existing cursor decision after the effective result.
+
+Only apply an AllQueries transform when you understand the caller's result
+domain. An effective result can depend on selection, invocation context and
+active registrations. Region IDs and movement mode alone are insufficient cache
+keys. Keep native-only cache proofs on explicit Vanilla queries. Handle any
+legacy entry-owner conflict before enabling a consumer. Shared registration
+refuses an occupied entry. See the
+[native update contract](../UpdateToNewDLL.md#path-component-reachability-broker).
+
 ## Limits
 
 - Rules affect only routes of engines that support the contract; with several engines, each states
