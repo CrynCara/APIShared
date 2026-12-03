@@ -679,8 +679,11 @@ and prebuilt ledger/physical-state publication. Forced asynchronous thread
 termination, process/native faults and unlocked foreign writes are outside it.
 
 This service refuses its own exchanges throughout the native add-goods wrapper's
-entire Pre/Original/Post chain, including nested calls. That preserves the native
-arrival-admission assumptions. Arbitrary foreign callbacks rewriting quantity,
+entire Pre/Original/Post chain, including nested calls. NativeStorage and
+`ProductionGoodsReceived` share the managed Script Extender wrapper. Storage
+checks the effective arguments after Pre, and production receipts measure the
+result of an admitted Original call. A rejected addition still reaches the
+legacy Script Extender Post with its original event arguments. Arbitrary foreign callbacks rewriting quantity,
 good, identity or native stock can violate producer accounting independently;
 this storage backend does not itself supply a lossless worker queue or rewrite
 Vanilla's failed-admission behavior. Registered custom workshop outputs use the

@@ -5,7 +5,6 @@ using System.Reflection.Emit;
 using Mono.Cecil;
 using Mono.Cecil.Cil;
 using MonoMod.Cil;
-using MonoMod.Utils;
 using RedBird.Core.Memory;
 using SHCDESE.API;
 using SHCDESE.Interop;
@@ -48,8 +47,6 @@ namespace APIShared.Economy
             il.Emit(System.Reflection.Emit.OpCodes.Callvirt,delegateType.GetMethod("Invoke"));il.Emit(System.Reflection.Emit.OpCodes.Ret);
             return (ProductionGoodsForward)method.CreateDelegate(typeof(ProductionGoodsForward));
         }
-        internal static void Validate(MethodInfo method)
-        {OriginalDelegateType(method);using(var definition=new DynamicMethodDefinition(method))using(var il=new ILContext(definition.Definition))Find(il);}
         private static Instruction Find(ILContext il)
         {
             var body=il.Body.Instructions;

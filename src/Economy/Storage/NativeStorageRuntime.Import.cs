@@ -54,7 +54,7 @@ namespace APIShared.Economy
             out NativeStorageImportPlan plan, out string reason)
         {
             plan = null;
-            if (!ready || criticalPreparedSource == null || participant == null || !participant.RequiresNativeStorage ||
+            if (!CapacityReady || criticalPreparedSource == null || participant == null || !participant.RequiresNativeStorage ||
                 !StringComparer.Ordinal.Equals(owner, participant.OwnerGuid) ||
                 !ReferenceEquals(participant.Registry, criticalPreparedSource.Registry))
             { reason = "The exact owner participant must jointly enroll initialized protected storage."; return false; }
@@ -105,12 +105,13 @@ namespace APIShared.Economy
                     { reason = "One owner cargo sequence appears more than once."; return false; }
                 // Caller collections may have reentered another load or service. Do not bind
                 // their copied payload to the replacement, even within the same mission attempt.
-                if (!ready || criticalPreparedSource == null || !participant.TryGetPreparedOrigin(owner, load, out var after, out reason) ||
+                if (!CapacityReady || criticalPreparedSource == null || !participant.TryGetPreparedOrigin(owner, load, out var after, out reason) ||
                     !ReferenceEquals(after, origin)) return false;
                 byte[] intent = ImportFingerprint(origin.CopyOriginalRecordDigest(), rows, lots);
                 var preparedPlan = new NativeStorageImportPlan(participant, origin, load.MissionSessionId, rows, lots, intent, publicCargo);
                 lock (importSync)
                 {
+                    if (!CapacityReady) { reason = CapacityUnavailable; return false; }
                     if (importGeneration != origin.Generation)
                     { reason = "The import lifecycle binding or original load changed during preparation."; return false; }
                     var pending = pendingImports;
@@ -127,6 +128,7 @@ namespace APIShared.Economy
                     Array.Copy(pending, next, pending.Length); next[pending.Length] = preparedPlan;
                     // This successful preparation publishes conservative metadata only.
                     // Abandonment cannot expose empty capacity before migration finishes.
+                    if (!CapacityReady) { reason = CapacityUnavailable; return false; }
                     Volatile.Write(ref pendingImports, next); plan = preparedPlan;
                 }
                 reason = string.Empty; return true;

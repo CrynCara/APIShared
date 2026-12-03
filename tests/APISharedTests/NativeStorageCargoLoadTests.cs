@@ -16,6 +16,26 @@ namespace APISharedTests
     [TestClass, DoNotParallelize]
     public sealed partial class NativeStorageCargoLoadTests
     {
+        [TestMethod]
+        public void LostSharedWrapperImmediatelyClosesWorldAndRefusesNewExchanges()
+        {
+            bool capacityAvailable = true;
+            using (var fixture = new RuntimeBinding(false, cargo: false, capacityAvailable: () => capacityAvailable))
+            lock (fixture.Gate)
+            {
+                Assert.IsTrue(fixture.Runtime.IsCurrentWorldReady);
+                Assert.IsFalse(fixture.Runtime.HasUnreadyArchiveSaveDemand);
+                var existing = fixture.CurrentState;
+                capacityAvailable = false;
+
+                Assert.IsFalse(fixture.Runtime.IsCurrentWorldReady);
+                Assert.IsTrue(fixture.Runtime.HasUnreadyArchiveSaveDemand, "An empty ledger still requires protection after hook loss.");
+                Assert.IsFalse(fixture.Runtime.TryExchange(fixture.StoredGood, default, 1, 1, 0, out _, out string reason));
+                StringAssert.Contains(reason, "stockpile adapter");
+                Assert.AreSame(existing, fixture.CurrentState);
+            }
+        }
+
         private sealed unsafe class ReceiptWallet : IGoodsWalletBackend
         {
             public ReceiptWallet(object gate, object world) { EngineMonitor = gate; World = world; }
@@ -204,7 +224,7 @@ namespace APISharedTests
             internal RuntimeBinding(bool editorCreated, bool cargo = true, bool protectedStorage = false,
                 Action<RuntimeBinding> configure = null, bool activate = true, Action<bool> demandSink = null, bool retirementOnly = false, Action<NativeStorageState, CustomGoodId> seedStock = null, bool checkpointAvailable = false,
                 ArmoryStartupEffects armoryStartup = null, StoragePool goodPool = StoragePool.Granary,
-                bool markManagedReady = true)
+                bool markManagedReady = true, Func<bool> capacityAvailable = null)
             {
                 // Demand updates would write native fixture memory if a process-wide cohort
                 // existed. Preserve it; do not clear/replace it to make this fixture run.
@@ -221,11 +241,7 @@ namespace APISharedTests
                     Published.SetValue(null, service);
                     Runtime = armoryStartup != null
                         ? armoryStartup.Create(() => checkpointAvailable)
-                        : retirementOnly
-                        ? new NativeStorageRuntime(demandSink ?? (_ => { }), () => checkpointAvailable)
-                        : demandSink == null
-                        ? (NativeStorageRuntime)Activator.CreateInstance(typeof(NativeStorageRuntime), true)
-                        : ImportRuntimeWithDemandSink(demandSink);
+                        : new NativeStorageRuntime(demandSink ?? (_ => { }), () => checkpointAvailable, capacityAvailable);
                     typeof(NativeStorageRuntime).GetField("engine", Fields).SetValue(Runtime, Gate);
                     typeof(NativeStorageRuntime).GetField("ready", Fields).SetValue(Runtime, true);
                     GoodPool = goodPool;

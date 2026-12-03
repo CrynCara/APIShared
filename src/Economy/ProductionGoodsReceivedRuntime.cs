@@ -1,10 +1,9 @@
 using System;
 using System.Linq;
 using System.Runtime.InteropServices;
+using System.Threading;
 using APIShared.Internal;
 using BepInEx.Logging;
-using MonoMod.Cil;
-using MonoMod.Utils;
 using RedBird.Core.Memory;
 using SHCDESE.API;
 using SHCDESE.API.LowLevel;
@@ -21,13 +20,14 @@ namespace APIShared.Economy
         private static readonly ulong callbackAddress=unchecked((ulong)Marshal.GetFunctionPointerForDelegate(callback).ToInt64());
         private static ProductionGoodsReceivedSeBridge bridge;
         private static ProductionGoodsEntry entry;
-        private static Patching.SafeIlHook hook;
+        private static StockpileSeHook hook;
         private static ManualLogSource logger;
         private static bool attempted,ready;
         private static int failures;
         internal static ulong CallbackAddress=>callbackAddress;
-        internal static bool IsAvailable=>ready;
-        internal static string Diagnostic {get;private set;}="Production receipt capture has not initialized.";
+        private static string diagnostic="Production receipt capture has not initialized.";
+        internal static bool IsAvailable=>Volatile.Read(ref ready)&&hook.IsApplied;
+        internal static string Diagnostic=>Volatile.Read(ref ready)&&!hook.IsApplied?hook.Diagnostic:diagnostic;
         internal static void Initialize(CrusaderLibraryLoadContext context,string hash,ManualLogSource log)
         {
             if(attempted)return;attempted=true;logger=log;
@@ -35,22 +35,16 @@ namespace APIShared.Economy
             {
                 if(!string.Equals(hash,WorkerProductionBonusNativeDefinition.ReferenceHash,StringComparison.OrdinalIgnoreCase))
                     throw new InvalidOperationException("Production receipts require the audited native image.");
-                var method=ProductionGoodsReceivedSeContract.Resolve();ProductionGoodsReceivedSeContract.Validate(method);
-                ProductionGoodsReceivedSeContract.ValidateNativeOwner(method,context.ModuleHandle+0xB6100);
-                entry=(ProductionGoodsEntry)Delegate.CreateDelegate(typeof(ProductionGoodsEntry),method);
-                var candidate=new ProductionGoodsReceivedSeBridge(entry,
-                    ProductionGoodsReceivedSeContract.CreateForwarder(ProductionGoodsReceivedSeContract.OriginalDelegateType(method)),
+                hook=StockpileSeHook.EnsureInstalled(context.ModuleHandle+NativeStorageNativeDefinition.AddGoodRva,log);
+                entry=hook.Entry;
+                var candidate=new ProductionGoodsReceivedSeBridge(entry,hook.Original,
                     ReadStock,ProductionGoodsReceived.Publish,Report,ValidateSource);
-                using(var definition=new DynamicMethodDefinition(method))using(var il=new ILContext(definition.Definition))
-                {il.ReferenceBag=RuntimeILReferenceBag.Instance;il.Invoke(code=>ProductionGoodsReceivedSeContract.Apply(code,candidate.Invoke,candidate.EnterWrapper,candidate.LeaveWrapper));definition.Generate();}
+                hook.BindReceipts(candidate.Invoke);
                 bridge=candidate;
-                if(!Patching.SafeIlHook.TryInstall(APISharedPlugin.PluginGuid,"APIShared.ProductionGoodsReceived.SEOriginal",method,
-                    code=>ProductionGoodsReceivedSeContract.Apply(code,candidate.Invoke,candidate.EnterWrapper,candidate.LeaveWrapper),log,out var installed,out string reason))
-                    throw new InvalidOperationException(reason);
-                hook=installed;ready=true;Diagnostic=string.Empty;
+                diagnostic=string.Empty;Volatile.Write(ref ready,true);
                 NativeApiLog.Info(log,"Production receipts prepared around the existing SE stockpile Original invocation.");
             }
-            catch(Exception error){Diagnostic=error.Message;Report(error);throw;}
+            catch(Exception error){diagnostic=error.Message;Report(error);throw;}
         }
         private static long Deliver(IntPtr nativeManager,int building,int global,eGoods good,int amount,int capacity,int add)
         {
@@ -59,7 +53,7 @@ namespace APIShared.Economy
             try
             {
                 var manager=new NativePointer<GameBuildingManager>((GameBuildingManager*)nativeManager.ToPointer());
-                if(!ready||!ProductionGoodsReceived.HasDemand||!ProductionGoodsReceived.IsAvailable)
+                if(!IsAvailable||!ProductionGoodsReceived.HasDemand||!ProductionGoodsReceived.IsAvailable)
                     return entry(manager,building,global,good,amount,capacity,add);
                 ProductionGoodsSource source=default;bool valid=false;
                 try{valid=TryReadSource(out source);}catch(Exception error){Report(error);}

@@ -91,6 +91,7 @@ namespace APIShared.Economy
             {
                 if (privateArmoryStartupInProgress)
                 { reason = "Private Armory capacity startup is already in progress."; return false; }
+                if (ready && !CapacityReady) { reason = CapacityUnavailable; return false; }
                 if (!TryCreatePrivateArmoryOwner(retirement, participant, out candidate, out reason)) return false;
                 if (ready) return TryPublishPrivateArmoryOwner(candidate, false, out owner, out reason);
 
@@ -223,6 +224,7 @@ namespace APIShared.Economy
         private bool TryPublishEmptyPrivateArmoryCapacity(PrivateArmoryCapacityOwner owner,
             VersionedSavePreparedOrigin expectedMapOrigin, long expectedMapSession, out string reason)
         {
+            if (!CapacityReady) { reason = CapacityUnavailable; return false; }
             if (owner == null || !ReferenceEquals(owner, Volatile.Read(ref privateArmoryCapacityOwner)) ||
                 !OwnsRetirement(owner.Retirement))
             { reason = "The elected Armory source and actual engine monitor are required."; return false; }
