@@ -4571,6 +4571,12 @@ APIShared.Units.TroopCommandInput | public int X { get; }
 APIShared.Units.TroopCommandInput | public int Y { get; }
 APIShared.Units.TroopCommandInputEvents | public static class APIShared.Units.TroopCommandInputEvents
 APIShared.Units.TroopCommandInputEvents | public static bool TryRegister(string ownerGuid, string registrationId, System.Action<APIShared.Units.TroopCommandInput> callback, out string reason, int order = 0)
+APIShared.Units.UnitIdentityAcquisition | public delegate bool APIShared.Units.UnitIdentityAcquisition(out int unitId, out uint globalId, out string reason)
+APIShared.Units.UnitIdentityAcquisitionResult | public enum APIShared.Units.UnitIdentityAcquisitionResult : int
+APIShared.Units.UnitIdentityAcquisitionResult | IdentityRejected = 2
+APIShared.Units.UnitIdentityAcquisitionResult | Marked = 3
+APIShared.Units.UnitIdentityAcquisitionResult | NoVerifiedReceipt = 1
+APIShared.Units.UnitIdentityAcquisitionResult | NotInvoked = 0
 APIShared.Units.UnitIdentityClient | public sealed class APIShared.Units.UnitIdentityClient
 APIShared.Units.UnitIdentityClient | public bool IsCurrentWorldReady { get; }
 APIShared.Units.UnitIdentityClient | public bool TryGet(int unitId, uint globalId, out APIShared.Units.UnitIdentitySnapshot identity)
@@ -4692,6 +4698,7 @@ APIShared.Units.UnitSettledNotification | public int SimulationTick { get; }
 APIShared.Units.UnitSettledNotification | public int TicksObserved { get; }
 APIShared.Units.UnitSettledNotification | public int UnitId { get; }
 APIShared.Units.UnitVariantRegistration | public sealed class APIShared.Units.UnitVariantRegistration
+APIShared.Units.UnitVariantRegistration | public APIShared.Units.UnitIdentityAcquisitionResult MarkAfter(APIShared.Units.UnitIdentityAcquisition acquire, out string reason)
 APIShared.Units.UnitVariantRegistration | public System.Collections.Generic.IReadOnlyList<APIShared.Units.UnitIdentitySnapshot> GetMembers()
 APIShared.Units.UnitVariantRegistration | public bool TryMark(int unitId, uint globalId, out string reason)
 APIShared.Units.UnitVariantRegistration | public bool TryUnmark(int unitId, uint globalId, out string reason)

@@ -26,6 +26,21 @@ namespace APISharedTests
             }
             internal void Mark(UnitVariantDefinition definition, int slot = 7, uint globalId = 42) =>
                 Assert.IsTrue(Registry.Mark(definition, slot, globalId, out var reason), reason);
+
+            internal void Fill(UnitVariantDefinition definition, int count)
+            {
+                var rows = new List<UnitIdentityRow>(count);
+                for (int slot = 1; slot <= count; slot++)
+                {
+                    Unit(slot, (uint)slot, definition.NativeType);
+                    rows.Add(new UnitIdentityRow { Owner = definition.Owner, Variant = definition.Id,
+                        NativeType = definition.NativeType, UnitId = slot, GlobalId = (uint)slot });
+                }
+                Registry.BindWorld(World, rows);
+            }
+
+            internal bool NeverAcquire(out int slot, out uint globalId, out string reason) =>
+                throw new AssertFailedException("The acquisition should have been refused before invocation.");
         }
 
         [TestMethod]
@@ -200,6 +215,120 @@ namespace APISharedTests
             // 8 spare bytes cannot hold even a short row; absent owners still consume save budget.
             Assert.IsFalse(dormant.Registry.Mark(different, fits + 2, (uint)(fits + 2), out _));
             CollectionAssert.AreEqual(saved, dormant.Registry.Encode());
+        }
+
+        [TestMethod]
+        [DataRow(false)]
+        [DataRow(true)]
+        public void AcquisitionDoesNotRunWhenTheRowOrUtf8BudgetIsFull(bool byteLimit)
+        {
+            var f = new Fixture();
+            var definition = byteLimit ? f.Variant(new string('界', 128), new string('株', 128)) : f.Variant();
+            // 384 UTF-8 bytes and a two-byte length prefix per long string, plus the three fixed integers.
+            int capacity = byteLimit ? (UnitIdentityRegistry.MaximumBytes - 8) / 784 : UnitIdentityRegistry.MaximumMarks;
+            f.Fill(definition, capacity);
+            Assert.AreEqual(UnitIdentityAcquisitionResult.NotInvoked,
+                f.Registry.MarkAfter(definition, f.NeverAcquire, out string reason));
+            StringAssert.Contains(reason, "limit");
+            Assert.AreEqual(capacity, f.Registry.Members(definition).Count);
+        }
+
+        [TestMethod]
+        [DataRow(false)]
+        [DataRow(true)]
+        public void AcquisitionKeepsCapacityForTheVerifiedUnitAcrossNestedWrites(bool byteLimit)
+        {
+            var f = new Fixture();
+            var definition = byteLimit ? f.Variant(new string('界', 128), new string('株', 128)) : f.Variant();
+            int slot = byteLimit ? (UnitIdentityRegistry.MaximumBytes - 8) / 784 : UnitIdentityRegistry.MaximumMarks;
+            f.Fill(definition, slot - 1);
+            int encodedLength = f.Registry.Encode().Length;
+            int executions = 0;
+
+            bool Acquire(out int unitId, out uint globalId, out string reason)
+            {
+                executions++;
+                unitId = slot;
+                globalId = (uint)slot;
+                reason = string.Empty;
+                f.Unit(unitId, globalId, type: 1, transform: definition.NativeType);
+                Assert.IsFalse(f.Registry.Mark(definition, unitId, globalId, out _));
+                Assert.AreEqual(UnitIdentityAcquisitionResult.NotInvoked,
+                    f.Registry.MarkAfter(definition, f.NeverAcquire, out _));
+                Assert.AreEqual(encodedLength, f.Registry.Encode().Length);
+                return true;
+            }
+
+            Assert.AreEqual(UnitIdentityAcquisitionResult.Marked, f.Registry.MarkAfter(definition, Acquire, out string result), result);
+            Assert.AreEqual(1, executions);
+            Assert.IsTrue(f.Registry.TryGetLive(definition.Owner, slot, (uint)slot, out var identity));
+            Assert.IsTrue(identity.IsPendingRecruitment);
+            Assert.AreEqual(slot, f.Registry.Members(definition).Count);
+        }
+
+        [TestMethod]
+        public void DeclinedThrowingAndInvalidReceiptsReleaseTheirReservation()
+        {
+            var f = new Fixture();
+            var definition = f.Variant();
+            int slot = UnitIdentityRegistry.MaximumMarks;
+            f.Fill(definition, slot - 1);
+            f.Unit(slot, (uint)slot, type: 5);
+
+            bool Decline(out int unitId, out uint globalId, out string reason)
+            {
+                unitId = 0;
+                globalId = 0;
+                reason = "not authorized by native policy";
+                return false;
+            }
+
+            bool Receipt(out int unitId, out uint globalId, out string reason)
+            {
+                unitId = slot;
+                globalId = (uint)slot;
+                reason = string.Empty;
+                return true;
+            }
+            bool ThrowDuringAcquisition(out int unitId, out uint globalId, out string reason) =>
+                throw new InvalidOperationException("interrupted native readback");
+
+            f.Allowed = false;
+            Assert.AreEqual(UnitIdentityAcquisitionResult.NotInvoked, f.Registry.MarkAfter(definition, f.NeverAcquire, out _));
+            f.Allowed = true;
+            Assert.AreEqual(UnitIdentityAcquisitionResult.NoVerifiedReceipt, f.Registry.MarkAfter(definition, Decline, out string cause));
+            Assert.AreEqual("not authorized by native policy", cause);
+            Assert.ThrowsExactly<InvalidOperationException>(() => f.Registry.MarkAfter(definition, ThrowDuringAcquisition, out _));
+            Assert.AreEqual(UnitIdentityAcquisitionResult.IdentityRejected, f.Registry.MarkAfter(definition, Receipt, out _));
+            f.Unit(slot, (uint)slot);
+            Assert.AreEqual(UnitIdentityAcquisitionResult.Marked, f.Registry.MarkAfter(definition, Receipt, out string issue), issue);
+        }
+
+        [TestMethod]
+        [DataRow(false)]
+        [DataRow(true)]
+        public void AReplacedOrReboundWorldNeverSpendsOldReservationCredit(bool changeWorld)
+        {
+            var f = new Fixture();
+            var definition = f.Variant();
+            int last = UnitIdentityRegistry.MaximumMarks;
+            bool ReplaceWorld(out int unitId, out uint globalId, out string reason)
+            {
+                if (changeWorld) f.World = new object();
+                f.Fill(definition, last - 1);
+                f.Unit(last, (uint)last);
+                unitId = last;
+                globalId = (uint)last;
+                reason = string.Empty;
+                return true;
+            }
+
+            Assert.AreEqual(UnitIdentityAcquisitionResult.IdentityRejected, f.Registry.MarkAfter(definition, ReplaceWorld, out _));
+            Assert.IsFalse(f.Registry.TryGet(definition.Owner, last, (uint)last, out _));
+            f.Mark(definition, last, (uint)last);
+            // An old finally must not reduce the replacement world's reservation counters below zero.
+            Assert.AreEqual(UnitIdentityAcquisitionResult.NotInvoked, f.Registry.MarkAfter(definition, f.NeverAcquire, out _));
+            Assert.AreEqual(last, f.Registry.Members(definition).Count);
         }
 
         [TestMethod]

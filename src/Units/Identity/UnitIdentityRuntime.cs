@@ -96,6 +96,8 @@ namespace APIShared.Units
         }
         internal bool Mark(UnitVariantDefinition definition, int slot, uint globalId, out string reason)
         { return registry.Mark(definition, slot, globalId, out reason); }
+        internal UnitIdentityAcquisitionResult MarkAfter(UnitVariantDefinition definition, UnitIdentityAcquisition acquire, out string reason)
+        { return registry.MarkAfter(definition, acquire, out reason); }
         internal bool Unmark(UnitVariantDefinition definition, int slot, uint globalId, out string reason)
         { return registry.Unmark(definition, slot, globalId, out reason); }
         internal bool IsCurrentWorldReady => ready && !blocked && registry.IsCurrentWorldReady && !blocked;
