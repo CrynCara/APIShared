@@ -33,6 +33,9 @@ namespace APIShared.Economy
                 if (generation <= importGeneration) return;
                 importGeneration = generation;
                 ReleasePrivateRestoresBefore(generation);
+                var observation = loadedMapImportObservation;
+                if (observation != null && observation.Consumer.Generation < generation)
+                    CancelLoadedMapImportObservation(observation);
                 // Publish protection before revoking binding or releasing pending
                 // metadata. Every delayed empty-stock writer uses this same gate.
                 PublishCapacityDemand(true);
@@ -162,7 +165,9 @@ namespace APIShared.Economy
                 foreach (var pending in pendingBefore) if (ReferenceEquals(pending, plan)) { found = true; break; }
                 if (!found) { reason = "The exact prepared import is not pending."; return false; }
             }
-            if (!ArmoryTransaction.TryCaptureImport(this, world, plan, out var armory, out reason)) return false;
+            if (!ArmoryTransaction.TryCaptureImport(this, world, plan, out var armory, out reason) &&
+                (!TryPublishObservedMapCapacity(world, plan) ||
+                    !ArmoryTransaction.TryCaptureImport(this, world, plan, out armory, out reason))) return false;
             object publication = before.PublicationIdentity, cargoPublication = before.CargoPublicationIdentity;
             NativeStoragePreparedLoad prepared = preparedLoad;
             var observed = new Dictionary<int, NativeStorageProbe>();
@@ -208,9 +213,9 @@ namespace APIShared.Economy
             }
             catch (Exception error)
             { reason = "Import preparation failed: " + error.Message; return false; }
-            // Exact engine ownership excludes another publisher. This is outside the refusal
-            // catch: no callback, stock validation or allocation follows the first
-            // publication. The existing demand DWORD is then updated for the new rows.
+            LoadedMapImportObservation notification = null;
+            // The commit itself runs no callback. After the preallocated publications,
+            // update the demand DWORD and schedule any matching post-import notification.
             // The caller's preallocated actor-state assignment follows under this same
             // monitor. A previously staged world is activated only on success.
             lock (importSync)
@@ -248,14 +253,17 @@ namespace APIShared.Economy
                     state = candidate; completedImports = next; importWorld = world;
                     Volatile.Write(ref boundWorld, world); staged = null;
                     Volatile.Write(ref pendingImports, remaining);
+                    if (remaining.Length == 0)
+                        notification = MarkLoadedMapImportCompletion(world, plan);
                 }
                 // The registry lease has ended. Publish only trusted process-owned wire
                 // bytes/demand while engine/import monitors still exclude native execution.
-                // No native actor/resource write or consumer callback follows publication.
+                // No native actor/resource write or synchronous consumer callback follows publication.
                 manufacturing?.PublishWire();
             }
             prepared?.ReleaseState();
             RefreshImportPublicationDemand();
+            QueueLoadedMapImportCompletion(notification);
             status = GoodsTransactionStatus.Applied; reason = string.Empty; return true;
         }
 

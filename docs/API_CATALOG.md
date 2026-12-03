@@ -48,7 +48,10 @@ See [saved-good retirement](NATIVE_STORAGE.md#retire-one-saved-good) and
 The elected owner of a retired Armory good can coordinate private rack stock and
 framework capacity through [private Armory world tokens](NATIVE_STORAGE.md#share-capacity-for-private-armory-stock).
 Enrollment is process-lived and needs the exact protected participant before
-the first world.
+the first world. An exact loaded-map token can use `TryBindAndPublishLoadedMap`
+at managed readiness, after imports finish and before the first storage read.
+`TryObserveLoadedMapImportCompletion` can reserve admission for matching foreign
+imports and queue their completion for that exact token.
 
 `NativeStorageClient.TryPrepareImport` and `TryCommitImport` support bounded typed
 cold migration of an enrolled owner's physical allocations and final cargo. A
@@ -201,6 +204,7 @@ See [Safe managed IL patches](THIRD_PARTY_GUIDE.md#safe-managed-il-patches).
 | --- | --- |
 | `ModApiClient.Automation.Start` | Explicit Unity-thread test run, one active run per process, frame-driven steps and monotonic timeouts |
 | `AutomationRun.LoadSave`, `StartSkirmish` | Local game transitions with a matching managed mission receipt |
+| `StartSkirmish(SkirmishStartOptions)` | Local player or spectator setup with a map, teams, authored start positions, built-in or custom lords, AIV/AIC selection and starting rules |
 | `StartSkirmish(map, opponents, peaceTimeMinutes, beforeLaunch)` | One synchronous Unity preparation after lobby setup, followed by live room/map revalidation before ordinary Play; existing overload remains unchanged |
 | `StartSkirmish(map, opponents, peaceTimeMinutes, beforeLaunch, spectator)` | Optional Vanilla spectator mode chosen in the lobby before map and opponents; same room with no human row through launch, and a spectator PlayState after start; `false` equals the four-argument overload |
 | `WaitForPlayState`, `WaitForTicks`, `SetPause`, `ZoomStep` | Separate current-mission readiness, native time, pause state and applied zoom checks |

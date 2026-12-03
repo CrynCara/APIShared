@@ -93,7 +93,7 @@ namespace APIShared.Economy
     /// <remarks>Drop an unselected token to abandon its detached state. A published token may be
     /// used only in its current world and stores no live native handle. The consumer must treat
     /// selected state as immutable and stage all changes separately. These methods run no consumer
-    /// callbacks and do not write save files.</remarks>
+    /// callbacks inline and do not write save files.</remarks>
     public sealed class NativeStorageArmoryWorld<TState> where TState : class
     {
         private readonly IArmoryWorldBackend<TState> backend;
@@ -111,6 +111,47 @@ namespace APIShared.Economy
         /// the dormant zero-stock Armory identity needed by its first protected save.</remarks>
         public bool TryPublish(out GoodsTransactionStatus status, out string reason) =>
             backend.TryPublish(out status, out reason);
+
+        /// <summary>Binds shared storage and publishes the exact loaded-map Armory state.</summary>
+        /// <remarks>Call with the actual engine monitor in the completed managed-ready map after
+        /// imports finish and outside storage mutation or capture. This can perform the ordinary
+        /// shared-storage activation from the matching archive when no earlier gameplay read has
+        /// bound it. A stale or incomplete token cannot start activation. If the normal shared
+        /// activation succeeds and private selection subsequently refuses, that shared binding
+        /// remains. An already selected current token replays with AlreadyApplied. Other token types
+        /// and pending imports refuse. This method runs no consumer callbacks and writes no files.</remarks>
+        public bool TryBindAndPublishLoadedMap(out GoodsTransactionStatus status, out string reason)
+        {
+            if (backend is NativeStorageRuntime.PrivateArmoryLoadedMap<TState> map)
+                return map.TryBindAndPublish(out status, out reason);
+
+            status = GoodsTransactionStatus.InvalidRequest;
+            reason = "Shared binding requires an exact loaded-map Armory token.";
+            return false;
+        }
+
+        /// <summary>Observes completion of matching foreign imports for this exact loaded map.</summary>
+        /// <remarks>Hold the actual engine monitor and pass the elected participant's original
+        /// Loaded delivery, once after preparing this token. An exact current map with no pending
+        /// imports succeeds with a null observation and no callback. With pending imports the
+        /// reservation permits existing capacity-only admission at the first matching foreign
+        /// import. It grants no private state authority. The final successful import queues the
+        /// callback on Unity after the import boundary. The callback receives this token under the
+        /// engine monitor after session, origins, epoch and last receipt are rechecked, outside
+        /// registry and import locks. The callback may then attempt TryBindAndPublishLoadedMap.
+        /// There is no replay or retry on dispatcher failure. Disposing the observation before
+        /// callback admission, or replacing the load generation, revokes the notification.
+        /// Incorrect token kinds, receivers or a second reservation refuse with a null observation.</remarks>
+        public bool TryObserveLoadedMapImportCompletion(VersionedSaveLoad load,
+            Action<NativeStorageArmoryWorld<TState>> completed, out IDisposable observation, out string reason)
+        {
+            if (backend is NativeStorageRuntime.PrivateArmoryLoadedMap<TState> map)
+                return map.TryObserveImportCompletion(this, load, completed, out observation, out reason);
+
+            observation = null;
+            reason = "Import completion requires an exact loaded-map Armory token.";
+            return false;
+        }
 
         /// <summary>Publishes empty Armory capacity for an exact completed loaded map before private state selection.</summary>
         /// <remarks>Hold the actual engine monitor in the managed-ready map. This permits matching

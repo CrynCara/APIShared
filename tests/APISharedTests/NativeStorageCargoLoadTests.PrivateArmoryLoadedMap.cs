@@ -227,6 +227,10 @@ namespace APISharedTests
                 Assert.IsTrue(binding.Runtime.HasPendingImports);
                 var before = RetirementState(binding);
                 Assert.IsFalse(token.TryPublish(out _, out _), "Typed publication must wait for the import.");
+                var publicToken = new NativeStorageArmoryWorld<PrivateRestoreStock>(token);
+                Assert.IsFalse(publicToken.TryBindAndPublishLoadedMap(out var earlyStatus, out _));
+                Assert.AreEqual(GoodsTransactionStatus.InvalidRequest, earlyStatus);
+                Assert.IsNull(binding.BoundWorld);
                 Assert.IsFalse(binding.Runtime.TryCommitImport(foreign.Good.OwnerGuid, foreign.Plan, out var status, out string reason));
                 Assert.AreEqual(GoodsTransactionStatus.InvalidRequest, status);
 

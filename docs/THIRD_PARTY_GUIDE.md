@@ -30,7 +30,11 @@ See the [retirement workflow and retained-history limits](NATIVE_STORAGE.md#reti
 If retiring an Armory good also moves its stock to an owner-private ledger,
 elect the protected owner before the first world. Follow the
 [private Armory workflow](NATIVE_STORAGE.md#share-capacity-for-private-armory-stock)
-for ordering, world tokens, rack totals and protected checkpoints.
+for ordering, world tokens, rack totals and protected checkpoints. Use
+`TryBindAndPublishLoadedMap` to select an exact completed map after imports
+finish if shared storage has yet to bind. When foreign imports are pending, use
+`TryObserveLoadedMapImportCompletion` in the same participant's `Loaded` delivery
+before attempting current-world selection.
 
 For a per-building display or withdrawal plan, observe the exact store and call
 the registered good's `TryGetQuantity`; combined virtual occupancy is not that
@@ -239,8 +243,53 @@ with no human row and the flag still set. After the managed start the step waits
 for the first fresh PlayState and fails unless the engine reports spectator mode.
 The resulting mission is an ordinary local Skirmish; do not rely on a local player
 ID in it. With `spectator: false` the overload is identical to the four-argument one;
-the existing overloads are unchanged. A `bool` overload matches how the other
-`StartSkirmish` options are passed; there is no options type yet.
+the existing overloads are unchanged.
+
+Use `StartSkirmish(SkirmishStartOptions)` for a reproducible local lobby.
+The map is a unique basename or a full path. The opponent list contains one
+`SkirmishAiSlot` per AI, in addition order. An AI slot can identify a built-in
+lord by enum or an installed custom lord by exact catalog name.
+
+```csharp
+var options = new SkirmishStartOptions("test AI.map", new[]
+{
+    new SkirmishAiSlot(AILords.SK_SALADIN)
+    {
+        Placement = new SkirmishSlotPlacement(startPosition: 1, team: 2),
+        Aivs = new[] { new SkirmishAiv(variant: 1) },
+        AivRotationDegrees = 0
+    }
+})
+{
+    Human = new SkirmishSlotPlacement(startPosition: 0, team: 1),
+    PeaceTimeMinutes = 0,
+    GameSpeed = 40,
+    StartingGoods = SkirmishStartingGoods.Medium,
+    PrebuiltCastles = false,
+    AutoTrade = false,
+    AutosaveMinutes = 0
+};
+foreach (var wait in run.StartSkirmish(options)) yield return wait;
+```
+
+Start positions are the map's authored zero-based keep slots. Use the same
+one-based team number for allies. Omitted positions use unclaimed starts.
+Spectator mode takes two or more AI players and omits the human placement.
+An omitted rule keeps its current lobby value. An explicit peace time
+uses the local engine setup even when the game hides the peace time control.
+Enabling prebuilt castles requires advanced Skirmish rules to be enabled in the lobby.
+
+To specify an AIV, pass a shipped variant (one-based within its Default,
+Community or Historical set) or the exact catalog name or absolute
+`.aivjson` path. A single selected design pins the variant. An exact
+rotation of 0, 90, 180 or 270 degrees also requires a single design.
+With multiple designs Vanilla's fit selector chooses among the supplied
+candidates in the initial match. Vanilla may retain only the first design in
+serialized restart data. Set `Aic` to an exact catalog name or absolute
+`.lordjson` path to override that slot's AI configuration independently.
+These paths must already be indexed under the selected lord by the game.
+Missing or ambiguous assets cause a failure before Play. AIV fit and the
+resulting simulation state can be checked in subsequent automation steps.
 
 `AutomationRun.StartSkirmish` accepts the native `AILords` enum (Rat is1),
 and translates it to Vanilla's distinct zero-based lobby type (Rat is0) for

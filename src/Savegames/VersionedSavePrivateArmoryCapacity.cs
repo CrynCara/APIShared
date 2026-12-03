@@ -39,6 +39,26 @@ namespace APIShared.Savegames
             return false;
         }
 
+        // The Loaded receiver is a separate object from Prepared. Both are paired
+        // to the same slot before the completed generation can authorize a world.
+        internal bool TryValidatePrivateArmoryLoadedReceiver(VersionedSavePreparedOrigin consumer,
+            VersionedSavePreparedOrigin storage, VersionedSaveLoad load, out string reason)
+        {
+            lock (sync)
+            {
+                var member = FindPreparedSource(consumer?.Source);
+                var native = FindPreparedSource(storage?.Source);
+                if (windowOpen || deliveringLoadGeneration != generation || member == null || native == null ||
+                    load == null || !ReferenceEquals(activeLoadedReceiver, load) || !ReferenceEquals(member.PreparedOutcome?.Load, load) ||
+                    !ReferenceEquals(member.PreparedOrigin, consumer) || !ReferenceEquals(native.PreparedOrigin, storage) ||
+                    consumer.Generation != generation || storage.Generation != generation || !consumer.Completed || !storage.Completed ||
+                    member.PreparedFailed || native.PreparedFailed || member.KeepLoaded || native.Handle.KeepsLoadedRecord ||
+                    consumer.HasRecord || load.Status != VersionedSaveLoadStatus.NoRecord || load.Source != storage.LoadSource)
+                { reason = "The exact paired loaded-map receiver is required during Loaded delivery."; return false; }
+                reason = string.Empty; return true;
+            }
+        }
+
         internal bool TryReadPrivateArmoryArchiveAbsence(VersionedSavePreparedSource source,
             object world, long sessionId, out VersionedSavePreparedOrigin origin, out string reason)
         {
