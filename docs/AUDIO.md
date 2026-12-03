@@ -404,6 +404,27 @@ PCM16, 44100 Hz mono/stereo format; OGG uses Vorbis. Private mod resources are
 owner-qualified; map resources read the current archive without mod fallback.
 Stable handles are distinct from SFX IDs, play-list IDs and Unity `AudioClip`s.
 
+For an existing decoder or an owned audio container, use
+`UnitVoiceResources.TryPreparePcm16Resource(ownerGuid, id, pcm16LittleEndian,
+channels, frequency, completed, out handle, out reason, baseVolume: 1f)`.
+Input is signed PCM16 little-endian at 44100 Hz, mono or stereo, with a nonempty
+whole number of interleaved frames. This path needs APIShared initialization but
+no Extender resource index, file access or preparation `AudioClip`. The handle
+is process-scoped and shares the existing owner/ID namespace with indexed voices.
+
+Keep the caller array stable throughout the call. The method synchronously
+converts each sample to `sample / 32768f` and retains its own immutable float PCM;
+after return, the caller may reuse or change its bytes. Conversion and the
+existing sample validation take linear caller time. Retained sample storage is
+four bytes per interleaved sample (twice the PCM16 input length), excluding object
+overhead and ordinary playback clips. There is no retained PCM16 copy or second
+float-array clone. No duration limit or resampling is added. Pending/ready
+duplicates refuse before conversion; invalid input or conversion/queue failure
+returns no usable handle and leaves the ID retryable. Success still means queued:
+publication and completion use the same deferred Unity path. Prepare outside
+voice callbacks, then select the ready handle with `TryReplaceResource`.
+This input capability supplies neither speaker attribution nor gameplay evidence.
+
 A failed preparation does not block its owner and ID: prepare it again once the
 file is fixed. Pending and ready registrations of the same owner and ID are
 rejected. Map resources can be prepared from the consumer's own mission-start

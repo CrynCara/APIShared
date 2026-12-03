@@ -24,6 +24,10 @@ namespace ThirdPartyMod
         // With the exact protected participant enrolled before storage and retirement declared,
         // finish startup outside the engine monitor. Store the process handle and use the token
         // preparation that matches the next Prepared or newly created editor world.
+        // For a loaded-map token, TryBindAndPublishLoadedMap can bind shared storage at
+        // ManagedReady under the engine monitor once all legacy imports have finished.
+        // When foreign imports are pending, use TryObserveLoadedMapImportCompletion from
+        // this participant's original Loaded callback and retain the observation until the map ends.
         internal static bool RegisterPrivateArmory(ModApiClient client, NativeStorageRetirement retirement,
             CriticalSaveParticipant participant, out NativeStorageArmoryCapacity capacity, out string reason) =>
             client.NativeStorage.TryRegisterPrivateArmoryCapacity(retirement, participant, out capacity, out reason);

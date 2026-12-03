@@ -86,6 +86,7 @@ namespace APIShared.Savegames
         private const int MaximumPreparedSources = 128;
         private int preparedSourceCount;
         [ThreadStatic] private static VersionedSavePreparedOrigin activePreparedOrigin;
+        [ThreadStatic] private static VersionedSaveLoad activeLoadedReceiver;
 
         // Struct scope: an unused registry adds no callback context allocation.
         // Every registry-dispatched consumer callback masks an outer Prepared
@@ -93,9 +94,14 @@ namespace APIShared.Savegames
         private readonly struct PreparedDispatchScope : IDisposable
         {
             private readonly VersionedSavePreparedOrigin previous;
-            internal PreparedDispatchScope(VersionedSavePreparedOrigin current)
-            { previous = activePreparedOrigin; activePreparedOrigin = current; }
-            public void Dispose() { activePreparedOrigin = previous; }
+            private readonly VersionedSaveLoad previousLoaded;
+            internal PreparedDispatchScope(VersionedSavePreparedOrigin current, VersionedSaveLoad loaded = null)
+            {
+                previous = activePreparedOrigin; previousLoaded = activeLoadedReceiver;
+                activePreparedOrigin = current; activeLoadedReceiver = loaded;
+            }
+            public void Dispose()
+            { activePreparedOrigin = previous; activeLoadedReceiver = previousLoaded; }
         }
 
         // Internal startup opt-in only; later NativeStorage enrollment must also

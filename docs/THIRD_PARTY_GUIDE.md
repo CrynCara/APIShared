@@ -30,7 +30,11 @@ See the [retirement workflow and retained-history limits](NATIVE_STORAGE.md#reti
 If retiring an Armory good also moves its stock to an owner-private ledger,
 elect the protected owner before the first world. Follow the
 [private Armory workflow](NATIVE_STORAGE.md#share-capacity-for-private-armory-stock)
-for ordering, world tokens, rack totals and protected checkpoints.
+for ordering, world tokens, rack totals and protected checkpoints. Use
+`TryBindAndPublishLoadedMap` to select an exact completed map after imports
+finish if shared storage has yet to bind. When foreign imports are pending, use
+`TryObserveLoadedMapImportCompletion` in the same participant's `Loaded` delivery
+before attempting current-world selection.
 
 For a per-building display or withdrawal plan, observe the exact store and call
 the registered good's `TryGetQuantity`; combined virtual occupancy is not that
@@ -239,8 +243,57 @@ with no human row and the flag still set. After the managed start the step waits
 for the first fresh PlayState and fails unless the engine reports spectator mode.
 The resulting mission is an ordinary local Skirmish; do not rely on a local player
 ID in it. With `spectator: false` the overload is identical to the four-argument one;
-the existing overloads are unchanged. A `bool` overload matches how the other
-`StartSkirmish` options are passed; there is no options type yet.
+the existing overloads are unchanged.
+
+Use `StartSkirmish(SkirmishStartOptions)` for a reproducible local lobby.
+The map is a unique basename or a full path. The opponent list contains one
+`SkirmishAiSlot` per AI, in addition order. An AI slot can identify a built-in
+lord by enum or an installed custom lord by exact catalog name.
+
+```csharp
+var options = new SkirmishStartOptions("test AI.map", new[]
+{
+    new SkirmishAiSlot(AILords.SK_SALADIN)
+    {
+        Placement = new SkirmishSlotPlacement(startPosition: 1, team: 2),
+        Aivs = new[] { new SkirmishAiv(variant: 1) },
+        AivRotationDegrees = 0
+    }
+})
+{
+    Human = new SkirmishSlotPlacement(startPosition: 0, team: 1),
+    PeaceTimeMinutes = 0,
+    GameSpeed = 40,
+    StartingGoods = SkirmishStartingGoods.Medium,
+    PrebuiltCastles = false,
+    AutoTrade = false,
+    AutosaveMinutes = 0
+};
+foreach (var wait in run.StartSkirmish(options)) yield return wait;
+```
+
+Start positions are the map's authored zero-based keep slots. Use the same
+one-based team number for allies. Omitted positions use unclaimed starts.
+Spectator mode takes two or more AI players and omits the human placement.
+An omitted rule keeps its current lobby value. An explicit peace time
+uses the local engine setup even when the game hides the peace time control.
+Enabling prebuilt castles requires advanced Skirmish rules to be enabled in the lobby.
+Set `ExtremeTroops` to select or clear the stock Extreme Troops rule. An omitted
+value keeps the lobby's setting. Automation verifies an explicit value after
+`BeforeLaunch` and before Play. The mission's effective capacity still depends
+on the engine and map. Measure the running mission when capacity matters.
+
+To specify an AIV, pass a shipped variant (one-based within its Default,
+Community or Historical set) or the exact catalog name or absolute
+`.aivjson` path. A single selected design pins the variant. An exact
+rotation of 0, 90, 180 or 270 degrees also requires a single design.
+With multiple designs Vanilla's fit selector chooses among the supplied
+candidates in the initial match. Vanilla may retain only the first design in
+serialized restart data. Set `Aic` to an exact catalog name or absolute
+`.lordjson` path to override that slot's AI configuration independently.
+These paths must already be indexed under the selected lord by the game.
+Missing or ambiguous assets cause a failure before Play. AIV fit and the
+resulting simulation state can be checked in subsequent automation steps.
 
 `AutomationRun.StartSkirmish` accepts the native `AILords` enum (Rat is1),
 and translates it to Vanilla's distinct zero-based lobby type (Rat is0) for
@@ -1672,6 +1725,57 @@ false for a replacement. Exceptions from the original or replacement propagate
 after Post and do not retry Vanilla. Nested notification calls retain original
 passthrough. See the [compiled replacement example](../examples/ThirdPartyMod/InterceptionExample.cs).
 
+### Custom goods in the native Market panel
+
+Use `MarketSelections.TryRegister` after APIShared is ready on the Unity thread.
+Register one callback per owner GUID and owner-local good ID. The callback
+receives the fresh local player and building slot/GlobalId, the trade direction,
+and a positive quantity. Keep the actual item identity, prices, storage,
+multiplayer policy, and transaction in your mod.
+
+Open the normal trade screen with a valid Vanilla anchor first, then call
+`registration.TryBegin(viewModel, nativeAnchor, out lease)`. To enter from a
+cycle control over an already visible anchor, call `TryBegin` directly. Use one
+opening request and call this outside Presentation Pre/Post. A custom
+replacement action may start a selection after its synchronous native opener.
+The last successful `TryBegin` owns the panel. The anchor identifies the screen
+and may be the same for two registered goods.
+
+In your shared `GuiChecks` Post refresh, project custom images, quantity, prices
+and commands while your lease reports Active. Pending waits up to 120 successful
+GUI checks for the anchor on the same living local building selected at entry.
+If an opener navigates to a different building, acquire a new lease once that
+destination is selected. A reused building slot with a different GlobalId also
+invalidates a pending selection.
+
+The service observes stock navigation and validates active identity on demand,
+when your code reads a lease or submits its command. Loss of the original
+HUD, world, player, building or anchor retires the active lease on that
+validation. The service holds weak references to the UI between checks. Close
+the lease when hiding or detaching your own controls, and restore only controls
+still holding your own values.
+
+After a successful `TryBegin`, replace the stock buy and sell command bindings
+before leaving the opening handler, including while Pending. Keep those
+controls disabled until Active. Bind each custom command to the
+`MarketSelectionLease` that produced it, including when reusing the same control
+for a new selection. Capture that exact tag in the command and call its
+`TrySubmit` for the custom request. A
+rejected, pending, closed or stale tag must never forward to `ButtonBuySell`:
+that stock command would purchase or sell the anchor. The regular
+`MarketBuySell` Presentation event continues to govern ordinary Vanilla
+requests. The tagged method performs no native buy/sell action or fallback.
+
+`TrySubmit` revalidates the live UI identity immediately before delivery. The
+owner callback runs synchronously on the Unity thread with no engine monitor
+held by this service. Apply your usual transaction and state revalidation
+inside the callback. Return false for a refused trade. Exceptions close the
+failed lease and are reported with throttling. Your callback owns any rollback
+of work it already performed. Nested tagged submissions are rejected. A stale
+close or failed callback cannot release a newer selection.
+
+See the [compiled registration and tagged command example](../examples/ThirdPartyMod/InterceptionExample.cs).
+
 ### Validating final command inputs
 
 Use `GameActionEvents.TryRegisterWithFinalValidation` when a policy must verify
@@ -2202,7 +2306,9 @@ acting unit's game ID and GlobalId, the killed victim for melee kill cues, and
 
 Use the separate `APIShared.Audio.UnitVoiceEvents` for troop/civilian voices,
 recruitment and special actions. Register on any thread, retain the process-owned
-handle and prepare private mod/map resources outside callbacks. Pre/Post run on
+handle and prepare private mod/map resources outside callbacks. Owned audio
+decoders can instead prepare process-scoped PCM16 memory without a resource index;
+see the guide for the synchronous copy and deferred completion contract. Pre/Post run on
 Unity. Source/player/bank/situation selections filter each registration; request
 gain remains separate from game speech-volume controls. Inspect availability
 and nullable source evidence before applying a policy. See the authoritative

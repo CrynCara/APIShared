@@ -1,5 +1,6 @@
 using System;
 using APIShared.Commands;
+using APIShared.Economy;
 using APIShared.Presentation;
 
 namespace ThirdPartyMod
@@ -33,6 +34,25 @@ namespace ThirdPartyMod
                     // Do not retain args.ViewModel or put consumer IDs into native goods arrays.
                     args.Replacement = replace;
                 }, null, out string reason)) log(reason);
+        }
+
+        // Run after APIShared readiness on the Unity thread.
+        internal static MarketSelectionRegistration RegisterVirtualMarketGood(Func<MarketSelectionTrade, bool> trade,
+            Action<string> log)
+        {
+            if (!MarketSelections.TryRegister(ExamplePlugin.Guid, "ExampleGood", trade, out var registration, out var reason))
+                log(reason);
+            return registration;
+        }
+
+        // Called after the stock panel-opening request. Bind the buy/sell command wrappers
+        // before leaving the opening handler. Enable them only once the lease reports Active.
+        internal static Func<MarketPriceDirection, int, bool> CaptureMarketButtons(MarketSelectionRegistration registration,
+            CrusaderDE.MainViewModel viewModel, int nativeAnchor, out MarketSelectionLease lease)
+        {
+            if (!registration.TryBegin(viewModel, nativeAnchor, out lease)) return null;
+            var captured = lease;
+            return (direction, quantity) => captured.TrySubmit(direction, quantity);
         }
 
         internal static void Register(Action<string> log)

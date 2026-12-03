@@ -34,7 +34,7 @@ namespace APIShared.Audio
         internal readonly int Generation;
         internal UnitVoiceResourceHandle(UnitVoiceResourceStore store, string owner, string id, bool map, int generation, float gain)
         { this.store = store; OwnerGuid = owner; RegistrationId = id; MapScoped = map; Generation = generation; BaseVolume = gain; }
-        /// <summary>The plugin GUID which owns the indexed resource.</summary>
+        /// <summary>The plugin GUID which owns this prepared resource.</summary>
         public string OwnerGuid { get; }
         /// <summary>The owner's stable resource registration ID.</summary>
         public string RegistrationId { get; }
@@ -65,10 +65,11 @@ namespace APIShared.Audio
     }
 
     /// <summary>Prepares immutable PCM for replacement voices without retaining a shared Unity AudioClip.</summary>
-    /// <remarks>Resources use the Extender's WAV/OGG decoder: WAV is PCM16, 44100 Hz, mono or stereo;
-    /// OGG is mono/stereo Vorbis. Preparation and completion are deferred on Unity. Successful registration means
-    /// queued, not decoded. Prepare after the owner's Extender resource index is available and outside
-    /// voice callbacks. Playback creates its own clip and performs no resource I/O or decoding.</remarks>
+    /// <remarks>Indexed resources use the Extender's WAV/OGG decoder: WAV is PCM16, 44100 Hz, mono or stereo;
+    /// OGG is mono/stereo Vorbis. Their preparation and completion are deferred on Unity. Owned-memory
+    /// PCM16 is copied and converted synchronously; its completion is likewise deferred on Unity.
+    /// Successful registration means queued, not ready. Prepare outside voice callbacks; only indexed
+    /// resources require an Extender resource index. Playback creates its own clip without resource I/O or decoding.</remarks>
     public static class UnitVoiceResources
     {
         private static readonly UnitVoiceResourceStore store = new UnitVoiceResourceStore();
@@ -112,6 +113,30 @@ namespace APIShared.Audio
         public static bool TryPrepareMapResource(string ownerGuid, string registrationId, string archivePath,
             Action<UnitVoiceResourceHandle> completed, out UnitVoiceResourceHandle handle, out string reason, float baseVolume = 1f)
             => Prepare(ownerGuid, registrationId, archivePath, true, completed, out handle, out reason, baseVolume);
+
+        /// <summary>Copies caller-owned PCM16 little-endian audio into a process-scoped replacement resource.</summary>
+        /// <remarks>Any thread after APIShared initialization, outside UnitVoiceEvents callbacks. Input must
+        /// contain nonempty whole interleaved frames at 44100 Hz with one or two channels. Keep the array
+        /// stable throughout this call; it is not retained and may be reused or changed after return.
+        /// Each signed sample is converted exactly to sample / 32768f, without resampling or a preparation
+        /// AudioClip. Copy/conversion takes linear caller time and retains four bytes per interleaved sample,
+        /// excluding object overhead and later playback clips. No second PCM16 input copy is retained.
+        /// Success means queued: publication and the optional completion callback are deferred on Unity.
+        /// Handles last until process exit and share the existing owner/ID namespace with indexed resources.
+        /// Pending/ready duplicates refuse before conversion; failed registrations may be retried. Invalid
+        /// input, conversion or queue failure returns false without a usable handle. No resource index is needed.</remarks>
+        public static bool TryPreparePcm16Resource(string ownerGuid, string registrationId, byte[] pcm16LittleEndian,
+            int channels, int frequency, Action<UnitVoiceResourceHandle> completed,
+            out UnitVoiceResourceHandle handle, out string reason, float baseVolume = 1f)
+        {
+            handle = null;
+            if (!IsReady) { reason = Diagnostic; return false; }
+            if (UnitVoiceEvents.InCallback) { reason = "Prepare voice resources outside UnitVoiceEvents callbacks."; return false; }
+            return store.TryPreparePcm16(ownerGuid, registrationId, pcm16LittleEndian, channels, frequency,
+                baseVolume, action => {
+                    if (!UnityMainThreadDispatch.TryEnqueue(action)) throw new InvalidOperationException("Unity dispatch unavailable.");
+                }, completed, out handle, out reason);
+        }
 
         private static bool Prepare(string owner, string id, string path, bool map, Action<UnitVoiceResourceHandle> completed,
             out UnitVoiceResourceHandle handle, out string reason, float gain)
@@ -216,6 +241,22 @@ namespace APIShared.Audio
         // For a freshly decoded array that nothing else references: avoids a second full copy.
         internal static UnitVoicePcmData Take(int frames, int channels, int frequency, float[] values) =>
             new UnitVoicePcmData(frames, channels, frequency, values, false);
+        internal static bool IsPcm16Format(byte[] bytes, int channels, int frequency) =>
+            bytes != null && bytes.Length != 0 && (channels == 1 || channels == 2) && frequency == 44100 &&
+            bytes.Length % (channels * sizeof(short)) == 0;
+        // The input is borrowed only for this synchronous conversion. The result owns one float array;
+        // no caller bytes, codec callback, shared clip or platform-endian conversion is retained.
+        internal static UnitVoicePcmData FromPcm16(byte[] bytes, int channels, int frequency)
+        {
+            if (!IsPcm16Format(bytes, channels, frequency)) throw new ArgumentException("Complete PCM16 little-endian frames at 44100 Hz with one or two channels are required.");
+            var values = new float[bytes.Length / sizeof(short)];
+            for (int i = 0; i < values.Length; i++)
+            {
+                short sample = unchecked((short)(bytes[i * 2] | (bytes[i * 2 + 1] << 8)));
+                values[i] = sample / 32768f;
+            }
+            return Take(values.Length / channels, channels, frequency, values);
+        }
         private UnitVoicePcmData(int frames, int channels, int frequency, float[] values, bool copy)
         {
             if (frames <= 0 || (channels != 1 && channels != 2) || frequency <= 0 || values == null || values.Length != checked(frames * channels))
@@ -242,7 +283,41 @@ namespace APIShared.Audio
             if (string.IsNullOrWhiteSpace(owner) || owner.IndexOf('\0') >= 0 || string.IsNullOrWhiteSpace(id) || id.IndexOf('\0') >= 0 ||
                 !SafePath(path) || float.IsNaN(gain) || float.IsInfinity(gain) || gain < 0 || decode == null || queue == null)
             { reason = "Owner, resource ID, safe relative path and finite nonnegative gain are required."; return false; }
-            UnitVoiceResourceHandle value;
+            if (!TryRegister(owner, id, map, gain, expectedGeneration, out var value, out reason)) return false;
+            // Own helper-entry allocations as well as queue faults: a compiler may allocate a
+            // capturing helper's display class before that helper's lexical try block.
+            try { return TryQueue(value, decode, queue, completed, out handle, out reason); }
+            catch (Exception error)
+            {
+                FailAndRemove(value, "Preparation could not be queued: " + error.Message);
+                reason = value.Diagnostic; return false;
+            }
+        }
+        internal bool TryPreparePcm16(string owner, string id, byte[] bytes, int channels, int frequency, float gain,
+            Action<Action> queue, Action<UnitVoiceResourceHandle> completed, out UnitVoiceResourceHandle handle, out string reason)
+        {
+            handle = null;
+            if (string.IsNullOrWhiteSpace(owner) || owner.IndexOf('\0') >= 0 || string.IsNullOrWhiteSpace(id) || id.IndexOf('\0') >= 0 ||
+                float.IsNaN(gain) || float.IsInfinity(gain) || gain < 0 || queue == null || !UnitVoicePcmData.IsPcm16Format(bytes, channels, frequency))
+            { reason = "Owner, resource ID, finite nonnegative gain and complete PCM16 little-endian frames at 44100 Hz with one or two channels are required."; return false; }
+            // Reserve before allocating the sample buffer. Conversion invokes no caller code and holds
+            // no registry monitor. This process-scoped entry uses no fabricated resource path.
+            if (!TryRegister(owner, id, false, gain, null, out var value, out reason)) return false;
+            try
+            {
+                UnitVoicePcmData data = UnitVoicePcmData.FromPcm16(bytes, channels, frequency);
+                return TryQueueOwned(value, data, queue, completed, out handle, out reason);
+            }
+            catch (Exception error)
+            {
+                FailAndRemove(value, "PCM16 preparation failed: " + error.Message);
+                reason = value.Diagnostic; return false;
+            }
+        }
+        private bool TryRegister(string owner, string id, bool map, float gain, int? expectedGeneration,
+            out UnitVoiceResourceHandle value, out string reason)
+        {
+            value = null;
             lock (sync)
             {
                 if (map && expectedGeneration.HasValue && expectedGeneration.Value != Generation)
@@ -255,18 +330,33 @@ namespace APIShared.Audio
                 value = new UnitVoiceResourceHandle(this, owner, id, map, Generation, gain);
                 handles[key] = value;
             }
+            reason = string.Empty; return true;
+        }
+        // Separate scope ensures the deferred decoder captures only already-owned immutable PCM,
+        // never the byte[] borrowed by TryPreparePcm16.
+        private bool TryQueueOwned(UnitVoiceResourceHandle value, UnitVoicePcmData data, Action<Action> queue,
+            Action<UnitVoiceResourceHandle> completed, out UnitVoiceResourceHandle handle, out string reason) =>
+            TryQueue(value, () => data, queue, completed, out handle, out reason);
+        private bool TryQueue(UnitVoiceResourceHandle value, Func<UnitVoicePcmData> decode, Action<Action> queue,
+            Action<UnitVoiceResourceHandle> completed, out UnitVoiceResourceHandle handle, out string reason)
+        {
+            handle = null;
             try { queue(() => Complete(value, decode, completed)); }
             catch (Exception error)
             {
-                value.Invalidate("Preparation could not be queued: " + error.Message);
-                lock (sync)
-                {
-                    string key = owner + "\0" + id;
-                    if (handles.TryGetValue(key, out var current) && ReferenceEquals(current, value)) handles.Remove(key);
-                }
+                FailAndRemove(value, "Preparation could not be queued: " + error.Message);
                 reason = value.Diagnostic; return false;
             }
             handle = value; reason = string.Empty; return true;
+        }
+        private void FailAndRemove(UnitVoiceResourceHandle value, string reason)
+        {
+            value.Invalidate(reason);
+            lock (sync)
+            {
+                string key = value.OwnerGuid + "\0" + value.RegistrationId;
+                if (handles.TryGetValue(key, out var current) && ReferenceEquals(current, value)) handles.Remove(key);
+            }
         }
         private void Complete(UnitVoiceResourceHandle handle, Func<UnitVoicePcmData> decode, Action<UnitVoiceResourceHandle> completed)
         {

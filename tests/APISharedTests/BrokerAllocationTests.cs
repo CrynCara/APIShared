@@ -147,6 +147,33 @@ namespace APISharedTests
         }
 
         [TestMethod]
+        public void DormantMarketSelectionAddsNoAllocationsOrContextReadsToNativeNavigation()
+        {
+            int reads = 0;
+            var broker = new MarketSelectionBroker(() => true,
+                (MainViewModel _, out MarketSelectionFrame frame) =>
+                {
+                    frame = default;
+                    reads++;
+                    return false;
+                });
+            var nav = new InterceptionEvent<PresentationPreEventArgs, PresentationPostEventArgs>();
+            Assert.IsTrue(nav.TryRegister("market", "selection", broker.BeforeNavigation, broker.AfterNavigation,
+                out _, isActive: broker.HasDemand));
+            var guards = new PresentationEvents.ViewInputGuards();
+            int native = 0;
+            Action<MainViewModel, object> original = (_, parameter) =>
+            {
+                if (ReferenceEquals(parameter, Marker)) native++;
+            };
+            Assert.AreEqual(0.0, Measure(() => PresentationEvents.ExecuteView(nav, guards,
+                PresentationOperation.MarketSelectGoods, null, Marker, original)));
+            Assert.AreEqual(2000 + 5 * Iterations, native);
+            Assert.AreEqual(0, reads);
+        }
+
+
+        [TestMethod]
         public void CompiledObservedPathsCreateNoClosuresOrDelegates()
         {
             // Verify compiler output: a captured lambda allocates a display class at method

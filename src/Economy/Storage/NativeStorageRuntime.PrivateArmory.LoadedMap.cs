@@ -26,6 +26,13 @@ namespace APIShared.Economy
             public bool TryPublish(out GoodsTransactionStatus status, out string reason) =>
                 Owner.Retirement.Runtime.TryPublishPrivateArmoryLoadedMap(this, out status, out reason);
 
+            internal bool TryBindAndPublish(out GoodsTransactionStatus status, out string reason) =>
+                Owner.Retirement.Runtime.TryPublishPrivateArmoryLoadedMap(this, out status, out reason, bindSharedStorage: true);
+
+            internal bool TryObserveImportCompletion(NativeStorageArmoryWorld<TState> handle, VersionedSaveLoad load,
+                Action<NativeStorageArmoryWorld<TState>> completed, out IDisposable observation, out string reason) =>
+                Owner.Retirement.Runtime.TryObserveLoadedMapImports(this, handle, load, completed, out observation, out reason);
+
             public bool TryReadCurrent(out TState state, out string reason) =>
                 Owner.Retirement.Runtime.TryReadPrivateArmoryLoadedMap(this, out state, out reason);
 
@@ -56,14 +63,14 @@ namespace APIShared.Economy
             source == VersionedSaveLoadSource.EditorMap && kind == MissionStartKind.EditorLoaded;
 
         private bool TryPublishPrivateArmoryLoadedMap<TState>(PrivateArmoryLoadedMap<TState> token,
-            out GoodsTransactionStatus status, out string reason) where TState : class
+            out GoodsTransactionStatus status, out string reason, bool bindSharedStorage = false) where TState : class
         {
             status = GoodsTransactionStatus.InvalidRequest;
             var owner = token.Owner;
             var absent = token.Origin;
             var native = preparedStorageOrigin;
             if (!ReferenceEquals(owner, Volatile.Read(ref privateArmoryCapacityOwner)) || !OwnsRetirement(owner.Retirement) ||
-                !CanReplacePrivateArmoryState() || preparedCreatedWorld || stagedSession != token.Session ||
+                (!bindSharedStorage && !CanReplacePrivateArmoryState()) || preparedCreatedWorld || stagedSession != token.Session ||
                 !absent.Completed || native?.Completed != true || native.LoadSource != absent.LoadSource ||
                 native.Generation != absent.Generation || !TryGetPrivateRestoreClock(token.Session, out var clock) ||
                 !MatchesPrivateArmoryLoadedMap(absent.LoadSource, clock.Context.StartKind))
@@ -71,6 +78,24 @@ namespace APIShared.Economy
 
             object world = clock.World;
             long epoch = WorkerProductionWorldSafety.Generation;
+            var registry = owner.NativeSource.Registry;
+            if (bindSharedStorage && !IsCurrentWorldReady)
+            {
+                if (HasPendingImports || productionSave != null || NativeStorageNativeRuntime.B6100Depth != 0)
+                { reason = "Loading imports, save capture or native storage work still owns this world."; return false; }
+                if (!registry.TryReadPrivateArmoryArchiveAbsence(owner.Participant.PreparedSource, world, token.Session,
+                    out var currentAbsence, out reason)) return false;
+                if (!ReferenceEquals(currentAbsence, absent))
+                { reason = "The elected consumer archive changed before shared storage binding."; return false; }
+                // Use the ordinary protected storage activation path only after authenticating
+                // both sources. Its reconciliation can call the native probe and reenter.
+                if (!EnsureWorld(out object bound, out reason)) return false;
+                if (!ReferenceEquals(bound, world) || !ReferenceEquals(clock, MissionLifecycleService.NativeClock) ||
+                    !ReferenceEquals(native, preparedStorageOrigin) || WorkerProductionWorldSafety.Generation != epoch)
+                { reason = "The exact loaded map changed during shared storage binding."; return false; }
+            }
+            if (bindSharedStorage && !CanReplacePrivateArmoryState())
+            { reason = "Shared storage is not ready for the protected Armory selection."; return false; }
             var before = state;
             object physical = before.PublicationIdentity, cargo = before.CargoPublicationIdentity;
             var selected = Volatile.Read(ref privateRestoreSet);
@@ -99,7 +124,6 @@ namespace APIShared.Economy
 
             lock (importSync)
             {
-                var registry = owner.NativeSource.Registry;
                 if (!registry.TryAcquireCriticalWorldPublication(owner.NativeSource, native, null,
                     world, token.Session, out var lease, out reason)) return false;
                 using (lease)
