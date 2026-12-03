@@ -207,17 +207,17 @@ namespace APIShared.Economy
         internal enum AggregateRead { Unsupported, Unavailable, LedgerRefused, Occupied }
 
         // Pure decision of both Granary aggregate callbacks. Unsupported buildings and empty
-        // claims keep the native aggregate; a ledger refusal or corrupt native total reports
-        // full (Int32.MaxValue). An unavailable read (no protected world/engine read, or a
-        // callback fault) differs by site: the finder skips that candidate, while the tick
-        // keeps the native aggregate, because a full answer there would stop every incoming
-        // food transfer into this Granary for as long as the fault lasted.
-        internal static int FilteredAggregate(int aggregate, AggregateRead read, int occupied, bool tick)
+        // claims keep the native aggregate. Custom goods consume capacity on every intake
+        // path, so whenever their occupancy is unknown (unavailable protected read, callback
+        // fault, ledger refusal) or the native total is corrupt, the result is full
+        // (Int32.MaxValue): the finder skips that candidate and the tick defers its transfer,
+        // leaving the food queued. Intake never exceeds the combined limit on a failed read.
+        internal static int FilteredAggregate(int aggregate, AggregateRead read, int occupied)
         {
             switch (read)
             {
                 case AggregateRead.Unsupported: return aggregate;
-                case AggregateRead.Unavailable: return tick ? aggregate : int.MaxValue;
+                case AggregateRead.Unavailable: return int.MaxValue;
                 case AggregateRead.LedgerRefused: return int.MaxValue;
             }
             if (occupied < 0) return int.MaxValue;
@@ -513,19 +513,19 @@ namespace APIShared.Economy
                 {
                     if (!TryReadCore(manager, slot, out NativeStorageProbe probe, out bool unsupported))
                     {
-                        if (unsupported) return FilteredAggregate(aggregate, AggregateRead.Unsupported, 0, tickSite);
+                        if (unsupported) return FilteredAggregate(aggregate, AggregateRead.Unsupported, 0);
                         if (tickSite) ReportTickFallback(null);
-                        return FilteredAggregate(aggregate, AggregateRead.Unavailable, 0, tickSite);
+                        return FilteredAggregate(aggregate, AggregateRead.Unavailable, 0);
                     }
-                    if (probe.Kind != StoragePool.Granary) return FilteredAggregate(aggregate, AggregateRead.Unsupported, 0, tickSite);
+                    if (probe.Kind != StoragePool.Granary) return FilteredAggregate(aggregate, AggregateRead.Unsupported, 0);
                     if (!NativeStorageRuntime.Instance.TryGetNativeOccupied(probe, out int occupied))
-                        return FilteredAggregate(aggregate, AggregateRead.LedgerRefused, 0, tickSite);
-                    return FilteredAggregate(aggregate, AggregateRead.Occupied, occupied, tickSite);
+                        return FilteredAggregate(aggregate, AggregateRead.LedgerRefused, 0);
+                    return FilteredAggregate(aggregate, AggregateRead.Occupied, occupied);
                 }
                 catch (Exception error)
                 {
                     if (tickSite) ReportTickFallback(error); else Report(error);
-                    return FilteredAggregate(aggregate, AggregateRead.Unavailable, 0, tickSite);
+                    return FilteredAggregate(aggregate, AggregateRead.Unavailable, 0);
                 }
             }
             private void ReportTickFallback(Exception error)
@@ -533,8 +533,8 @@ namespace APIShared.Economy
                 if (Volatile.Read(ref tickFallbacks) != 0 || Interlocked.CompareExchange(ref tickFallbacks, 1, 0) != 0) return;
                 try
                 {
-                    NativeApiLog.Error(log, "Native storage Granary tick could not read custom occupancy; incoming food uses the native " +
-                        "aggregate while the read is unavailable (logged once)." + (error == null ? string.Empty : " " + error));
+                    NativeApiLog.Error(log, "Native storage Granary tick could not read custom occupancy; the Granary is treated as full " +
+                        "and incoming food stays queued while the read is unavailable (logged once)." + (error == null ? string.Empty : " " + error));
                 }
                 catch { }
             }

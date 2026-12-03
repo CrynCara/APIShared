@@ -83,25 +83,26 @@ namespace APISharedTests
             NativeStorageNativeRuntime.ValidatePristine(image);
         }
 
-        // Shared decision of the finder and tick filters (NativeStorageNativeRuntime). A read that
-        // is unavailable or faults must skip only a finder candidate, but must not stop every
-        // incoming-food transfer of the Granary tick; ledger refusals stay full at both sites.
+        // Shared decision of the finder and tick filters (NativeStorageNativeRuntime). Custom goods
+        // consume capacity on every intake path: an unavailable read, a callback fault or a ledger
+        // refusal must report full, so the tick defers its transfer instead of admitting food
+        // above the combined native-plus-virtual limit.
         [TestMethod]
-        public void GranaryTickKeepsTheNativeAggregateWhenOccupancyCannotBeRead()
+        public void GranaryFiltersReportFullWhenOccupancyCannotBeRead()
         {
-            foreach (bool tick in new[] { false, true })
-            {
-                Assert.AreEqual(120, NativeStorageNativeRuntime.FilteredAggregate(120, NativeStorageNativeRuntime.AggregateRead.Unsupported, 0, tick));
-                Assert.AreEqual(tick ? 120 : int.MaxValue,
-                    NativeStorageNativeRuntime.FilteredAggregate(120, NativeStorageNativeRuntime.AggregateRead.Unavailable, 0, tick));
-                Assert.AreEqual(int.MaxValue, NativeStorageNativeRuntime.FilteredAggregate(120, NativeStorageNativeRuntime.AggregateRead.LedgerRefused, 0, tick));
-                Assert.AreEqual(120, NativeStorageNativeRuntime.FilteredAggregate(120, NativeStorageNativeRuntime.AggregateRead.Occupied, 0, tick));
-                Assert.AreEqual(250, NativeStorageNativeRuntime.FilteredAggregate(120, NativeStorageNativeRuntime.AggregateRead.Occupied, 130, tick),
-                    "Native 120 plus 130 virtual units fills the 250 Granary.");
-                Assert.AreEqual(int.MaxValue, NativeStorageNativeRuntime.FilteredAggregate(int.MaxValue - 1, NativeStorageNativeRuntime.AggregateRead.Occupied, 5, tick));
-                Assert.AreEqual(int.MaxValue, NativeStorageNativeRuntime.FilteredAggregate(-1, NativeStorageNativeRuntime.AggregateRead.Occupied, 5, tick));
-                Assert.AreEqual(int.MaxValue, NativeStorageNativeRuntime.FilteredAggregate(120, NativeStorageNativeRuntime.AggregateRead.Occupied, -1, tick));
-            }
+            Assert.AreEqual(120, NativeStorageNativeRuntime.FilteredAggregate(120, NativeStorageNativeRuntime.AggregateRead.Unsupported, 0));
+            Assert.AreEqual(int.MaxValue, NativeStorageNativeRuntime.FilteredAggregate(120, NativeStorageNativeRuntime.AggregateRead.Unavailable, 0),
+                "An unknown custom occupancy must not fall back to the native count alone.");
+            Assert.AreEqual(int.MaxValue, NativeStorageNativeRuntime.FilteredAggregate(0, NativeStorageNativeRuntime.AggregateRead.Unavailable, 0));
+            Assert.AreEqual(int.MaxValue, NativeStorageNativeRuntime.FilteredAggregate(120, NativeStorageNativeRuntime.AggregateRead.LedgerRefused, 0));
+            Assert.AreEqual(120, NativeStorageNativeRuntime.FilteredAggregate(120, NativeStorageNativeRuntime.AggregateRead.Occupied, 0));
+            Assert.AreEqual(249, NativeStorageNativeRuntime.FilteredAggregate(120, NativeStorageNativeRuntime.AggregateRead.Occupied, 129),
+                "Native 120 plus 129 virtual units leaves room for one more unit.");
+            Assert.AreEqual(250, NativeStorageNativeRuntime.FilteredAggregate(120, NativeStorageNativeRuntime.AggregateRead.Occupied, 130),
+                "Native 120 plus 130 virtual units fills the 250 Granary.");
+            Assert.AreEqual(int.MaxValue, NativeStorageNativeRuntime.FilteredAggregate(int.MaxValue - 1, NativeStorageNativeRuntime.AggregateRead.Occupied, 5));
+            Assert.AreEqual(int.MaxValue, NativeStorageNativeRuntime.FilteredAggregate(-1, NativeStorageNativeRuntime.AggregateRead.Occupied, 5));
+            Assert.AreEqual(int.MaxValue, NativeStorageNativeRuntime.FilteredAggregate(120, NativeStorageNativeRuntime.AggregateRead.Occupied, -1));
         }
 
         // The Granary tick B23F0 moves incoming food only while the C05B0 aggregate is below

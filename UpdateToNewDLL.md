@@ -190,10 +190,12 @@ Granary that already holds custom stock.
 manager at RVA `64CCBB0`. Each stub reproduces both arguments and runs the native
 recomputation once. When demand is active, a tick-specific callback adds custom
 occupancy to EAX; it shares its decision with the finder filter. The stub then
-replays `CMP EAX,250` and continues at the unchanged JGE. Unlike the finder, an
-unavailable occupancy read or a callback fault keeps the native aggregate (logged
-once). A full answer there would stop every incoming-food transfer into that
-Granary for as long as the fault lasted. A ledger refusal still reports the Granary as full.
+replays `CMP EAX,250` and continues at the unchanged JGE. Custom goods consume
+capacity on every intake path. Like the finder, the tick reports the Granary as
+full (`Int32.MaxValue`) when custom occupancy is unknown. That covers an unavailable
+protected read, a callback fault (logged once) and a ledger refusal. The JGE then
+skips the transfer and the food stays in the owner's queue for a later tick, so a
+failed read can delay intake but never exceed the combined limit.
 A Ghidra flow-reference scan of the whole function found no branch into any
 aperture interior; the four JGE targets lie outside the apertures.
 

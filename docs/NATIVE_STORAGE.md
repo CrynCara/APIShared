@@ -730,11 +730,11 @@ Armory admission/free count, Granary free count, the existing Granary finder
 comparison, the four incoming-food comparisons of the native Granary tick and the
 Script Extender's managed add-goods Original call. Queued incoming food therefore
 stops at the same native-plus-virtual 250 limit as worker deliveries and market
-buys. If custom occupancy cannot be read in the Granary tick, for example without a
-protected world read or after a callback fault, that transfer uses the native
-aggregate and logs once. Otherwise all incoming food of that Granary would stop
-for as long as the fault lasted. A ledger refusal still treats the Granary as
-full. The finder keeps skipping such a candidate. The tick's live validation
+buys. Custom goods consume capacity on every intake path. If their occupancy cannot
+be read, for example without a protected world read, after a callback fault (logged
+once by the tick) or on a ledger refusal, the Granary counts as full. The finder then
+skips that candidate, and the tick leaves the food queued for a later tick. A failed
+read can delay intake but never exceeds the combined limit. The tick's live validation
 covers only its food-transfer section. A foreign patch there, or a different
 `B23F0` load image, leaves the whole native cohort unavailable, including Armory
 admission and the finder. The tick's separate 230 check, which gates an AI
