@@ -60,6 +60,8 @@ namespace APIShared.Units
         private IReadOnlyList<UnitIdentityRow> stagedRestore;
         private long stagedSession;
         private int encodedBytes = 8;
+        private int reservedRows, reservedBytes;
+        private long reservationGeneration;
         private UnitIdentityPublication published = UnitIdentityPublication.Empty;
         private static readonly IReadOnlyList<UnitIdentitySnapshot> Empty = Array.AsReadOnly(Array.Empty<UnitIdentitySnapshot>());
 
@@ -101,13 +103,61 @@ namespace APIShared.Units
             reason = string.Empty; return true;
         }
 
-        internal bool Mark(UnitVariantDefinition definition, int slot, uint globalId, out string reason)
+        internal bool Mark(UnitVariantDefinition definition, int slot, uint globalId, out string reason) =>
+            MarkCore(definition, slot, globalId, 0, 0, out reason);
+
+        internal UnitIdentityAcquisitionResult MarkAfter(UnitVariantDefinition definition, UnitIdentityAcquisition acquire, out string reason)
+        {
+            if (acquire == null) throw new ArgumentNullException(nameof(acquire));
+            if (!Admit(out reason)) return UnitIdentityAcquisitionResult.NotInvoked;
+            int bytes = RowBytes(definition.Owner, definition.Id);
+            if (!HasCapacity(marks.Count + 1, encodedBytes + bytes))
+            {
+                reason = "The identity row or serialized byte limit would be exceeded.";
+                return UnitIdentityAcquisitionResult.NotInvoked;
+            }
+
+            // The future native slot is unknown, so reserve the full cost of adding a row.
+            // Neither that row nor its reservation is exposed to snapshots or save capture.
+            object expectedWorld = boundWorld;
+            long generation = reservationGeneration;
+            reservedRows++;
+            reservedBytes += bytes;
+            try
+            {
+                if (!acquire(out int slot, out uint globalId, out reason)) return UnitIdentityAcquisitionResult.NoVerifiedReceipt;
+                if (generation != reservationGeneration || !ReferenceEquals(expectedWorld, world()))
+                {
+                    reason = "The native world changed during identity acquisition.";
+                    return UnitIdentityAcquisitionResult.IdentityRejected;
+                }
+                return MarkCore(definition, slot, globalId, generation, bytes, out reason)
+                    ? UnitIdentityAcquisitionResult.Marked : UnitIdentityAcquisitionResult.IdentityRejected;
+            }
+            finally
+            {
+                // Reentrant load or world replacement clears the old budget exactly once.
+                if (generation == reservationGeneration)
+                {
+                    reservedRows--;
+                    reservedBytes -= bytes;
+                }
+            }
+        }
+
+        private bool HasCapacity(int rows, int bytes, int credit = 0) =>
+            rows + reservedRows - (credit == 0 ? 0 : 1) <= MaximumMarks &&
+            bytes + reservedBytes - credit <= MaximumBytes;
+
+        private bool MarkCore(UnitVariantDefinition definition, int slot, uint globalId, long generation, int credit, out string reason)
         {
             if (!Admit(out reason)) return false;
             object current = boundWorld;
+            if (credit != 0 && generation != reservationGeneration)
+            { reason = "The native world changed during identity acquisition."; return false; }
             if (slot <= 0 || !read(slot).Matches(globalId, definition.NativeType, peasant, out bool pending))
             { reason = "The exact live unit does not have this carrier or a matching pending peasant transformation."; return false; }
-            if (!ReferenceEquals(current, world()))
+            if (!ReferenceEquals(current, world()) || (credit != 0 && generation != reservationGeneration))
             { reason = "The native world changed while verifying the unit."; return false; }
             if (marks.TryGetValue(slot, out var old))
             {
@@ -121,7 +171,7 @@ namespace APIShared.Units
             }
             int nextCount = marks.Count + (old == null ? 1 : 0);
             int nextBytes = encodedBytes - (old == null ? 0 : RowBytes(old.Owner, old.Variant)) + RowBytes(definition.Owner, definition.Id);
-            if (nextCount > MaximumMarks || nextBytes > MaximumBytes)
+            if (!HasCapacity(nextCount, nextBytes, credit))
             { reason = "The identity row or serialized byte limit would be exceeded."; return false; }
             // Only now replace a stale slot: a failed budget check preserves the previous state.
             var row = new UnitIdentityRow { Owner = definition.Owner, Variant = definition.Id, NativeType = definition.NativeType,
@@ -178,7 +228,17 @@ namespace APIShared.Units
         }
 
         internal void Clear()
-        { marks.Clear(); boundWorld = null; stagedRestore = null; stagedSession = 0; encodedBytes = 8; Publish(); }
+        {
+            marks.Clear(); boundWorld = null; stagedRestore = null; stagedSession = 0; encodedBytes = 8;
+            ClearReservations();
+            Publish();
+        }
+
+        private void ClearReservations()
+        {
+            reservedRows = reservedBytes = 0;
+            reservationGeneration++;
+        }
         // Archive preparation only stages decoded values. The first admitted mutation after native-world
         // publication applies these too, so an earlier NativeLoaded observer cannot lose a successful mark
         // when the service's own lifecycle observer runs later.
@@ -207,7 +267,9 @@ namespace APIShared.Units
                     nextBytes += RowBytes(item.Owner, item.Variant);
                 }
             if (next.Count > MaximumMarks || nextBytes > MaximumBytes) throw new InvalidDataException("Identity restore exceeds its byte or row limit.");
-            marks = next; boundWorld = current; stagedRestore = null; stagedSession = 0; encodedBytes = nextBytes; Publish();
+            marks = next; boundWorld = current; stagedRestore = null; stagedSession = 0; encodedBytes = nextBytes;
+            ClearReservations();
+            Publish();
         }
         internal void Reconcile()
         {

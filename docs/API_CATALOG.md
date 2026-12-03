@@ -1027,6 +1027,8 @@ carriers and marks exact slot/UInt32 GlobalId instances, including native-confir
 pending peasants. Live simulation reads, immutable presentation/member snapshots,
 world retirement and one versioned simulation save record are shared. See
 [identity ownership, authority and persistence](UNIT_IDENTITIES.md).
+`UnitVariantRegistration.MarkAfter` checks save capacity before running a
+[consumer-owned acquisition](UNIT_IDENTITIES.md#check-identity-capacity-before-a-purchase).
 
 ## Native gold and virtual goods
 

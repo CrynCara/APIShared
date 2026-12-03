@@ -1908,7 +1908,9 @@ pending-recruitment evidence and separates live simulation queries from immutabl
 presentation snapshots. It creates no troop, purchase, native type or art. See
 [the identity guide](UNIT_IDENTITIES.md) and the
 [compiled example](../examples/ThirdPartyMod/UnitIdentityExample.cs) for mutation
-context, world lifetime, save preservation and multiplayer limits.
+context, world lifetime, save preservation and multiplayer limits. If a purchase
+determines the exact unit slot, check identity capacity before invoking the
+[consumer-owned acquisition](UNIT_IDENTITIES.md#check-identity-capacity-before-a-purchase).
 
 ## Native-wallet virtual-good transactions
 

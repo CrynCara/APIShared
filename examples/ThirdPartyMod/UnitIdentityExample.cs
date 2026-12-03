@@ -20,5 +20,17 @@ namespace ThirdPartyMod
             if (ranger == null) { reason = "Variant registration was unavailable."; return false; }
             return ranger.TryMark(unitId, capturedGlobalId, out reason);
         }
+
+        // The consumer supplies one synchronous acquisition and verifies its exact native receipt.
+        // Keep the engine monitor held. Reconcile any uncertain native effects before retrying.
+        internal static UnitIdentityAcquisitionResult MarkAfterConfirmedPurchase(UnitIdentityAcquisition purchase, out string reason)
+        {
+            if (ranger == null)
+            {
+                reason = "Variant registration was unavailable.";
+                return UnitIdentityAcquisitionResult.NotInvoked;
+            }
+            return ranger.MarkAfter(purchase, out reason);
+        }
     }
 }
