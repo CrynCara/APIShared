@@ -34,10 +34,14 @@ namespace APIShared.Presentation
     internal sealed class BuildingPanelRecruitmentAreas
     {
         internal const int Collapsed = 0;
+        private const int Unrecorded = -1;
         private readonly Action<string, Exception> report;
         private readonly Action<BuildingPanelRecruitmentAreaEntry, BuildingPanelRecruitmentAreaEntry, BuildingPanelContext> overlap;
         private BuildingPanelRecruitmentAreaEntry[] entries = Array.Empty<BuildingPanelRecruitmentAreaEntry>();
         private BuildingPanelRecruitmentAreaEntry active;
+        // Retain outstanding visibility writes for this HUD even after the showing has ended.
+        private BuildingPanelRecruitmentAreaEntry cleanupEntry;
+        private bool hidePending;
         private int[] recorded = Array.Empty<int>();
 
         // report receives "phase/owner/variant" and the error; overlap the shown and the other variant, once per pair.
@@ -75,6 +79,7 @@ namespace APIShared.Presentation
         // whether a replacement is shown afterwards.
         internal bool Step(IBuildingPanelRecruitmentAreaView view, BuildingPanelContext context, long generation, bool mapEditor)
         {
+            if (cleanupEntry != null && !TryCleanUp(view)) return false;
             BuildingPanelRecruitmentAreaEntry next = null;
             // Nothing is recruited in the map editor, so no replacement applies there.
             if (context != null && !mapEditor)
@@ -95,10 +100,14 @@ namespace APIShared.Presentation
                     if (entry.Element != null) next = entry;
                 }
             }
-            if (active != null && active != next) Deactivate(view);
+            if (active != null && active != next)
+            {
+                Deactivate(view);
+                if (cleanupEntry != null) return false;
+            }
             if (next == null) return false;
             if (active == null) return Activate(view, next, context);
-            KeepVanillaHidden(view);
+            if (!TryHideVanilla(view, next, context)) return false;
             BuildingPanelSectionEventArgs shown = next.Shown;
             if (ReferenceEquals(shown.Context, context))
             {
@@ -119,17 +128,9 @@ namespace APIShared.Presentation
         {
             if (active != null)
             {
-                if (view != null) Deactivate(view);
-                else
-                {
-                    // No bound view: nothing was hidden through it; only end the showing.
-                    BuildingPanelRecruitmentAreaEntry ending = active;
-                    active = null;
-                    BuildingPanelSectionEventArgs args = ending.Shown;
-                    ending.Shown = null;
-                    if (args != null) Invoke(ending, ending.Closed, args, "closed");
-                }
+                Deactivate(view);
             }
+            else if (view != null && cleanupEntry != null) TryCleanUp(view);
             foreach (BuildingPanelRecruitmentAreaEntry entry in entries)
             {
                 if (entry.Element != null && view != null)
@@ -142,6 +143,8 @@ namespace APIShared.Presentation
                 entry.Faulted = null;
             }
             recorded = Array.Empty<int>();
+            cleanupEntry = null;
+            hidePending = false;
         }
 
         // Cold path, for settings presentation: allocates the immutable explanation; changes nothing.
@@ -202,35 +205,54 @@ namespace APIShared.Presentation
         private bool Activate(IBuildingPanelRecruitmentAreaView view, BuildingPanelRecruitmentAreaEntry entry, BuildingPanelContext context)
         {
             int count = view.VanillaCount;
-            if (recorded.Length != count) recorded = new int[count];
-            for (int index = 0; index < count; index++)
+            if (recorded.Length != count)
             {
-                recorded[index] = view.GetVanilla(index);
-                view.SetVanilla(index, Collapsed);
+                recorded = new int[count];
+                for (int index = 0; index < count; index++) recorded[index] = Unrecorded;
             }
             active = entry;
-            return Open(view, entry, context);
+            return TryHideVanilla(view, entry, context) && Open(view, entry, context);
         }
 
         private bool Open(IBuildingPanelRecruitmentAreaView view, BuildingPanelRecruitmentAreaEntry entry, BuildingPanelContext context)
         {
+            try { view.SetShown(entry.Element, true); }
+            catch (Exception error)
+            {
+                entry.Faulted = context;
+                Deactivate(view);
+                report("show/" + entry.Owner + "/" + entry.Id, error);
+                return false;
+            }
             var args = new BuildingPanelSectionEventArgs(context, entry.Element as FrameworkElement);
             entry.Shown = args;
-            view.SetShown(entry.Element, true);
             if (Invoke(entry, entry.Opened, args, "opened")) return true;
             entry.Faulted = context;
             Deactivate(view);
             return false;
         }
 
-        private void KeepVanillaHidden(IBuildingPanelRecruitmentAreaView view)
+        private bool TryHideVanilla(IBuildingPanelRecruitmentAreaView view, BuildingPanelRecruitmentAreaEntry entry,
+            BuildingPanelContext context)
         {
-            for (int index = 0; index < recorded.Length; index++)
+            try
             {
-                int current = view.GetVanilla(index);
-                if (current == Collapsed) continue;
-                recorded[index] = current;
-                view.SetVanilla(index, Collapsed);
+                for (int index = 0; index < recorded.Length; index++)
+                {
+                    int current = view.GetVanilla(index);
+                    if (current == Collapsed) continue;
+                    // A visibility write can fail after changing the control.
+                    recorded[index] = current;
+                    view.SetVanilla(index, Collapsed);
+                }
+                return true;
+            }
+            catch (Exception error)
+            {
+                entry.Faulted = context;
+                Deactivate(view);
+                report("hide-vanilla/" + entry.Owner + "/" + entry.Id, error);
+                return false;
             }
         }
 
@@ -239,12 +261,47 @@ namespace APIShared.Presentation
         {
             BuildingPanelRecruitmentAreaEntry entry = active;
             active = null;
-            for (int index = 0; index < recorded.Length; index++)
-                if (view.GetVanilla(index) == Collapsed) view.SetVanilla(index, recorded[index]);
-            if (entry.Element != null) view.SetShown(entry.Element, false);
             BuildingPanelSectionEventArgs args = entry.Shown;
             entry.Shown = null;
+            if (view != null)
+            {
+                cleanupEntry = entry;
+                hidePending = entry.Element != null;
+                TryCleanUp(view);
+            }
             if (args != null) Invoke(entry, entry.Closed, args, "closed");
+        }
+
+        private bool TryCleanUp(IBuildingPanelRecruitmentAreaView view)
+        {
+            BuildingPanelRecruitmentAreaEntry entry = cleanupEntry;
+            bool restored = true;
+            for (int index = 0; index < recorded.Length; index++)
+            {
+                if (recorded[index] == Unrecorded) continue;
+                try
+                {
+                    if (view.GetVanilla(index) == Collapsed) view.SetVanilla(index, recorded[index]);
+                    recorded[index] = Unrecorded;
+                }
+                catch (Exception error)
+                {
+                    restored = false;
+                    report("restore-vanilla/" + entry.Owner + "/" + entry.Id, error);
+                }
+            }
+            if (hidePending)
+            {
+                try
+                {
+                    view.SetShown(entry.Element, false);
+                    hidePending = false;
+                }
+                catch (Exception error) { report("hide/" + entry.Owner + "/" + entry.Id, error); }
+            }
+            if (!restored || hidePending) return false;
+            cleanupEntry = null;
+            return true;
         }
 
         // Cold path: a lower-precedence variant also selected the open building. Recorded once per pair, in both
@@ -279,7 +336,7 @@ namespace APIShared.Presentation
         internal object Element;
         internal long ElementGeneration = -1;
         internal BuildingPanelSectionEventArgs Shown;
-        // The context in which a selector or callback failed; the variant stays out until the context changes.
+        // The context in which a selector, callback or visibility operation failed.
         internal BuildingPanelContext Faulted;
         // Variants this one was seen competing with on one open building, in either direction.
         internal List<BuildingPanelRecruitmentAreaEntry> Overlaps;
