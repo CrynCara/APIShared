@@ -24,13 +24,13 @@ namespace APISharedTests
             private readonly FieldInfo thread = typeof(UnityMainThreadDispatch).GetField("unityThreadId", StaticFields);
             private readonly object oldRegistry, oldContext, oldThread;
 
-            internal CreatedArmoryUnityScope(VersionedSaveDataRegistry testRegistry)
+            internal CreatedArmoryUnityScope(VersionedSaveDataRegistry testRegistry, SynchronizationContext dispatch = null)
             {
                 oldRegistry = registry.GetValue(null);
                 oldContext = context.GetValue(null);
                 oldThread = thread.GetValue(null);
                 registry.SetValue(null, testRegistry);
-                context.SetValue(null, new SynchronizationContext());
+                context.SetValue(null, dispatch ?? new SynchronizationContext());
                 thread.SetValue(null, Thread.CurrentThread.ManagedThreadId);
             }
 

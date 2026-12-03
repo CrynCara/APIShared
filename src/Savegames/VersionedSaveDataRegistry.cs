@@ -423,7 +423,7 @@ namespace APIShared.Savegames
                     outcome.Load.Status != VersionedSaveLoadStatus.OutOfScope)
                     Warn("Versioned save data " + slot.Identifier + ": " + outcome.Load.Status + " (" + outcome.Load.Detail + ")" +
                         (outcome.Keep ? "; later saves keep the loaded bytes unchanged." : "; the next save replaces it."));
-                try { using (new PreparedDispatchScope(null)) slot.Loaded(outcome.Load); }
+                try { using (new PreparedDispatchScope(null, outcome.Load)) slot.Loaded(outcome.Load); }
                 catch (Exception ex)
                 {
                     Fail("Versioned save data load callback failed for " + slot.Identifier + ": " + ex);

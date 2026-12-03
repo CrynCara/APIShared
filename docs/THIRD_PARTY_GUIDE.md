@@ -32,7 +32,9 @@ elect the protected owner before the first world. Follow the
 [private Armory workflow](NATIVE_STORAGE.md#share-capacity-for-private-armory-stock)
 for ordering, world tokens, rack totals and protected checkpoints. Use
 `TryBindAndPublishLoadedMap` to select an exact completed map after imports
-finish if shared storage has yet to bind.
+finish if shared storage has yet to bind. When foreign imports are pending, use
+`TryObserveLoadedMapImportCompletion` in the same participant's `Loaded` delivery
+before attempting current-world selection.
 
 For a per-building display or withdrawal plan, observe the exact store and call
 the registered good's `TryGetQuantity`; combined virtual occupancy is not that

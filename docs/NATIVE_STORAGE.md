@@ -630,6 +630,23 @@ barrier. Only that completed map delivery is eligible. A saved game with an
 absent consumer record requires a separate migration, and an existing stocked
 archive must follow the protected retirement workflow.
 
+Use `TryObserveLoadedMapImportCompletion` from the elected participant's exact
+`Loaded` callback with the same token prepared for that map. The returned
+observation is null when there are no pending imports. Continue with normal
+managed-ready selection in that case. When other owners have pending imports,
+the observation reserves capacity-only admission at the first matching import,
+independent of the owners' managed-ready callback order. Continue to keep private
+stock passive until typed selection succeeds.
+
+After the final committed import, the Unity dispatcher invokes the callback once
+under the engine monitor, after the importer can assign its own actor state and
+leave the monitor. Registry and import locks are released before the callback.
+Match the delivered token against the consumer's current token, then call
+`TryBindAndPublishLoadedMap`. Replaced generations, disposed observations and
+stale receipt or world checks drop the notification. A dispatch failure leaves
+already applied imports intact and the detached stock passive. Receipt replay
+never schedules a second callback.
+
 Keep the selected state immutable on the consumer side. Under the engine
 monitor, `TryReadCurrent` gives the current reference. Prepare a separate
 replacement and pass both references to `TryReplaceCurrent`. For each changed
