@@ -60,6 +60,36 @@ namespace APIShared.Savegames
         /// An individual invocation can still fail to supply a context.</summary>
         public static bool IsAtomicWriteAvailable => Economy.WorkerProductionCriticalSaveRuntime.IsAvailable &&
             Economy.WorkerProductionCriticalSaveRuntime.ContextSupport.Supports(VersionedSaveScope.SaveGamesAndMaps);
+
+        /// <summary>Inspects the currently published bindings for a concrete originating save route
+        /// without starting a save or querying its active context.</summary>
+        /// <remarks>
+        /// <para>Thread and timing: callable on any thread, including before native initialization,
+        /// when the required bindings are unavailable. It reads existing readiness only; it does not
+        /// initialize hooks, call the optional provider, capture records or acquire the engine monitor.</para>
+        /// <para><see cref="AtomicSaveRouteBinding.FrameworkBound"/> requires this route's own framework
+        /// producer plus the protected writer and archive factory. Another ready route does not qualify.
+        /// <see cref="AtomicSaveRouteBinding.OptionalProviderBound"/> reports only that an optional
+        /// Script Extender query is bound. Its per-invocation result is unknown, and an active invalid
+        /// normal/Trail frame can mask it.</para>
+        /// <para>This is a point-in-time diagnostic, not current context, world lifetime, enrollment,
+        /// native permission or a save guarantee. A later binding failure or invalid context window
+        /// can still refuse the save. The existing writer retains all checks and fails before writing
+        /// when required context is missing. This query does not change registration, record scope or
+        /// the independent-route meaning of <see cref="IsAtomicWriteAvailable"/>.</para>
+        /// </remarks>
+        /// <param name="route">The intended route. Unknown or unnamed values report unavailable.</param>
+        /// <param name="reason">Empty for a bound framework route; otherwise the missing binding or
+        /// the optional-provider constraint. Diagnostic text is not a stable identifier.</param>
+        /// <returns>The binding information for this route, not permission to invoke it.</returns>
+        public static AtomicSaveRouteBinding GetAtomicWriteBinding(PreCaptureSaveRoute route, out string reason)
+        {
+            // Preserve the legacy availability short circuit: before writer publication, do not
+            // read route services whose type initializers can construct optional native backends.
+            bool writer = Economy.WorkerProductionCriticalSaveRuntime.IsAvailable;
+            PreCaptureSaveSupport support = writer ? Economy.WorkerProductionCriticalSaveRuntime.ContextSupport : default;
+            return support.GetBinding(writer, route, out reason);
+        }
     }
 
     // Binds the pure registry to Script Extender 2.14.1: ModSaveDataAPI handlers per identifier

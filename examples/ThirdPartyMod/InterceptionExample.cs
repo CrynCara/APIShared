@@ -9,6 +9,18 @@ namespace ThirdPartyMod
         // A consumer owns activation/settings. Zero keeps this illustrative policy inactive.
         internal static int MaximumConcreteRequest = 0;
 
+        internal static PresentationRegistration RegisterBuildingPanelObserver(Action<CrusaderDE.MainViewModel> refresh,
+            Action<string> log)
+        {
+            if (!PresentationEvents.TryRegisterToggleable(PresentationOperation.BuildingPanelSetup, ExamplePlugin.Guid,
+                "BuildingPanelRefresh", null, args =>
+                {
+                    if (args.OriginalCompleted) refresh(args.ViewModel);
+                }, false, out var registration, out string reason)) log(reason);
+            // Enable the observer when the first owned panel needs it. Disable it when the last is disposed.
+            return registration;
+        }
+
         // Call once during Unity startup only when the consumer supplies an owned policy.
         // ownsRequest must filter both logical activation and the current panel/button context.
         internal static void RegisterMarketReplacement(Func<PresentationPreEventArgs, bool> ownsRequest,

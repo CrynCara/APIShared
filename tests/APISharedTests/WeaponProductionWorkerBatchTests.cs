@@ -1,5 +1,6 @@
 using System;
 using System.Linq;
+using System.Reflection;
 using System.Runtime.InteropServices;
 using APIShared;
 using APIShared.Economy;
@@ -176,9 +177,129 @@ namespace APISharedTests
             }
         }
 
+        [TestMethod]
+        [DataRow("empty-catalogue", true)]
+        [DataRow("different-workshop-role", true)]
+        [DataRow("armourer-recipe", false)]
+        [DataRow("managed-row", false)]
+        [DataRow("stale-wire", false)]
+        [DataRow("partial-wire", false)]
+        [DataRow("reused-slot", false)]
+        [DataRow("wrong-owner", false)]
+        [DataRow("different-worker-role", false)]
+        [DataRow("wrong-phase", false)]
+        [DataRow("no-carry", false)]
+        [DataRow("dying-carrier", false)]
+        public void ExternalArmourerCustodyRequiresActorAndFrozenRoleAbsence(string caseName, bool expected)
+        {
+            var catalogue = WeaponProductionCatalog.Empty;
+            if (caseName == "different-workshop-role") catalogue = Catalog(Recipe(stored: true));
+            if (caseName == "armourer-recipe")
+                catalogue = Catalog(Recipe(type: eStructs.STRUCT_ARMOURERS_WORKSHOP, template: eGoods.STORED_METAL_ARMOUR));
+            var wire = new byte[WeaponProductionRuntime.WorkerWireBytes];
+            if (caseName == "stale-wire") wire[12] = 1;
+            if (caseName == "partial-wire") wire = Array.Empty<byte>();
+            using (var actors = new Actors(eStructs.STRUCT_ARMOURERS_WORKSHOP, eChimps.CHIMP_TYPE_ARMOURER))
+            {
+                var worker = actors.Worker;
+                worker->r_AIState = 8;
+                *(short*)((byte*)worker + NativeStorageDeliveryEngine.CargoOffset) = 3;
+                if (caseName == "reused-slot") worker->r_GlobalId++;
+                if (caseName == "wrong-owner") worker->r_ControllableForPlayerId = 2;
+                if (caseName == "different-worker-role") worker->r_UnitChimp = eChimps.CHIMP_TYPE_FLETCHER;
+                if (caseName == "wrong-phase") worker->r_AIState = 5;
+                if (caseName == "no-carry") *(short*)((byte*)worker + NativeStorageDeliveryEngine.CargoOffset) = 0;
+                if (caseName == "dying-carrier") worker->r_IsKilledByProjectile = 1;
+                byte[] originalActor = actors.WorkerBytes(), originalWire = (byte[])wire.Clone();
+                Assert.AreEqual(expected, WeaponProductionRuntime.IsUnclaimedArmourerCarrier(catalogue,
+                    caseName == "managed-row", wire, worker, UnitGlobalId, 1));
+                CollectionAssert.AreEqual(originalActor, actors.WorkerBytes());
+                CollectionAssert.AreEqual(originalWire, wire);
+            }
+        }
+
+        [TestMethod]
+        public void ExternalArmourerCustodyEntryRequiresEngineBeforeNativeActorLookup()
+        {
+            Assert.IsFalse(WeaponProduction.TryVerifyUnclaimedArmourerCarrier(UnitId, UnitGlobalId, 1));
+            using (var image = AssemblyDefinition.ReadAssembly(typeof(WeaponProduction).Assembly.Location))
+            {
+                var methods = image.MainModule.GetType("APIShared.Economy.WeaponProductionRuntime").Methods;
+                var read = methods.Single(method => method.Name == "TryVerifyUnclaimedArmourerCarrier");
+                var calls = read.Body.Instructions.Select(row => row.Operand).OfType<MethodReference>().ToArray();
+                int held = Array.FindIndex(calls, call => call.DeclaringType.FullName == "System.Threading.Monitor" && call.Name == "IsEntered");
+                int probe = Array.FindIndex(calls, call => call.DeclaringType.FullName == "APIShared.UnitAccess" && call.Name == "TryGetById");
+                Assert.IsTrue(held >= 0 && probe > held);
+                Assert.IsTrue(calls.Any(call => call.Name == "IsCurrent"));
+                Assert.IsFalse(calls.Any(call => call.Name == "get_HasHudDemand" || call.Name == "TryGetWorkerBatch"),
+                    "Absence of the optional HUD observation cannot certify unclaimed custody.");
+                Assert.IsFalse(read.Body.Instructions.Any(row => row.OpCode.Code == Code.Newobj || row.OpCode.Code == Code.Newarr));
+            }
+        }
+
         private static MissionContext Mission(long id, GameModeKind kind = GameModeKind.CustomGame) => new MissionContext(id,
             MissionStartKind.NewGame, new GameModeSnapshot(false, false, false, false, false, false, true, false, false,
                 false, false, 0, 0, 0, 0, 0, 0, 0, 0, 0, kind, default, 0, 0, 0, 0, 0, false), null, "batch fixture", false);
+
+        [TestMethod]
+        public void ProductionBindingAcceptsCompletedEmptyWorkshopWorldWithoutHudDemand()
+        {
+            // Exercise the real world entry with its process receipt, in the existing
+            // serial test class. Only the validated engine monitor is substituted.
+            const BindingFlags fields = BindingFlags.NonPublic | BindingFlags.Static;
+            Type runtime = typeof(WeaponProductionRuntime);
+            var engineField = runtime.GetField("engine", fields);
+            var gate = new object();
+            Assert.IsNull(engineField.GetValue(null), "Requires a managed test process without a native workshop owner.");
+            Assert.IsFalse(WeaponProductionRuntime.HasHudDemand);
+            Assert.IsFalse(WeaponProductionRuntime.HasTransferDemand);
+            var receipt = (WeaponProductionObservationWorld)runtime.GetField("workerObservationWorld", fields).GetValue(null);
+            var lifecycle = new MissionLifecycleState(error => Assert.Fail(error.ToString()));
+            long id = lifecycle.Begin(Mission(0));
+
+            engineField.SetValue(null, gate);
+            try
+            {
+                lock (gate)
+                {
+                    WeaponProductionRuntime.BeginWorld(WeaponProductionCatalog.Empty, id);
+                    lifecycle.BeginNativeLoad(id);
+                    WeaponProductionRuntime.BindWorkerObservationWorld(id, lifecycle.NativeClock?.World);
+                    Assert.IsFalse(receipt.IsCurrent(lifecycle.NativeClock, true, false));
+
+                    lifecycle.CompleteNativeLoad(id, true);
+                    var first = lifecycle.NativeClock;
+                    WeaponProductionRuntime.BindWorkerObservationWorld(id + 1, first.World);
+                    Assert.IsFalse(receipt.IsCurrent(first, true, false), "Only the active mission can bind the receipt.");
+                    WeaponProductionRuntime.BindWorkerObservationWorld(id, first.World);
+                    Assert.IsTrue(receipt.IsCurrent(first, true, false));
+                    Assert.IsFalse(WeaponProductionRuntime.HasTransferDemand);
+                    Assert.IsFalse(WeaponProductionRuntime.HasHudDemand);
+                    Assert.IsFalse(WeaponProduction.TryGetWorkerBatch(UnitId, UnitGlobalId, out _));
+
+                    lifecycle.BeginNativeLoad(id);
+                    lifecycle.CompleteNativeLoad(id, true);
+                    WeaponProductionRuntime.BindWorkerObservationWorld(id, lifecycle.NativeClock.World);
+                    Assert.IsFalse(receipt.IsCurrent(lifecycle.NativeClock, true, false),
+                        "A replacement in the same session cannot bless a prior world receipt.");
+
+                    long next = lifecycle.Begin(Mission(0));
+                    WeaponProductionRuntime.BeginWorld(WeaponProductionCatalog.Empty, next);
+                    lifecycle.BeginNativeLoad(next);
+                    lifecycle.CompleteNativeLoad(next, true);
+                    var completed = lifecycle.NativeClock;
+                    WeaponProductionRuntime.BindWorkerObservationWorld(next, completed.World);
+                    Assert.IsTrue(receipt.IsCurrent(completed, true, false));
+                    WeaponProductionRuntime.EndWorld();
+                    Assert.IsFalse(receipt.IsCurrent(completed, true, false));
+                }
+            }
+            finally
+            {
+                try { lock (gate) WeaponProductionRuntime.EndWorld(); }
+                finally { engineField.SetValue(null, null); }
+            }
+        }
 
         [TestMethod]
         public void NestedInitialLoadBindsOnlyTheCompletedWorldAndMetadataRefreshRetainsIt()
