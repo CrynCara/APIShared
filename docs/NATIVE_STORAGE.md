@@ -737,9 +737,9 @@ for as long as the fault lasted. A ledger refusal still treats the Granary as
 full. The finder keeps skipping such a candidate. The tick's live validation
 covers only its food-transfer section. A foreign patch there, or a different
 `B23F0` load image, leaves the whole native cohort unavailable, including Armory
-admission and the finder. The tick's separate 230 check for AI Granary expansion
-still counts only native goods. The Extender retains its native entry and
-Pre/Post order. No second B6100 native detour is
+admission and the finder. The tick's separate 230 check, which gates an AI
+build-step item, still counts only native goods. The Extender retains its native
+entry and Pre/Post order. No second B6100 native detour is
 installed. The Granary finder still performs its original aggregate recomputation
 and reachability search. See [the native update contract](../UpdateToNewDLL.md#native-pooled-storage).
 
