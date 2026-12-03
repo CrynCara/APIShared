@@ -29,6 +29,10 @@ namespace APIShared.Economy
             internal bool TryBindAndPublish(out GoodsTransactionStatus status, out string reason) =>
                 Owner.Retirement.Runtime.TryPublishPrivateArmoryLoadedMap(this, out status, out reason, bindSharedStorage: true);
 
+            internal bool TryObserveImportCompletion(NativeStorageArmoryWorld<TState> handle, VersionedSaveLoad load,
+                Action<NativeStorageArmoryWorld<TState>> completed, out IDisposable observation, out string reason) =>
+                Owner.Retirement.Runtime.TryObserveLoadedMapImports(this, handle, load, completed, out observation, out reason);
+
             public bool TryReadCurrent(out TState state, out string reason) =>
                 Owner.Retirement.Runtime.TryReadPrivateArmoryLoadedMap(this, out state, out reason);
 

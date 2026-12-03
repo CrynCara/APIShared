@@ -33,7 +33,7 @@ namespace APISharedTests
             internal NativeStorageRuntime.PrivateArmoryCapacityOwner ArmoryOwner;
             internal NativeStorageRuntime.PrivateArmoryEditorCreated<PrivateRestoreStock> CreatedToken;
             internal NativeStorageRuntime.PrivateArmoryLoadedMap<PrivateRestoreStock> LoadedMapToken;
-            internal Action<VersionedSaveLoad> PreparedObserver;
+            internal Action<VersionedSaveLoad> PreparedObserver, LoadedObserver;
             internal NativeStorageArmoryClaim[] ArmoryClaims;
             internal byte[] ArmoryFingerprintOverride;
             internal bool CaptureSelectedState;
@@ -82,6 +82,7 @@ namespace APISharedTests
 
             private void Loaded(VersionedSaveLoad load)
             {
+                LoadedObserver?.Invoke(load);
                 if (load.Status == VersionedSaveLoadStatus.Restored && Token != null)
                     PublishedInLoaded = Token.TryPublish(out _, out _);
             }
@@ -646,15 +647,20 @@ namespace APISharedTests
             }
         }
 
-        private static NativeStoredGood ForeignArmoryImportGood(RuntimeBinding fixture)
+        private static NativeStoredGood ForeignArmoryImportGood(RuntimeBinding fixture, string owner = "foreign.import.owner")
         {
             const BindingFlags flags = BindingFlags.Instance | BindingFlags.NonPublic;
-            var key = new CustomGoodId("foreign.import.owner", "legacy-rack");
+            var key = new CustomGoodId(owner, "legacy-rack");
             var good = new NativeStoredGood(key, StoragePool.Armory);
             var definitions = (System.Collections.Generic.List<NativeStorageGoodRegistration>)typeof(NativeStorageRuntime)
                 .GetField("definitions", flags).GetValue(fixture.Runtime);
             definitions.Add(new NativeStorageGoodRegistration(key, StoragePool.Armory));
-            typeof(NativeStorageRuntime).GetField("registeredHandles", flags).SetValue(fixture.Runtime, new[] { good });
+            var handles = typeof(NativeStorageRuntime).GetField("registeredHandles", flags);
+            var earlier = (NativeStoredGood[])handles.GetValue(fixture.Runtime);
+            var next = new NativeStoredGood[earlier.Length + 1];
+            Array.Copy(earlier, next, earlier.Length);
+            next[earlier.Length] = good;
+            handles.SetValue(fixture.Runtime, next);
             return good;
         }
 

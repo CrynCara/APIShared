@@ -50,6 +50,8 @@ framework capacity through [private Armory world tokens](NATIVE_STORAGE.md#share
 Enrollment is process-lived and needs the exact protected participant before
 the first world. An exact loaded-map token can use `TryBindAndPublishLoadedMap`
 at managed readiness, after imports finish and before the first storage read.
+`TryObserveLoadedMapImportCompletion` can reserve admission for matching foreign
+imports and queue their completion for that exact token.
 
 `NativeStorageClient.TryPrepareImport` and `TryCommitImport` support bounded typed
 cold migration of an enrolled owner's physical allocations and final cargo. A
