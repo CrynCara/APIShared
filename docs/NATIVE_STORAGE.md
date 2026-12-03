@@ -688,7 +688,12 @@ good, identity or native stock can violate producer accounting independently;
 this storage backend does not itself supply a lossless worker queue or rewrite
 Vanilla's failed-admission behavior. Registered custom workshop outputs use the
 [qualified shared producer boundary](WEAPON_PRODUCTION.md#produce-a-registered-custom-good),
-which commits cargo and physical stock together. Other producer integrations still
+which commits cargo and physical stock together. The worker delivery reserves
+logical capacity after the final world, cargo and elected checks. If the shared
+wrapper owner revokes capacity first, delivery retains the entire cargo and
+publishes no stock. A reserved assignment-only commit can finish. Capacity
+revocation closes subsequent worker deliveries in the process.
+Other producer integrations still
 need their own verified completion/arrival policy; the
 [external cargo adapter](#external-production-cargo) supplies bounded quantity and storage
 commits for that integration without inventing the evidence.

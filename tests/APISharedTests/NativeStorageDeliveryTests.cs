@@ -88,6 +88,80 @@ namespace APISharedTests
         }
 
         [TestMethod]
+        public void StockpileCapacityCannotOpenAfterRevocationBeforeStartupPublication()
+        {
+            var capacity = new StockpileCapacityPublication();
+            Assert.IsFalse(capacity.IsAvailable);
+            Assert.IsFalse(capacity.TryReserve(out _));
+            capacity.Revoke();
+            capacity.Open();
+            Assert.IsFalse(capacity.IsAvailable);
+            Assert.IsFalse(capacity.TryReserve(out _));
+        }
+
+        [TestMethod]
+        [DataRow(true)]
+        [DataRow(false)]
+        public void OrdinaryWorkerDeliveryOrdersPublicationWithLogicalCapacityRevocation(bool revokeFirst)
+        {
+            var state = new NativeStorageState();
+            var good = Register(state);
+            var wallet = new Backend();
+            var capacity = new StockpileCapacityPublication();
+            capacity.Open();
+            var delivery = new NativeStorageDeliveryEngine(wallet);
+            using (var actor = new ActorBuffer())
+            lock (wallet.EngineMonitor)
+            {
+                state.Capture(out byte[] originalLedger, out byte[] originalStores);
+                int worldReads = 0, reservations = 0;
+                bool reserved = false;
+                wallet.OnWorldRead = () =>
+                {
+                    if (++worldReads == 2 && revokeFirst) capacity.Revoke();
+                };
+                bool Reserve(out StockpileCapacityPublication.Lease lease)
+                {
+                    reservations++;
+                    reserved = capacity.TryReserve(out lease);
+                    if (!revokeFirst && reserved) capacity.Revoke();
+                    return reserved;
+                }
+
+                Assert.AreEqual(!revokeFirst, delivery.TryDeliver(state, good, wallet.CurrentWorld,
+                    actor.Destination, actor.Actor, out var status, out string reason, reserveCapacity: Reserve), reason);
+                Assert.AreEqual(1, reservations);
+                Assert.AreEqual(2, worldReads);
+                Assert.AreEqual(!revokeFirst, reserved);
+                Assert.AreEqual((ushort)0xA55A, actor.Adjacent);
+                Assert.IsFalse(state.HasPreparedPublication);
+                Assert.IsFalse(capacity.IsAvailable);
+                if (revokeFirst)
+                {
+                    Assert.AreEqual(GoodsTransactionStatus.InvalidRequest, status);
+                    StringAssert.Contains(reason, "capacity protection");
+                    Assert.AreEqual((short)2, actor.Cargo);
+                    Assert.AreEqual(0L, state.GetLastSequence(good.OwnerGuid));
+                    Equal(originalLedger, originalStores, state);
+                }
+                else
+                {
+                    Assert.AreEqual(GoodsTransactionStatus.Applied, status);
+                    Assert.AreEqual((short)1, actor.Cargo);
+                    Assert.AreEqual(1, state.GetQuantity(good, actor.Destination));
+                    Assert.AreEqual(1L, state.GetLastSequence(good.OwnerGuid));
+                    state.Capture(out byte[] committedLedger, out byte[] committedStores);
+                    capacity.Open();
+                    Assert.IsFalse(delivery.TryDeliver(state, good, wallet.CurrentWorld, actor.Destination, actor.Actor,
+                        out _, out reason, reserveCapacity: capacity.TryReserve));
+                    StringAssert.Contains(reason, "capacity protection");
+                    Assert.AreEqual((short)1, actor.Cargo);
+                    Equal(committedLedger, committedStores, state);
+                }
+            }
+        }
+
+        [TestMethod]
         public void CapacityOrSequenceFailureLeavesCargoLedgerAndPhysicalRowsUnchanged()
         {
             var state = new NativeStorageState(); CustomGoodId good = Register(state);

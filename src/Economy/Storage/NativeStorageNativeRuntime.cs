@@ -35,6 +35,14 @@ namespace APIShared.Economy
         internal static bool IsInstalled => Volatile.Read(ref candidate)?.Ready == true;
         internal static object EngineGate => GoodsWalletNative.Instance.EngineMonitor;
         internal static int B6100Depth => StockpileSeHook.Depth;
+
+        internal static bool TryReserveDeliveryCapacity(out StockpileCapacityPublication.Lease lease)
+        {
+            var installed = Volatile.Read(ref candidate);
+            if (installed != null) return installed.TryReserveDeliveryCapacity(out lease);
+            lease = default;
+            return false;
+        }
         // Native startup can publish a world before its mode/context is known. Do not apply
         // capacity policy to Vanilla's initialization writes in that intermediate state.
         internal static bool CanActivateWorld(bool knownMode, object clockWorld, object currentWorld) =>
@@ -292,6 +300,14 @@ namespace APIShared.Economy
             private int faults;
             internal string Failure { get; private set; }
             internal bool Ready => installation.Ready && managed.SupportsStorage;
+
+            internal bool TryReserveDeliveryCapacity(out StockpileCapacityPublication.Lease lease)
+            {
+                if (installation.Ready) return managed.TryReserveStoragePublication(out lease);
+                lease = default;
+                return false;
+            }
+
             private bool Active
             {
                 get
