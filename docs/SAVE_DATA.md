@@ -704,6 +704,27 @@ there is a route for the declared scope and reports why it cannot register. The
 startup log identifies unavailable routes separately. A bound optional Script Extender
 provider is checked again on the actual call.
 
+For a particular workflow, `VersionedSaveData.GetAtomicWriteBinding(route, out reason)`
+accepts `PreCaptureSaveRoute.NormalSave`, `EditorMap`, `Trail` or `Synchronized`.
+`FrameworkBound` means the protected writer, archive factory and that route's own
+framework early-context producer are currently bound. Another route cannot satisfy
+this query: for example, synchronized support does not establish normal/editor support.
+Unknown or unnamed routes return `Unavailable`, as do missing writer/factory bindings.
+
+`OptionalProviderBound` instead reports a bound optional SE query with no qualified
+framework producer for the requested route. It does not promise a usable context:
+the actual query is deferred to the save, and an active invalid normal/Trail frame
+can mask it. Callers that require APIShared's own producer can distinguish this
+conditional case from `FrameworkBound`; it must not be treated as a successful save
+or as proof that optional-provider saves are unsupported.
+
+The query reads existing binding state on any thread without starting a save,
+initializing hooks, calling a provider, capturing records or taking the engine monitor.
+It is a point-in-time diagnostic, not current context, world lifetime, enrollment,
+native permission or a guarantee. Bindings can fail after the query. It does not
+change record applicability, registration or the legacy global availability predicate.
+The protected writer still refuses missing required context before writing.
+
 The writer decides scope using the originating save route. The native map flag alone
 cannot distinguish synchronized saves from Trail exports. A Trail export with only
 save-game-only registrations needs no early context for those records. A required map

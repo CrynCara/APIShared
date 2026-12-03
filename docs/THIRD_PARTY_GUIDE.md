@@ -1316,6 +1316,8 @@ is ready, and treat `NoRecord` as a new mission. Follow the
 [record-version migration policy](SAVE_DATA.md#record-version-migration-policy) when the
 format changes, and add a legacy reader when you keep an identifier that already holds data.
 See [Save data](SAVE_DATA.md) and the [compiled example](../examples/ThirdPartyMod/SaveDataExample.cs).
+For required atomic records, the [route-binding preflight](SAVE_DATA.md#required-atomic-simulation-records)
+distinguishes a framework producer from a conditional SE provider without starting a save.
 Consumers coupling early `Prepared` state to mission lifecycle notifications can use
 `VersionedSaveLoad.MissionSessionId`; require the provider build exporting that getter
 and follow its [association contract](SAVE_DATA.md#associating-archive-callbacks-with-a-mission-attempt).

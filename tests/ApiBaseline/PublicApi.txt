@@ -3938,6 +3938,10 @@ APIShared.SavegameModSettingsRecordFormatter | public sealed class APIShared.Sav
 APIShared.SavegameModSettingsRecordFormatter | public .ctor()
 APIShared.SavegameModSettingsRecordFormatter | public APIShared.SavegameModSettingsRecord Deserialize(ref MessagePack.MessagePackReader reader, MessagePack.MessagePackSerializerOptions options)
 APIShared.SavegameModSettingsRecordFormatter | public void Serialize(ref MessagePack.MessagePackWriter writer, APIShared.SavegameModSettingsRecord value, MessagePack.MessagePackSerializerOptions options)
+APIShared.Savegames.AtomicSaveRouteBinding | public enum APIShared.Savegames.AtomicSaveRouteBinding : int
+APIShared.Savegames.AtomicSaveRouteBinding | FrameworkBound = 1
+APIShared.Savegames.AtomicSaveRouteBinding | OptionalProviderBound = 2
+APIShared.Savegames.AtomicSaveRouteBinding | Unavailable = 0
 APIShared.Savegames.CriticalSaveAggregateBudget | public enum APIShared.Savegames.CriticalSaveAggregateBudget : int
 APIShared.Savegames.CriticalSaveAggregateBudget | Extended16MiB = 1
 APIShared.Savegames.CriticalSaveAggregateBudget | Standard8MiB = 0
@@ -4021,6 +4025,12 @@ APIShared.Savegames.NativeWorldRestoreEvents | public static class APIShared.Sav
 APIShared.Savegames.NativeWorldRestoreEvents | public static bool IsAvailable { get; }
 APIShared.Savegames.NativeWorldRestoreEvents | public static bool TryRegister(string ownerGuid, string registrationId, System.Func<APIShared.Savegames.NativeWorldRestoreContext, bool> callback, out string reason, int order = 0)
 APIShared.Savegames.NativeWorldRestoreEvents | public static long CallbackFailures { get; }
+APIShared.Savegames.PreCaptureSaveRoute | public enum APIShared.Savegames.PreCaptureSaveRoute : int
+APIShared.Savegames.PreCaptureSaveRoute | EditorMap = 2
+APIShared.Savegames.PreCaptureSaveRoute | NormalSave = 1
+APIShared.Savegames.PreCaptureSaveRoute | Synchronized = 4
+APIShared.Savegames.PreCaptureSaveRoute | Trail = 3
+APIShared.Savegames.PreCaptureSaveRoute | Unknown = 0
 APIShared.Savegames.SaveLoadDialogCallbacks | public sealed class APIShared.Savegames.SaveLoadDialogCallbacks
 APIShared.Savegames.SaveLoadDialogCallbacks | public .ctor()
 APIShared.Savegames.SaveLoadDialogCallbacks | public System.Action<APIShared.Savegames.SaveLoadDialogContext, APIShared.Savegames.SaveLoadDialogOutcome> Closed { get; set; }
@@ -4049,6 +4059,7 @@ APIShared.Savegames.VersionedSaveContext | public bool IsMapEditorSave { get; }
 APIShared.Savegames.VersionedSaveContext | public bool IsSaveFile { get; }
 APIShared.Savegames.VersionedSaveContext | public string FilePath { get; }
 APIShared.Savegames.VersionedSaveData | public static class APIShared.Savegames.VersionedSaveData
+APIShared.Savegames.VersionedSaveData | public static APIShared.Savegames.AtomicSaveRouteBinding GetAtomicWriteBinding(APIShared.Savegames.PreCaptureSaveRoute route, out string reason)
 APIShared.Savegames.VersionedSaveData | public static bool IsAtomicWriteAvailable { get; }
 APIShared.Savegames.VersionedSaveData | public static bool TryRegister(APIShared.Savegames.VersionedSaveDataRegistration registration, out APIShared.Savegames.VersionedSaveDataHandle handle, out string reason)
 APIShared.Savegames.VersionedSaveData | public static int MaximumEntries { get; }

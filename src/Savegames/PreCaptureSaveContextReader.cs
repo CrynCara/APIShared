@@ -8,7 +8,39 @@ using SHCDESE.API.Components.SaveData;
 
 namespace APIShared.Savegames
 {
-    internal enum PreCaptureSaveRoute { Unknown, NormalSave, EditorMap, Trail, Synchronized }
+    /// <summary>The originating route whose early atomic-save binding is being inspected.</summary>
+    /// <remarks>Choosing a route is diagnostic only. It does not establish the current native caller,
+    /// open a context window, register a record or authorize a save.</remarks>
+    public enum PreCaptureSaveRoute
+    {
+        /// <summary>No concrete route. Binding preflight reports unavailable.</summary>
+        Unknown = 0,
+        /// <summary>A manual, quick or local autosave through the normal save producer.</summary>
+        NormalSave = 1,
+        /// <summary>An ordinary editor map save through the normal producer, excluding Trail export.</summary>
+        EditorMap = 2,
+        /// <summary>The separate managed Trail export producer.</summary>
+        Trail = 3,
+        /// <summary>The coordinated synchronized-save policy scope.</summary>
+        Synchronized = 4,
+    }
+
+    /// <summary>Published binding information for one requested atomic-save route.</summary>
+    /// <remarks>This is a point-in-time diagnostic, not current context, world lifetime, enrollment,
+    /// native permission or a successful-save guarantee. Bindings can fail after a query.</remarks>
+    public enum AtomicSaveRouteBinding
+    {
+        /// <summary>The route is not concrete, a required writer/factory binding is unavailable,
+        /// or no early context binding is known for that route.</summary>
+        Unavailable = 0,
+        /// <summary>The protected writer, archive factory and this route's framework context producer
+        /// are bound. The actual invocation must still reach its valid pre-capture window.</summary>
+        FrameworkBound = 1,
+        /// <summary>The writer/factory and optional Script Extender context query are bound, but the
+        /// requested framework producer is not. Its current context is unverified; an active invalid
+        /// normal/Trail frame can mask the query. This does not assert support for the current call.</summary>
+        OptionalProviderBound = 2,
+    }
 
     internal readonly struct PreCaptureSaveSupport
     {
@@ -25,6 +57,30 @@ namespace APIShared.Savegames
 
         internal bool Supports(VersionedSaveScope scope) => factory &&
             (normal || synchronized || extender || trail && scope == VersionedSaveScope.SaveGamesAndMaps);
+
+        // Inspect cached binding facts only. In particular, never invoke the optional provider
+        // here: binding that delegate does not prove a usable context for this route or call.
+        internal AtomicSaveRouteBinding GetBinding(bool writer, PreCaptureSaveRoute route, out string reason)
+        {
+            if (route != PreCaptureSaveRoute.NormalSave && route != PreCaptureSaveRoute.EditorMap &&
+                route != PreCaptureSaveRoute.Trail && route != PreCaptureSaveRoute.Synchronized)
+            { reason = "A concrete save route is required."; return AtomicSaveRouteBinding.Unavailable; }
+            if (!writer)
+            { reason = "The protected atomic save writer is unavailable."; return AtomicSaveRouteBinding.Unavailable; }
+            if (!factory)
+            { reason = "The archive factory binding is unavailable."; return AtomicSaveRouteBinding.Unavailable; }
+            bool bound = route == PreCaptureSaveRoute.NormalSave || route == PreCaptureSaveRoute.EditorMap ? normal :
+                route == PreCaptureSaveRoute.Trail ? trail : synchronized;
+            if (bound)
+            { reason = string.Empty; return AtomicSaveRouteBinding.FrameworkBound; }
+            if (extender)
+            {
+                reason = "Only the optional Script Extender context provider is bound; this route's invocation context is unverified and an active invalid producer frame may mask it.";
+                return AtomicSaveRouteBinding.OptionalProviderBound;
+            }
+            reason = "The requested route has no framework early-context binding or optional provider.";
+            return AtomicSaveRouteBinding.Unavailable;
+        }
 
         internal string MissingRoutes()
         {
