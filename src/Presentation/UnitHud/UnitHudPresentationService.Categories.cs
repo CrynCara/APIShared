@@ -32,7 +32,8 @@ namespace APIShared
                     throw new InvalidOperationException("Vanilla troop HUD fields have an unexpected layout.");
 
                 List<UnitHudUnitSnapshot> selected = buffers.Selected;
-                bool selectionComplete = TryCaptureSelectedUnits(selected, buffers.Seen);
+                bool selectionComplete = TryCaptureSelectedUnits(selected, buffers.Seen,
+                    out LocalSelectionSnapshot selection, out int unreadableIndex);
                 List<DisplayEntry> entries = BuildEntries(selected, vanillaCounts, selectionComplete, UnitHudSurface.TroopSelection, buffers);
                 int pages = Math.Max(1, (entries.Count + TroopSlotCount - 1) / TroopSlotCount);
                 int page = Math.Max(0, Math.Min(requestedPage, pages - 1));
@@ -80,7 +81,7 @@ namespace APIShared
                     visibleSlots.Clear();
                     visibleSlots.AddRange(snapshots);
                 }
-                RememberRenderedTroopSelection();
+                RememberRenderedTroopSelection(selection, unreadableIndex);
             }
             finally
             {

@@ -10,9 +10,8 @@ namespace APIShared.Core.Tests;
 [TestClass]
 public sealed class UnitHudCategoryLayoutTests
 {
-    // Execute the complete production renderer. Only game/Noesis boundaries and the
-    // selected-entry provider are doubled; standalone CLR cannot create a game HUD.
-    // This checks slot reuse and click behavior given a readback. The fixture cannot
+    // Execute the production renderer, selection recovery and click handlers against
+    // managed game/Noesis boundaries and a selected-entry provider. The fixture cannot
     // verify native selection capture, XAML layout or hit testing.
     private static readonly Lazy<Action<string>> Run = new(CompileFixture);
 
@@ -47,6 +46,13 @@ public sealed class UnitHudCategoryLayoutTests
     [DataRow("stock-right")]
     public void CategoryClicksSendOnlyTheUnitsToDeselect(string scenario) => Run.Value(scenario);
 
+    [TestMethod]
+    [DataRow("selection-unavailable")]
+    [DataRow("successive-unreadable-units")]
+    [DataRow("duplicate-selection")]
+    [DataRow("selection-changes-during-render")]
+    public void GroupingRecoversWhenSelectionBecomesReadable(string scenario) => Run.Value(scenario);
+
     private static Action<string> CompileFixture()
     {
         string root = ApiBaselineFiles.RepositoryRoot();
@@ -64,13 +70,15 @@ public sealed class UnitHudCategoryLayoutTests
             .Single(m => m.Identifier.ValueText == "HandleCategoryClick");
         var selection = CSharpSyntaxTree.ParseText(File.ReadAllText(Path.Combine(root,
             "src", "Presentation", "UnitHud", "UnitHudPresentationService.TroopSelection.cs")));
-        var applySelection = selection.GetRoot().DescendantNodes().OfType<MethodDeclarationSyntax>()
-            .Single(m => m.Identifier.ValueText == "ApplyTroopGroupSelection");
+        var selectionMethods = selection.GetRoot().DescendantNodes().OfType<MethodDeclarationSyntax>()
+            .Where(m => m.Identifier.ValueText is "ApplyTroopGroupSelection" or "HasRenderedTroopSelectionChanged" or
+                "RememberRenderedTroopSelection" || m.Identifier.ValueText == "TryCaptureSelectedUnits" &&
+                m.ParameterList.Parameters.Count != 1);
         var tree = CSharpSyntaxTree.ParseText(Fixture.Replace("/* RENDERER */", renderer.ToFullString())
             .Replace("/* HOOK */", hook.ToFullString())
             .Replace("/* CUSTOM_CLICK */", customClick.ToFullString())
             .Replace("/* STOCK_CLICK */", stockClick.ToFullString())
-            .Replace("/* APPLY_SELECTION */", applySelection.ToFullString()));
+            .Replace("/* SELECTION */", string.Join(Environment.NewLine, selectionMethods.Select(m => m.ToFullString()))));
         var references = ((string)AppContext.GetData("TRUSTED_PLATFORM_ASSEMBLIES")!).Split(Path.PathSeparator)
             .Select(path => MetadataReference.CreateFromFile(path));
         var compilation = CSharpCompilation.Create("HudLayoutFixture", new[] { tree }, references,
@@ -102,6 +110,12 @@ public sealed class UnitHudCategoryLayoutTests
         public sealed class Definition { public object Tint; }
         public sealed class Category { public string Key = "lord"; public Definition Definition = new Definition(); }
         public sealed class UnitHudUnitSnapshot { public int GameId, VanillaType; public bool Claimed; }
+        public sealed class LocalSelectionSnapshot {
+            readonly (int UnitId, int UnitType)[] units;
+            public LocalSelectionSnapshot(params (int UnitId, int UnitType)[] units) { this.units = units; }
+            public int Count => units.Length;
+            public (int UnitId, int UnitType) this[int index] => units[index];
+        }
         public sealed class UnitHudCategorySnapshot { }
         public sealed class UnitHudInteractionContext {
             public UnitHudInteractionContext(UnitHudMouseButton button, UnitHudCategorySnapshot category) { }
@@ -148,12 +162,25 @@ public sealed class UnitHudCategoryLayoutTests
             Action<HUD_Troops> setupTroopsOriginal;
             bool categoriesActive = true, failEarly, failLate;
             int originalCalls, failures, renderCalls;
+            bool hasRenderedTroopSelection, selectionDrivenEntries;
+            int unreadableTroopSelectionIndex = -1;
+            LocalSelectionSnapshot lastRenderedTroopSelection;
+            [ThreadStatic] static LocalSelectionSnapshot rawSelection;
+            [ThreadStatic] static Dictionary<int, int> liveTypes;
+            [ThreadStatic] static int liveReads, recoveryProbes;
+            Action onBuildEntries;
             bool HasCategories(UnitHudSurface surface) => categoriesActive;
             void LogCallbackFailure(string area, Exception error) { failures++; }
             HudWorkBuffers RentHudBuffers() => hudBufferPool.Count == 0 ? new HudWorkBuffers() : hudBufferPool.Pop();
             void EnsureCategoryButtons(HUD_Troops panel) { renderCalls++; if (failEarly) throw new Exception("Missing HUD host"); }
-            bool TryCaptureSelectedUnits(List<UnitHudUnitSnapshot> selected, HashSet<int> seen) => true;
-            List<DisplayEntry> BuildEntries(List<UnitHudUnitSnapshot> selected, int[] counts, bool complete, UnitHudSurface surface, HudWorkBuffers buffers) => entries;
+            List<DisplayEntry> BuildEntries(List<UnitHudUnitSnapshot> selected, int[] counts, bool complete, UnitHudSurface surface, HudWorkBuffers buffers) {
+                onBuildEntries?.Invoke();
+                if (!selectionDrivenEntries) return entries;
+                var rows = new List<DisplayEntry>();
+                if (!complete) rows.Add(new DisplayEntry { VanillaType = 7, Count = counts[7] });
+                if (selected.Count != 0) rows.Add(new DisplayEntry { Category = group, Count = selected.Count, Units = selected });
+                return rows;
+            }
             void HideCategoryButtons() { foreach (var host in categoryHosts) host.Visibility = Visibility.Collapsed; }
             void SetPageButtons(HUD_Troops panel, int page, int pages) { }
             string ResolveText(Category category, UnitHudTextKind kind) => "Lord";
@@ -162,12 +189,25 @@ public sealed class UnitHudCategoryLayoutTests
             void ApplyTroopButtonImages(Button button, Category category, HUD_Troops panel, ImageSource source) { }
             void ApplyTint(object tint, object definition, ImageSource source) { if (failLate) throw new Exception("Noesis boundary failure"); }
             UnitHudCategorySnapshot Snapshot(Category category, List<UnitHudUnitSnapshot> units) => new UnitHudCategorySnapshot();
-            void RememberRenderedTroopSelection() { }
             /* RENDERER */
             /* HOOK */
             /* CUSTOM_CLICK */
             /* STOCK_CLICK */
-            /* APPLY_SELECTION */
+            /* SELECTION */
+
+            static bool TryGetTroopSelection(out LocalSelectionSnapshot selection) {
+                selection = rawSelection;
+                return selection != null;
+            }
+            static bool TryCapture(int id, out UnitHudUnitSnapshot snapshot) {
+                liveReads++;
+                snapshot = liveTypes.TryGetValue(id, out int type) ? new UnitHudUnitSnapshot { GameId = id, VanillaType = type } : null;
+                return snapshot != null;
+            }
+            static bool IsCurrentTroopSelectionUnit(int id, int type) {
+                recoveryProbes++;
+                return liveTypes.TryGetValue(id, out int liveType) && liveType == type;
+            }
 
             readonly Category group = new Category();
             readonly Queue<(bool Complete, UnitHudUnitSnapshot[] Units)> clickReadbacks = new();
@@ -240,6 +280,69 @@ public sealed class UnitHudCategoryLayoutTests
                     Check(selectionCommands.Count == 0, "The click should require no native selection command");
                 Check(interactions == (complete && !stockClick && scenario != "custom-no-matches" ? 1 : 0),
                     "Unexpected number of category interactions");
+            }
+
+            void RecoverSelection(HUD_Troops panel, string scenario) {
+                selectionDrivenEntries = true;
+                panel.Counts[7] = 3;
+                var selected = new LocalSelectionSnapshot((12, 7), (24, 7), (36, 7));
+                liveTypes = new Dictionary<int, int> { [12] = 7, [36] = 6 };
+                rawSelection = selected;
+                liveReads = recoveryProbes = 0;
+                try {
+                    switch (scenario) {
+                        case "selection-unavailable":
+                            rawSelection = null;
+                            RenderTroopCategories(panel, 0);
+                            Check(visibleSlots.Count == 1 && visibleSlots[0].Category == null && liveReads == 0,
+                                "Unavailable selection did not fall back to Vanilla");
+                            Check(!HasRenderedTroopSelectionChanged(), "Unavailable selection triggered a redraw");
+                            rawSelection = selected;
+                            liveTypes[24] = liveTypes[36] = 7;
+                            Check(HasRenderedTroopSelectionChanged(), "Available selection did not trigger a redraw");
+                            break;
+                        case "successive-unreadable-units":
+                            RenderTroopCategories(panel, 0);
+                            Check(visibleSlots.Count == 2 && panel.Numbers[1] == 1, "First unreadable unit did not leave a prefix");
+                            Check(!HasRenderedTroopSelectionChanged(), "An unreadable live unit triggered a redraw");
+                            liveTypes[24] = 7;
+                            Check(HasRenderedTroopSelectionChanged(), "Recovered live unit did not trigger a redraw");
+                            Check(recoveryProbes == 2 && liveReads == 2, "Waiting scanned more than the first unreadable unit");
+                            RenderTroopCategories(panel, 0);
+                            Check(visibleSlots.Count == 2 && panel.Numbers[1] == 2, "Retry did not find the next unreadable unit");
+                            Check(!HasRenderedTroopSelectionChanged(), "Wrong live unit type triggered a redraw");
+                            liveTypes[36] = 7;
+                            Check(HasRenderedTroopSelectionChanged(), "Corrected live unit type did not trigger a redraw");
+                            break;
+                        case "duplicate-selection":
+                            rawSelection = new LocalSelectionSnapshot((12, 7), (12, 7), (36, 7));
+                            RenderTroopCategories(panel, 0);
+                            Check(!HasRenderedTroopSelectionChanged() && recoveryProbes == 0 && liveReads == 1,
+                                "Duplicate selection repeatedly probed a live unit");
+                            rawSelection = selected;
+                            liveTypes[24] = liveTypes[36] = 7;
+                            Check(HasRenderedTroopSelectionChanged(), "Replacement selection did not trigger a redraw");
+                            break;
+                        case "selection-changes-during-render":
+                            liveTypes[24] = liveTypes[36] = 7;
+                            rawSelection = new LocalSelectionSnapshot((12, 7));
+                            onBuildEntries = () => rawSelection = selected;
+                            RenderTroopCategories(panel, 0);
+                            onBuildEntries = null;
+                            Check(visibleSlots.Count == 1 && panel.Numbers[0] == 1, "Renderer lost its captured selection");
+                            Check(HasRenderedTroopSelectionChanged(), "A later read replaced the rendered selection");
+                            break;
+                    }
+                    RenderTroopCategories(panel, 0);
+                    Check(visibleSlots.Count == 1 && visibleSlots[0].Category != null && panel.Numbers[0] == 3,
+                        "Fully readable selection did not replace the partial grouping");
+                    int probes = recoveryProbes;
+                    Check(!HasRenderedTroopSelectionChanged() && recoveryProbes == probes,
+                        "Stable complete selection read live units again");
+                } finally {
+                    rawSelection = null;
+                    liveTypes = null;
+                }
             }
 
             void Draw(HUD_Troops panel, params bool[] categories) {
@@ -377,6 +480,10 @@ public sealed class UnitHudCategoryLayoutTests
                     case "custom-middle":
                     case "stock-left":
                     case "stock-right": fixture.Click(scenario); break;
+                    case "selection-unavailable":
+                    case "successive-unreadable-units":
+                    case "duplicate-selection":
+                    case "selection-changes-during-render": fixture.RecoverSelection(panel, scenario); break;
                     default: fixture.Paging(scenario, panel); break;
                 }
             }

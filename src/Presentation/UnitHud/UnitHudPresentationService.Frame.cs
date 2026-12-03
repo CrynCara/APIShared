@@ -122,6 +122,8 @@ namespace APIShared
                     HideCategoryButtons();
                     lock (sync) visibleSlots.Clear();
                     hasRenderedTroopSelection = false;
+                    lastRenderedTroopSelection = null;
+                    unreadableTroopSelectionIndex = -1;
                     if (main.HUDTroopPanel != null) main.HUDTroopPanel.SetupSelectedTroops();
                 }
                 if ((surfaces & UnitHudSurface.ControlGroups) != 0)
