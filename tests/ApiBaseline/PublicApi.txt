@@ -276,6 +276,7 @@ APIShared.Audio.UnitVoiceResources | public static class APIShared.Audio.UnitVoi
 APIShared.Audio.UnitVoiceResources | public static bool IsReady { get; }
 APIShared.Audio.UnitVoiceResources | public static bool TryPrepareMapResource(string ownerGuid, string registrationId, string archivePath, System.Action<APIShared.Audio.UnitVoiceResourceHandle> completed, out APIShared.Audio.UnitVoiceResourceHandle handle, out string reason, float baseVolume = 1f)
 APIShared.Audio.UnitVoiceResources | public static bool TryPrepareModResource(string ownerGuid, string registrationId, string relativePath, System.Action<APIShared.Audio.UnitVoiceResourceHandle> completed, out APIShared.Audio.UnitVoiceResourceHandle handle, out string reason, float baseVolume = 1f)
+APIShared.Audio.UnitVoiceResources | public static bool TryPreparePcm16Resource(string ownerGuid, string registrationId, byte[] pcm16LittleEndian, int channels, int frequency, System.Action<APIShared.Audio.UnitVoiceResourceHandle> completed, out APIShared.Audio.UnitVoiceResourceHandle handle, out string reason, float baseVolume = 1f)
 APIShared.Audio.UnitVoiceResources | public static long CallbackFailures { get; }
 APIShared.Audio.UnitVoiceResources | public static string Diagnostic { get; }
 APIShared.Audio.UnitVoiceSelection | public sealed class APIShared.Audio.UnitVoiceSelection

@@ -1135,7 +1135,8 @@ using `TryReplaceClip`. See [clip contracts](AUDIO.md#preloaded-custom-clips).
 The development unit-voice API is separate from SFX: `UnitVoiceEvents` publishes
 Unity Pre/Post for attributed troop/civilian speech, recruitment and special
 actions. `UnitVoiceCatalog`, `UnitVoiceSelection` and `UnitVoiceResources` provide
-discovery, source/player/situation filters and prepared private mod/map voices.
+discovery, source/player/situation filters and prepared private mod/map voices,
+including process-scoped owned-memory PCM16 preparation without a resource index.
 Rules compose request gain or suppress presentation. Emission identity and
 playback-time locale/mission evidence remain distinct; no live unit ID is invented.
 See [unit-voice contracts and limits](AUDIO.md#unit-voices) and the
