@@ -1,10 +1,12 @@
 using System;
 using System.Reflection;
+using System.Threading;
 using APIShared;
 using APIShared.Economy;
 using APIShared.Goods;
 using APIShared.Savegames;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
+using SHCDESE.Interop;
 
 namespace APISharedTests
 {
@@ -143,12 +145,12 @@ namespace APISharedTests
         }
 
         private static RuntimeBinding BindPrivateRestoreMembers(out PrivateRestoreMember first, out PrivateRestoreMember alternate,
-            bool electArmory = false, bool armoryCatalog = false)
+            bool electArmory = false, bool armoryCatalog = false, Func<bool> capacityAvailable = null)
         {
             PrivateRestoreMember primary = null, competing = null;
             var pool = armoryCatalog ? StoragePool.Armory : StoragePool.Granary;
             var fixture = new RuntimeBinding(false, false, protectedStorage: true, activate: false, retirementOnly: true,
-                checkpointAvailable: true, goodPool: pool, seedStock: (state, good) =>
+                checkpointAvailable: true, goodPool: pool, capacityAvailable: capacityAvailable, seedStock: (state, good) =>
                 {
                     RetirementStock(state, good, 10, 4, pool);
                     Assert.IsTrue(state.TryRegister(PrivateRestoreForeignGood, StoragePool.Granary, out string reason), reason);
@@ -519,6 +521,188 @@ namespace APISharedTests
                     }
                     Assert.IsFalse(state.HasPreparedPublication);
                     Assert.AreEqual(9, state.GetOccupied(11, 111, 1, StoragePool.Granary));
+                }
+            }
+        }
+
+        // Keep the exact live home, private claim, destination, and world intact.
+        // Withdraw logical capacity on a separate thread before or after the real reservation.
+        [TestMethod]
+        [DataRow("stable")]
+        [DataRow("revoke-first")]
+        [DataRow("writer-first")]
+        public unsafe void ElectedWorkerDeliveryOrdersPublicationWithLogicalCapacityRevocation(string order)
+        {
+            const int WaitMilliseconds = 5000;
+            bool revokeFirst = order == "revoke-first";
+            bool writerFirst = order == "writer-first";
+            bool revoke = revokeFirst || writerFirst;
+            var capacity = new StockpileCapacityPublication();
+            capacity.Open();
+            using (var fixture = BindPrivateRestoreMembers(out var primary, out var alternate,
+                electArmory: true, armoryCatalog: true, capacityAvailable: () => capacity.IsAvailable))
+            lock (fixture.Gate)
+            using (new PrivateRestoreEngineScope(fixture.Gate))
+            using (var actor = new NativeStorageDeliveryTests.ActorBuffer())
+            using (var revokeRequest = new ManualResetEventSlim())
+            using (var revokeComplete = new ManualResetEventSlim())
+            {
+                actor.Worker->r_UnitChimp = eChimps.CHIMP_TYPE_ARMOURER;
+                actor.Home->r_BuildingType = eStructs.STRUCT_ARMOURERS_WORKSHOP;
+                var destination = new NativeStorageProbe(true, actor.Destination.Slot, actor.Destination.GlobalId, 1,
+                    StoragePool.Armory, 44, 50);
+                var claim = new NativeStorageArmoryClaim(destination.Slot, destination.GlobalId, destination.PlayerId, 4);
+                primary.ArmoryClaims = new[] { claim };
+                OpenPrivateRestoreArchive(fixture, primary, alternate, CheckpointRetiredStock(fixture, primary, alternate));
+                MarkArmoryCapacityReady(fixture);
+                RetirementProbes(fixture, slot => slot == destination.Slot ? destination : RetirementBuilding(slot));
+                Assert.IsTrue(primary.Token.TryPublish(out _, out string reason), reason);
+                Assert.IsTrue(fixture.Runtime.TryGetNativeOccupied(destination, out int occupied));
+                Assert.AreEqual(4, occupied);
+                Assert.IsTrue(fixture.Runtime.IsCurrentWorldReady);
+                Assert.IsFalse(fixture.Runtime.HasUnreadyArchiveSaveDemand);
+
+                var state = fixture.CurrentState;
+                var good = new CustomGoodId("revocation.fixture", "armory-output");
+                Assert.IsTrue(state.TryRegister(good, StoragePool.Armory, out reason), reason);
+                state.Capture(out byte[] originalLedger, out byte[] originalStores);
+                var world = MissionLifecycleService.NativeWorld;
+                long generation = fixture.Registry.CurrentGeneration;
+                var witness = NativeStorageRuntime.ArmoryTransaction.Capture(fixture.Runtime, world, StoragePool.Armory);
+                Assert.IsTrue(witness.IsElected && witness.CanPrepare);
+                Assert.AreEqual(4, witness.Occupancy.GetQuantity(claim));
+                var selectionField = typeof(NativeStorageRuntime).GetField("privateRestoreSet",
+                    BindingFlags.Instance | BindingFlags.NonPublic);
+                object selectedClaims = selectionField.GetValue(fixture.Runtime);
+                Assert.IsNotNull(selectedClaims);
+                int engineThread = Thread.CurrentThread.ManagedThreadId;
+                int revokerThread = 0, releaseRevoker = 0;
+                bool revokerHeldEngine = false;
+                var revoker = new Thread(() =>
+                {
+                    if (!revokeRequest.Wait(WaitMilliseconds) || Volatile.Read(ref releaseRevoker) == 0) return;
+                    revokerThread = Thread.CurrentThread.ManagedThreadId;
+                    revokerHeldEngine = Monitor.IsEntered(fixture.Gate);
+                    capacity.Revoke();
+                    revokeComplete.Set();
+                }) { IsBackground = true };
+
+                using (var wallet = new ArmoryTransactionWallet(fixture.Gate, world))
+                {
+                    int walletReads = 0, walletReadsAtProbe = 0, finalProbes = 0, reservations = 0;
+                    bool preparedAtProbe = false, readyAtProbe = false, revokedBeforePublish = false;
+                    bool reserved = false;
+                    void PublishLogicalRevocation()
+                    {
+                        Volatile.Write(ref releaseRevoker, 1);
+                        revokeRequest.Set();
+                        revokedBeforePublish = revokeComplete.Wait(WaitMilliseconds) && !fixture.Runtime.IsCurrentWorldReady;
+                    }
+                    wallet.OnWorldRead = () => walletReads++;
+                    RetirementProbes(fixture, slot =>
+                    {
+                        if (slot != destination.Slot) return RetirementBuilding(slot);
+                        finalProbes++;
+                        walletReadsAtProbe = walletReads;
+                        preparedAtProbe = state.HasPreparedPublication;
+                        readyAtProbe = fixture.Runtime.IsCurrentWorldReady;
+                        if (revokeFirst) PublishLogicalRevocation();
+                        return destination;
+                    });
+                    bool Reserve(out StockpileCapacityPublication.Lease lease)
+                    {
+                        reservations++;
+                        reserved = capacity.TryReserve(out lease);
+                        if (writerFirst && reserved) PublishLogicalRevocation();
+                        return reserved;
+                    }
+
+                    var delivery = new NativeStorageDeliveryEngine(wallet);
+                    bool applied, closed = true;
+                    GoodsTransactionStatus status;
+                    if (revoke) revoker.Start();
+                    try
+                    {
+                        applied = delivery.TryDeliver(state, good, world, destination, actor.Actor,
+                            out status, out reason, witness, Reserve);
+                    }
+                    finally
+                    {
+                        if (revoke)
+                        {
+                            revokeRequest.Set();
+                            closed = revoker.Join(WaitMilliseconds);
+                        }
+                    }
+
+                    // Observations made inside the provider catch must be asserted outside it.
+                    Assert.IsTrue(closed, "The bounded revoker must finish.");
+                    Assert.AreEqual(1, finalProbes);
+                    Assert.AreEqual(1, reservations);
+                    Assert.AreEqual(!revokeFirst, reserved);
+                    Assert.AreEqual(2, walletReadsAtProbe, "Revocation follows the real final wallet-world check.");
+                    Assert.IsTrue(preparedAtProbe && readyAtProbe);
+                    Assert.AreEqual(revoke, revokedBeforePublish);
+                    if (revoke)
+                    {
+                        Assert.AreNotEqual(0, revokerThread);
+                        Assert.AreNotEqual(engineThread, revokerThread);
+                        Assert.IsFalse(revokerHeldEngine);
+                        Assert.IsFalse(fixture.Runtime.IsCurrentWorldReady);
+                        Assert.IsTrue(fixture.Runtime.HasUnreadyArchiveSaveDemand);
+                    }
+                    Assert.AreSame(world, MissionLifecycleService.NativeWorld);
+                    Assert.AreEqual(generation, fixture.Registry.CurrentGeneration);
+                    Assert.AreSame(state, fixture.CurrentState);
+                    Assert.AreSame(selectedClaims, selectionField.GetValue(fixture.Runtime));
+                    Assert.AreEqual(4, witness.Occupancy.GetQuantity(claim));
+                    Assert.AreEqual((ushort)0xA55A, actor.Adjacent);
+                    Assert.AreEqual(100, wallet.Gold);
+                    Assert.IsFalse(state.HasPreparedPublication);
+                    const BindingFlags InstanceFields = BindingFlags.Instance | BindingFlags.NonPublic;
+                    var importGate = typeof(NativeStorageRuntime).GetField("importSync", InstanceFields).GetValue(fixture.Runtime);
+                    var registryGate = typeof(VersionedSaveDataRegistry).GetField("sync", InstanceFields).GetValue(fixture.Registry);
+                    Assert.IsFalse(Monitor.IsEntered(importGate));
+                    Assert.IsFalse(Monitor.IsEntered(registryGate));
+
+                    int quantity = state.GetQuantity(good, destination);
+                    long sequence = state.GetLastSequence(good.OwnerGuid);
+                    if (revokeFirst)
+                    {
+                        Assert.IsFalse(applied, reason);
+                        StringAssert.Contains(reason, "capacity protection");
+                        Assert.AreEqual((short)2, actor.Cargo);
+                        Assert.AreEqual(0, quantity);
+                        Assert.AreEqual(0L, sequence);
+                        state.Capture(out byte[] ledger, out byte[] stores);
+                        CollectionAssert.AreEqual(originalLedger, ledger);
+                        CollectionAssert.AreEqual(originalStores, stores);
+                    }
+                    else
+                    {
+                        Assert.IsTrue(applied, reason);
+                        Assert.AreEqual(GoodsTransactionStatus.Applied, status);
+                        Assert.AreEqual((short)1, actor.Cargo);
+                        Assert.AreEqual(1, quantity);
+                        Assert.AreEqual(1L, sequence);
+                    }
+                    if (writerFirst)
+                    {
+                        state.Capture(out byte[] committedLedger, out byte[] committedStores);
+                        capacity.Open();
+                        Assert.IsFalse(capacity.IsAvailable);
+                        RetirementProbes(fixture, slot => slot == destination.Slot ? destination : RetirementBuilding(slot));
+                        var retry = NativeStorageRuntime.ArmoryTransaction.Capture(fixture.Runtime, world, StoragePool.Armory);
+                        Assert.IsTrue(retry.IsElected && retry.CanPrepare);
+                        Assert.IsFalse(delivery.TryDeliver(state, good, world, destination, actor.Actor,
+                            out _, out reason, retry, capacity.TryReserve));
+                        StringAssert.Contains(reason, "capacity protection");
+                        Assert.AreEqual((short)1, actor.Cargo);
+                        Assert.AreEqual(1L, state.GetLastSequence(good.OwnerGuid));
+                        state.Capture(out byte[] afterLedger, out byte[] afterStores);
+                        CollectionAssert.AreEqual(committedLedger, afterLedger);
+                        CollectionAssert.AreEqual(committedStores, afterStores);
+                    }
                 }
             }
         }

@@ -9,6 +9,9 @@ namespace APIShared.Economy
 {
     internal sealed unsafe partial class NativeStorageRuntime
     {
+        private static readonly NativeStorageDeliveryEngine.ReserveCapacity reserveDeliveryCapacity =
+            NativeStorageNativeRuntime.TryReserveDeliveryCapacity;
+
         internal static bool IsRegistrationReady(NativeStoredGood good)
         {
             var runtime = Instance;
@@ -53,7 +56,8 @@ namespace APIShared.Economy
                 !destination.IsLive || destination.GlobalId != destinationGid || destination.Kind != good.Kind)
             { reason = "The selected destination is not this exact live storage."; return false; }
             var armory = ArmoryTransaction.Capture(this, world, StoragePool.Armory);
-            bool accepted = deliveries.TryDeliver(state, good.Key, world, destination, actor, out _, out reason, armory);
+            bool accepted = deliveries.TryDeliver(state, good.Key, world, destination, actor, out _, out reason,
+                armory, reserveDeliveryCapacity);
             if (accepted) PublishCapacityDemand(state.HasRows);
             return accepted;
         }
