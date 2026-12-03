@@ -1493,6 +1493,10 @@ Left-click keeps only the clicked group's members. Right-click deselects those
 members. For a carrier type split by a custom category, the stock group applies
 these actions to its unclaimed members.
 
+If the game temporarily cannot read the complete selection, the HUD keeps its
+fallback counts for the unreadable units. It rebuilds the grouping when those
+units become readable, including when the selected IDs and types stay the same.
+
 ### Side-HUD overlays
 
 With APIShared 0.37.0 or later, call `APIShared.Presentation.SideHudVisibility.TryGetState` with the current
