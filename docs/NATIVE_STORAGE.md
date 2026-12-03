@@ -675,7 +675,11 @@ external producer.
 
 The commit guarantee covers normal operational failures under conforming locks:
 all validations, allocations and publication warm-up precede the raw gold store
-and prebuilt ledger/physical-state publication. Forced asynchronous thread
+and prebuilt ledger/physical-state publication. A single or batch exchange
+reserves capacity protection immediately before publication. If the shared
+wrapper revokes capacity first, gold and all requested stock changes stay
+unchanged. An exchange that already holds the reservation finishes once.
+Forced asynchronous thread
 termination, process/native faults and unlocked foreign writes are outside it.
 
 This service refuses its own exchanges throughout the native add-goods wrapper's

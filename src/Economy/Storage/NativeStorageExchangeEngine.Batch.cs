@@ -72,6 +72,7 @@ namespace APIShared.Economy
             int target = 0;
             bool commit = false;
             NativeStorageRuntime.ArmoryTransaction.CommitLease publicationLease = default;
+            StockpileCapacityPublication.Lease capacityLease = default;
             try
             {
                 if (state == null || batch == null || currentByRow == null || currentByRow.Length != batch.Count || readFinal == null)
@@ -127,6 +128,8 @@ namespace APIShared.Economy
                 reason = string.Empty;
                 if (!armory.TryAcquire(out publicationLease, out reason))
                 { status = GoodsTransactionStatus.InvalidRequest; return false; }
+                if (!TryReserveCapacity(out capacityLease, out reason))
+                { status = GoodsTransactionStatus.InvalidRequest; return false; }
                 commit = true;
             }
             catch (Exception error)
@@ -136,12 +139,17 @@ namespace APIShared.Economy
             }
             finally
             {
-                if (!commit) prepared?.Dispose();
+                if (!commit)
+                {
+                    using (publicationLease)
+                    using (capacityLease) prepared?.Dispose();
+                }
             }
             if (!commit) return false;
             // Use the existing optional raw gold store followed by preallocated ledger/rows
             // publication. Rejection catches and every backend/reader call end above.
             using (publicationLease)
+            using (capacityLease)
             using (prepared) PublishGoldAndStorage(cell, target, prepared);
             return true;
         }

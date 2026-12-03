@@ -36,10 +36,10 @@ namespace APIShared.Economy
         internal static object EngineGate => GoodsWalletNative.Instance.EngineMonitor;
         internal static int B6100Depth => StockpileSeHook.Depth;
 
-        internal static bool TryReserveDeliveryCapacity(out StockpileCapacityPublication.Lease lease)
+        internal static bool TryReserveCapacityPublication(out StockpileCapacityPublication.Lease lease)
         {
             var installed = Volatile.Read(ref candidate);
-            if (installed != null) return installed.TryReserveDeliveryCapacity(out lease);
+            if (installed != null) return installed.TryReserveCapacityPublication(out lease);
             lease = default;
             return false;
         }
@@ -301,7 +301,7 @@ namespace APIShared.Economy
             internal string Failure { get; private set; }
             internal bool Ready => installation.Ready && managed.SupportsStorage;
 
-            internal bool TryReserveDeliveryCapacity(out StockpileCapacityPublication.Lease lease)
+            internal bool TryReserveCapacityPublication(out StockpileCapacityPublication.Lease lease)
             {
                 if (installation.Ready) return managed.TryReserveStoragePublication(out lease);
                 lease = default;

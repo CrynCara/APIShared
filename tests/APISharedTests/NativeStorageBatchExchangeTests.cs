@@ -74,6 +74,50 @@ namespace APISharedTests
         }
 
         [TestMethod]
+        [DataRow(false)]
+        [DataRow(true)]
+        public void BatchPublishesOnlyIfCapacityReservationWins(bool reserveFirst)
+        {
+            var state = Setup(out var good);
+            var before = Capture(state);
+            var capacity = new StockpileCapacityPublication();
+            capacity.Open();
+            using (var backend = new Backend())
+            {
+                backend.Gold = 1000;
+                bool Reserve(out StockpileCapacityPublication.Lease lease)
+                {
+                    bool held = capacity.TryReserve(out lease);
+                    if (reserveFirst && held) capacity.Revoke();
+                    return held;
+                }
+                var engine = new NativeStorageExchangeEngine(backend, Reserve);
+                var batch = Batch(backend, good, -1000);
+                var current = NativeStorageExchangeEngine.ReadBatchProbes(batch, Read);
+                lock (backend.Gate)
+                {
+                    bool applied = engine.TryExchangeBatch(state, batch, current, 1,
+                        slot => { if (!reserveFirst && slot == 2) capacity.Revoke(); return Read(slot); }, out var status, out string reason);
+                    Assert.AreEqual(reserveFirst, applied, reason);
+                    Assert.AreEqual(reserveFirst ? 0 : 1000, backend.Gold);
+                    if (reserveFirst)
+                    {
+                        Assert.AreEqual(GoodsTransactionStatus.Applied, status);
+                        Stock(state, good, 100, 50, 50, 1);
+                    }
+                    else
+                    {
+                        Unchanged(before, state);
+                        Assert.AreEqual(GoodsTransactionStatus.InvalidRequest, status);
+                        StringAssert.Contains(reason, "capacity protection");
+                    }
+                    Assert.IsFalse(state.HasPreparedPublication);
+                    Assert.IsFalse(capacity.IsAvailable);
+                }
+            }
+        }
+
+        [TestMethod]
         public void HundredUnitTwoArmoryPurchaseAndSalePublishGoldLedgerAndBothStoresTogether()
         {
             var state = Setup(out var good);

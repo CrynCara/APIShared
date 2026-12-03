@@ -134,6 +134,8 @@ namespace APIShared.Economy
     // The hook rebuild handler takes no engine, import or registry lock.
     internal sealed class StockpileCapacityPublication
     {
+        internal delegate bool Reserve(out Lease lease);
+
         private const int Unopened = 0, Opened = 1, Publishing = 2, Revoked = 3;
         private int state;
 

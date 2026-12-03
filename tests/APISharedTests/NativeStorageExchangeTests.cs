@@ -73,6 +73,50 @@ namespace APISharedTests
                 _ => current, out status, out reason);
 
         [TestMethod]
+        [DataRow(false)]
+        [DataRow(true)]
+        public void ExchangePublishesOnlyIfCapacityReservationWins(bool reserveFirst)
+        {
+            var state = Setup(out var good);
+            var probe = Probe();
+            var before = Capture(state);
+            var capacity = new StockpileCapacityPublication();
+            capacity.Open();
+            using (var backend = new Backend())
+            {
+                backend.Gold = 20;
+                bool Reserve(out StockpileCapacityPublication.Lease lease)
+                {
+                    bool held = capacity.TryReserve(out lease);
+                    if (reserveFirst && held) capacity.Revoke();
+                    return held;
+                }
+                var engine = new NativeStorageExchangeEngine(backend, Reserve);
+                var expected = Observe(backend, probe);
+                lock (backend.Gate)
+                {
+                    bool applied = engine.TryExchange(state, good, expected, probe, 1, 2, -5,
+                        _ => { if (!reserveFirst) capacity.Revoke(); return probe; }, out var status, out string reason);
+                    Assert.AreEqual(reserveFirst, applied, reason);
+                    Assert.AreEqual(reserveFirst ? 15 : 20, backend.Gold);
+                    if (reserveFirst)
+                    {
+                        Assert.AreEqual(GoodsTransactionStatus.Applied, status);
+                        AssertStock(state, good, probe, 2, 1);
+                    }
+                    else
+                    {
+                        AssertUnchanged(before, state);
+                        Assert.AreEqual(GoodsTransactionStatus.InvalidRequest, status);
+                        StringAssert.Contains(reason, "capacity protection");
+                    }
+                    Assert.IsFalse(state.HasPreparedPublication);
+                    Assert.IsFalse(capacity.IsAvailable);
+                }
+            }
+        }
+
+        [TestMethod]
         [DataRow(-7, false)]
         [DataRow(-7, true)]
         [DataRow(0, true)]

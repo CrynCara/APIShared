@@ -51,7 +51,8 @@ namespace APIShared.Economy
 
         private NativeStorageRuntime() : this(NativeStorageNativeRuntime.UpdateDemand,
             () => WorkerProductionCriticalSaveRuntime.IsAvailable, IsPrivateArmoryStartupReady,
-            NativeStorageNativeRuntime.EnsureInstalled, RegisterCapacityTick, () => NativeStorageNativeRuntime.IsInstalled) { }
+            NativeStorageNativeRuntime.EnsureInstalled, RegisterCapacityTick, () => NativeStorageNativeRuntime.IsInstalled,
+            NativeStorageNativeRuntime.TryReserveCapacityPublication) { }
 
         // Controlled runtime fixtures replace only trusted process leaves. Public callers
         // cannot supply checkpoint authority; the process instance reads its real writer.
@@ -62,7 +63,8 @@ namespace APIShared.Economy
 
         internal NativeStorageRuntime(Action<bool> publishNativeCapacityDemand, Func<bool> retirementCheckpointAvailable,
             Func<bool> privateArmoryStartupReady, NativeCapacitySetup ensureNativeCapacity,
-            CapacityTickRegistration registerCapacityTick, Func<bool> nativeCapacityAvailable = null)
+            CapacityTickRegistration registerCapacityTick, Func<bool> nativeCapacityAvailable = null,
+            StockpileCapacityPublication.Reserve reserveExchangeCapacity = null)
         {
             this.retirementCheckpointAvailable = retirementCheckpointAvailable ?? throw new ArgumentNullException(nameof(retirementCheckpointAvailable));
             this.publishNativeCapacityDemand = publishNativeCapacityDemand ?? throw new ArgumentNullException(nameof(publishNativeCapacityDemand));
@@ -70,7 +72,8 @@ namespace APIShared.Economy
             this.ensureNativeCapacity = ensureNativeCapacity ?? throw new ArgumentNullException(nameof(ensureNativeCapacity));
             this.nativeCapacityAvailable = nativeCapacityAvailable ?? (() => true);
             this.registerCapacityTick = registerCapacityTick ?? throw new ArgumentNullException(nameof(registerCapacityTick));
-            readProbe = ReadProbe; exchanges = new NativeStorageExchangeEngine(GoodsWalletNative.Instance);
+            readProbe = ReadProbe;
+            exchanges = new NativeStorageExchangeEngine(GoodsWalletNative.Instance, reserveExchangeCapacity);
             deliveries = new NativeStorageDeliveryEngine(GoodsWalletNative.Instance);
         }
         private bool CapacityReady => ready && nativeCapacityAvailable();
