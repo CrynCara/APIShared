@@ -115,6 +115,12 @@ native add-goods Pre/Original/Post chains, overlapping prepared storage/cargo
 commits, blocked restoration and unsupported worlds refuse the operation. The
 batch supplies no new command transport or mutation authority.
 
+A reentrant sequence/maintenance request while a storage or cargo change is
+prepared refuses transiently without blocking the world. Ordinary committed-balance
+reads retain their existing behavior. Genuine reconciliation failures after the
+prepared change is released still block the affected world. Native recruitment
+holds require separate verification at the callback and payment boundary.
+
 Sequences share the owner's existing storage stream, including automatic loss
 maintenance. Read `TryGetLastSequence` at execution and use the next positive
 sequence while retaining the protected boundary; the read reserves nothing.

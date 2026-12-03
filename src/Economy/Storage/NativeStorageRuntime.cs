@@ -437,6 +437,10 @@ namespace APIShared.Economy
         private bool Reconcile(out string reason)
         {
             if (productionSave != null) { reason = "A production save checkpoint is frozen."; return false; }
+            // A reentrant maintenance request cannot replace the state owned by an
+            // in-flight commit. Refuse this overlap without faulting its world;
+            // genuine probe failures still block after preparation is released.
+            if (state.HasPreparedPublication) { reason = "An exchange is prepared."; return false; }
             object world = boundWorld;
             if (!state.Reconcile(readProbe, out NativeStorageState next, out reason)) return Block(reason);
             if (!ReferenceEquals(world, MissionLifecycleService.NativeWorld)) { reason = "The native world changed during reconciliation."; return false; }
