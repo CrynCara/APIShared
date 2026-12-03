@@ -3723,9 +3723,11 @@ APIShared.Presentation.PaintSite | TileGraphic = 1
 APIShared.Presentation.PaintSite | WallFillinLayer = 8
 APIShared.Presentation.PresentationEvents | public static class APIShared.Presentation.PresentationEvents
 APIShared.Presentation.PresentationEvents | public static bool TryRegister(APIShared.Presentation.PresentationOperation operation, string ownerGuid, string registrationId, System.Action<APIShared.Presentation.PresentationPreEventArgs> pre, System.Action<APIShared.Presentation.PresentationPostEventArgs> post, out string reason, int order = 0)
+APIShared.Presentation.PresentationEvents | public static bool TryRegisterToggleable(APIShared.Presentation.PresentationOperation operation, string ownerGuid, string registrationId, System.Action<APIShared.Presentation.PresentationPreEventArgs> pre, System.Action<APIShared.Presentation.PresentationPostEventArgs> post, bool initiallyEnabled, out APIShared.Presentation.PresentationRegistration registration, out string reason, int order = 0)
 APIShared.Presentation.PresentationEvents | public static bool TryRegisterViewInputGuard(APIShared.Presentation.PresentationOperation operation, string ownerGuid, string registrationId, System.Func<CrusaderDE.MainViewModel, object, bool> allows, out string reason, int order = 0)
 APIShared.Presentation.PresentationEvents | public static long GetCallbackFailures(APIShared.Presentation.PresentationOperation operation)
 APIShared.Presentation.PresentationOperation | public enum APIShared.Presentation.PresentationOperation : int
+APIShared.Presentation.PresentationOperation | BuildingPanelSetup = 12
 APIShared.Presentation.PresentationOperation | BuildingRollover = 1
 APIShared.Presentation.PresentationOperation | ExtendedFeaturesAction = 11
 APIShared.Presentation.PresentationOperation | GuiChecks = 0
@@ -3760,6 +3762,9 @@ APIShared.Presentation.PresentationPreEventArgs | public System.Action<object> R
 APIShared.Presentation.PresentationPreEventArgs | public object Instance { get; }
 APIShared.Presentation.PresentationPreEventArgs | public object OriginalParameter { get; }
 APIShared.Presentation.PresentationPreEventArgs | public object Parameter { get; set; }
+APIShared.Presentation.PresentationRegistration | public sealed class APIShared.Presentation.PresentationRegistration
+APIShared.Presentation.PresentationRegistration | public bool IsEnabled { get; }
+APIShared.Presentation.PresentationRegistration | public void SetEnabled(bool value)
 APIShared.Presentation.SideHudVisibility | public static class APIShared.Presentation.SideHudVisibility
 APIShared.Presentation.SideHudVisibility | public static bool TryGetState(CrusaderDE.MainViewModel view, out APIShared.Presentation.SideHudVisibilityState state)
 APIShared.Presentation.SideHudVisibilityState | public enum APIShared.Presentation.SideHudVisibilityState : int

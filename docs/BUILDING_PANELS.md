@@ -77,6 +77,19 @@ building as well, without knowing the presenting mod:
   `BuildingActions.GetActionKey(owner, actionId)` (FNV-1a, the same in every process) and resolves
   it on each peer with `TryGetActionByKey`, which refuses unknown and ambiguous keys.
 
+## Observing native panel setup
+
+Existing panel owners that need to update their controls immediately after Vanilla configures the
+panel can register a Post-only `PresentationOperation.BuildingPanelSetup` observer on Unity during
+startup. The observer runs synchronously on the caller thread. Use `args.ViewModel` during the
+callback and check `args.OriginalCompleted` before reading the panel. The two engine arguments pass
+through unchanged. APIShared installs the shared interception only when an observer registers.
+`GuiChecks` remains available for later refreshes while the same panel is open. A panel owner that
+disposes all of its panel registrations can disable its observers using the handles returned by
+`PresentationEvents.TryRegisterToggleable`. Enable them again when a new panel registers. Use one
+hook owner per site when migrating an existing panel owner. The
+[interception example](../examples/ThirdPartyMod/InterceptionExample.cs) shows the registration.
+
 ## Recruitment-area replacements
 
 A mod whose building variant is built on a native type, for example a custom garrison on the stone
