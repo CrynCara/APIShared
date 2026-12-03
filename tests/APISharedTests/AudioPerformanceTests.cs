@@ -62,13 +62,28 @@ namespace APISharedTests
         }
         private void MeasureProduction(Action<SFXManager,int,float,float,bool,short[],int> play,string label)
         {
-            for(int i=0;i<2000;i++)play(null,180,1,0,false,null,0);
-            int calls=originals;long before=GC.GetAllocatedBytesForCurrentThread();long start=Stopwatch.GetTimestamp();
-            for(int i=0;i<20000;i++)play(null,180,1,0,false,null,0);
-            long elapsed=Stopwatch.GetTimestamp()-start;long bytes=GC.GetAllocatedBytesForCurrentThread()-before;
-            Assert.AreEqual(20000,originals-calls);Assert.AreEqual(0L,bytes);
-            TestContext.WriteLine("AUDIO_PRODUCTION_GUARD {0}: bytesPerCall=0,nsPerCall={1:F1}",label,elapsed*(1e9/Stopwatch.Frequency)/20000);
+            const int iterations = 20000;
+            PlayRepeatedly(play, 2000);
+
+            int calls = originals;
+            long before = GC.GetAllocatedBytesForCurrentThread();
+            PlayRepeatedly(play, iterations);
+            long bytes = GC.GetAllocatedBytesForCurrentThread() - before;
+            Assert.AreEqual(iterations, originals - calls);
+            Assert.AreEqual(0L, bytes);
+
+            long start = Stopwatch.GetTimestamp();
+            PlayRepeatedly(play, iterations);
+            long elapsed = Stopwatch.GetTimestamp() - start;
+            TestContext.WriteLine("AUDIO_PRODUCTION_GUARD {0}: bytesPerCall=0,nsPerCall={1:F1}",
+                label, elapsed * (1e9 / Stopwatch.Frequency) / iterations);
         }
+        private static void PlayRepeatedly(Action<SFXManager, int, float, float, bool, short[], int> play, int iterations)
+        {
+            for (int i = 0; i < iterations; i++)
+                play(null, 180, 1, 0, false, null, 0);
+        }
+
         [TestMethod]
         public void GeneratedProductionFastGuardContainsNoAllocationBeforeOriginalReturn()
         {
@@ -89,16 +104,38 @@ namespace APISharedTests
             var registry = new InterceptionEvent<SoundPreEventArgs, SoundPostEventArgs>();
             for (int i=0;i<count;i++) registry.TryRegister("benchmark",i.ToString(),mode=="Post"?null:Pre,mode=="Pre"?null:Post,out _,isActive:disabled?Disabled:null);
             const int iterations=20000;
-            for(int i=0;i<2000;i++) SoundEvents.Dispatch(Context,false,Valid,Original,registry);
-            var times=new long[5];long bytes=0;
-            for(int sample=0;sample<times.Length;sample++) {
-                long startBytes=GC.GetAllocatedBytesForCurrentThread();long start=Stopwatch.GetTimestamp();
-                for(int i=0;i<iterations;i++) SoundEvents.Dispatch(Context,false,Valid,Original,registry);
-                times[sample]=Stopwatch.GetTimestamp()-start;bytes=GC.GetAllocatedBytesForCurrentThread()-startBytes;
-                if(count==0||disabled) Assert.AreEqual(0L,bytes,"Dormant dispatch allocates after warm-up.");
+            DispatchRepeatedly(registry, 2000);
+            var times = new long[5];
+            long totalBytes = 0;
+
+            // Keep the timer and its runtime initialization out of the allocation windows.
+            for (int sample = 0; sample < times.Length; sample++)
+            {
+                long before = GC.GetAllocatedBytesForCurrentThread();
+                DispatchRepeatedly(registry, iterations);
+                long bytes = GC.GetAllocatedBytesForCurrentThread() - before;
+                if ((count == 0 || disabled) && bytes != 0)
+                    Assert.AreEqual(0L, bytes, $"Dormant dispatch allocated after warm-up for {count} {mode} registrations, disabled={disabled}, sample={sample}.");
+                totalBytes += bytes;
+            }
+
+            for (int sample = 0; sample < times.Length; sample++)
+            {
+                long start = Stopwatch.GetTimestamp();
+                DispatchRepeatedly(registry, iterations);
+                times[sample] = Stopwatch.GetTimestamp() - start;
             }
             Array.Sort(times);
-            TestContext.WriteLine("AUDIO_BENCH registrations={0},mode={1},disabled={2},bytesPerCall={3:F1},nsPerCall={4:F1}",count,mode,disabled,bytes/(double)iterations,times[2]*(1e9/Stopwatch.Frequency)/iterations);
+            TestContext.WriteLine("AUDIO_BENCH registrations={0},mode={1},disabled={2},bytesPerCall={3:F1},nsPerCall={4:F1}",
+                count, mode, disabled, totalBytes / (double)(iterations * times.Length),
+                times[times.Length / 2] * (1e9 / Stopwatch.Frequency) / iterations);
+        }
+
+        private static void DispatchRepeatedly(InterceptionEvent<SoundPreEventArgs, SoundPostEventArgs> registry,
+            int iterations)
+        {
+            for (int i = 0; i < iterations; i++)
+                SoundEvents.Dispatch(Context, false, Valid, Original, registry);
         }
     }
 }
