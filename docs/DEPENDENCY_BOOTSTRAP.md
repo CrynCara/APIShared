@@ -244,6 +244,9 @@ the consumer's responsibility: keep them early-safe and independently audit them
 
 Discovery reads Cecil metadata only from actual Chainloader winner paths. It does
 not load consumers, enumerate plugin directories or execute custom attributes.
+DLLs without provider declarations contribute their manifest identity to closure
+checks. Discovery requests Cecil's type definitions for initializer inspection
+only when a DLL contributes a valid declaration.
 No consumer is eagerly loaded ahead of the target boundary. Declarations share
 owner-local IDs and deterministic ordering with existing preloader registrations.
 An existing preloader registration wins an ID conflict. Same-DLL owner validation
@@ -263,7 +266,9 @@ A soft dependency remains optional; the target is selected separately.
 The wrapper checks selected module metadata and then calls Assembly.LoadFile on
 the absolute selected owner path. Actual location, assembly identity and MVID must
 match discovery. It binds/prepares the static delegate, checks again and invokes
-once outside registry locks. For names relevant to the owner/target and their selected hard closures, each
+once outside registry locks. Both checks reopen the manifest DLL and inspect its
+module initializer. Binding uses the declaration frozen at selection. For names
+relevant to the owner/target and their selected hard closures, each
 actually loaded assembly must match a complete selected path/identity/MVID record.
 Different selected GUIDs may legitimately use the same simple name at different
 versions/paths; these are matched independently. Unrelated loaded modules do not
