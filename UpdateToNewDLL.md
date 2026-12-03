@@ -2556,6 +2556,24 @@ both loader extent and payment consumer, the genuine managed field/array/method 
 and installed enum meanings, then rerun alias and sentinel-buffer tests before rebinding.
 
 
+## Tile refresh observation
+
+`TileRefreshNative` binds the reference image
+`FBCB93195FC7EFCA9BDAC5204852EFDD76F9818F59A6711750D77C9CEF2831E2`.
+The Win64 entry at `0xD90D0` takes a native context pointer in RCX,
+tile Y in EDX and the tile ID in R8D. The original is a void call. An Indirect
+patch displaces the two five-byte stack saves at entry. The trampoline resumes
+at `0xD90DA`, where `mov [rsp+18h],rsi; push rdi` remain intact.
+Revalidate the calling convention, all 16 prefix bytes and the displaced and
+continuation ranges on update. Keep follow-jump and follow-call disabled.
+
+The initial observer starts disabled. Before enabling the prepared patch, the
+broker validates the byte window, foreign ownership, exact trampoline and
+intermediary, then roots the native original. It keeps a failed publication
+rooted on the zero-demand path. A Windows fixture runs the production hook
+against a synthetic entry with the real stack-save prefix and all three argument
+registers. It covers both native demand paths without calling the game.
+
 ## Shared quarry placement and path-component refresh
 
 Reference native SHA-256

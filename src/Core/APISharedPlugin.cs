@@ -115,6 +115,7 @@ namespace APIShared
                 }),
                 new NativeInitializationStep("quarry pile placement", () => Buildings.QuarryPilePlacement.Initialize(context, hash, RuntimeLogger)),
                 new NativeInitializationStep("path-component refresh", () => Pathfinding.PathComponentRefresh.Initialize(context, hash, RuntimeLogger)),
+                new NativeInitializationStep("tile-refresh observations", () => Pathfinding.TileRefreshNative.Initialize(context, hash, RuntimeLogger)),
                 new NativeInitializationStep("human construction transactions", () => Buildings.HumanConstructionRuntime.Initialize(context, hash, RuntimeLogger)),
                 new NativeInitializationStep("Vanilla Lord message references", () => Presentation.VanillaLordMessages.Initialize(context, hash, RuntimeLogger)),
                 new NativeInitializationStep("Lord message presentation protocol", () => Presentation.LordMessageRuntime.InitializeNative(hash)),

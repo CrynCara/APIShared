@@ -67,3 +67,31 @@ count as Vanilla counts them.
   what it supports.
 - A replan policy is a request: engines may check units in intervals, share one decision among the
   members of one group order and skip units whose route they cannot read.
+
+## Observing the native tile refresh
+
+Use [`TileRefreshBroker`](../src/Pathfinding/Reachability/TileRefreshBroker.cs) to invalidate
+your own derived data when Vanilla returns from the tile-refresh helper. The callback receives
+the two original integer coordinates, `tileY` and `tileId`. A refresh can occur without a
+terrain change or a path-component rebuild. For an explicit component-generation refresh, see
+[`PathComponentRefresh`](THIRD_PARTY_GUIDE.md#refreshing-path-components).
+
+Declare a dependency on APIShared and register from `LibraryLoaded` on the Unity thread after
+APIShared. The returned handle starts disabled. Enable it once other consumer initialization
+has succeeded, or dispose it if that initialization fails. Disposal removes the registration
+from future dispatches. Already captured callbacks on the native caller's thread may finish.
+Observers are ordered by integer priority, ordinal owner GUID, then ordinal registration ID.
+They run after the original, without thread dispatch or replay. Keep callbacks short and
+deterministic, and restrict changes to consumer-owned data. Refreshes started inside an
+observer run normally without another notification. Callers cannot veto a refresh.
+
+Existing detour owners must remove their own tile-refresh detour when switching to the broker.
+Registration fails if the shared entry is already occupied or differs from the audited native
+image. Record the refusal and keep the feature dormant unless a legacy path can independently
+establish exclusive ownership in that process. A pre-refresh observer must check that it can
+read the same inputs after the refresh before migrating.
+
+When no observers are enabled, a published native guard jumps straight to the original
+trampoline. The registry publishes immutable enabled snapshots through activation changes.
+See the [example](../examples/ThirdPartyMod/PathfindingReplacementExample.cs) and the
+[native update contract](../UpdateToNewDLL.md#tile-refresh-observation).

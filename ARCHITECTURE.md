@@ -244,6 +244,11 @@ Mod-specific activation rules, localized explanations and author preferences bel
 to the consumer. Consumers configure shared services through explicit contracts;
 general services should not infer these decisions from known plugin GUIDs.
 
+Pathfinding's tile-refresh broker owns one opt-in native observation entry. Its
+published hook has a native dormant path, and prepared consumers enable their
+registrations after their own startup succeeds. Terrain selection, cache state
+and redraw policy stay in the consumers. See [tile refresh](docs/PATHFINDING_RULES.md#observing-the-native-tile-refresh).
+
 Native market query ownership belongs to Economy/MarketPriceEvents; consumer AI
 settings and player classification remain in the consumer. The two native helpers
 serve both AI trade and ally valuations. Their fixed-image ABI and backend contract

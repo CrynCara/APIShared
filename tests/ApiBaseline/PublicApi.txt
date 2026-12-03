@@ -3124,6 +3124,13 @@ APIShared.Pathfinding.RouteTileRules | public static bool HasRules { get; }
 APIShared.Pathfinding.RouteTileRules | public static bool TryRegister(string ownerGuid, string registrationId, out APIShared.Pathfinding.RouteTileRuleSet rules, out string reason)
 APIShared.Pathfinding.RouteTileRules | public static int ReadChanges(ref long cursor, int[] tiles)
 APIShared.Pathfinding.RouteTileRules | public static long Version { get; }
+APIShared.Pathfinding.TileRefreshBroker | public static class APIShared.Pathfinding.TileRefreshBroker
+APIShared.Pathfinding.TileRefreshBroker | public static bool TryRegister(string ownerGuid, string registrationId, int order, APIShared.Pathfinding.TileRefreshHandler post, out APIShared.Pathfinding.TileRefreshRegistration registration, out string reason)
+APIShared.Pathfinding.TileRefreshBroker | public static long CallbackFailures { get; }
+APIShared.Pathfinding.TileRefreshHandler | public delegate void APIShared.Pathfinding.TileRefreshHandler(int tileY, int tileId)
+APIShared.Pathfinding.TileRefreshRegistration | public sealed class APIShared.Pathfinding.TileRefreshRegistration : System.IDisposable
+APIShared.Pathfinding.TileRefreshRegistration | public void Dispose()
+APIShared.Pathfinding.TileRefreshRegistration | public void SetEnabled(bool enabled)
 APIShared.PlagueHeightPolicy | public struct APIShared.PlagueHeightPolicy
 APIShared.PlagueHeightPolicy | public .ctor(int walls, int gates, int towers, int keeps)
 APIShared.PlagueHeightPolicy | public bool IsActive { get; }

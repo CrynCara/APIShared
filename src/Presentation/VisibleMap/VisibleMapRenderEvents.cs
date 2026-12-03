@@ -124,7 +124,7 @@ namespace APIShared.Presentation
                 reason => new InvalidOperationException("Visible-map render entry is occupied: " + reason));
             try
             {
-                var bridge = new VisibleMapRenderBridge(callback, demand);
+                var bridge = new NativeDemandBridge(callback, demand);
                 var request = new DetourRequest<RenderCall> { Name = "APIShared visible map", TargetAddress = unchecked((ulong)target.ToInt64()), Callback = callback, IntermediaryFactory = bridge };
                 hook = new NativeDetourBackend(new NativeDetourOptions { AllowedSchemes = DetourScheme.Indirect, FollowJumps = false, FollowCalls = false, SuspendThreadsDuringPatch = NativeStartupPatchWindow.SuspendThreads }).CreateDetour(in request) as NativeDetour<RenderCall>;
                 if (hook == null || hook.IsInstalled || hook.DisplacedByteCount != Entry.Length || hook.Scheme != DetourScheme.Indirect)

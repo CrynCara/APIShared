@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Runtime.InteropServices;
+using APIShared;
 using APIShared.Presentation;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 using RedBird.Abstractions.Hooks;
@@ -102,7 +103,7 @@ namespace APISharedTests
             IntPtr demand = Marshal.AllocHGlobal(1); Marshal.WriteByte(demand, 0);
             NativeDetour<VisibleMapRenderEvents.RenderCall> hook = null;
             VisibleMapRenderEvents.RenderCall callback = (m,l,r,t,b,z) => { callbacks++; hook.Original(m,l,r,t,b,z); };
-            var bridge = new VisibleMapRenderBridge(callback, demand);
+            var bridge = new NativeDemandBridge(callback, demand);
             var request = new DetourRequest<VisibleMapRenderEvents.RenderCall> {
                 Name = "private visible map fixture", TargetAddress = unchecked((ulong)target.ToInt64()), Callback = callback, IntermediaryFactory = bridge };
             hook = (NativeDetour<VisibleMapRenderEvents.RenderCall>)new NativeDetourBackend(
