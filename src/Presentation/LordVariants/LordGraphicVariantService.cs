@@ -7,6 +7,8 @@ using UnityEngine;
 
 namespace APIShared.Presentation
 {
+    internal delegate bool GroundOwnerMapProvider(int radius, out GroundOwnerMap map, out string reason);
+
     /// <summary>One registered package with its sprites indexed for paint-time lookups.</summary>
     internal sealed class LordVariantEntry
     {
@@ -20,7 +22,15 @@ namespace APIShared.Presentation
         internal readonly HashSet<int> UnmaskedUnitFiles = new HashSet<int>();
         // False while the owner is switched off (LordGraphicVariants.TrySetActive); written under the registration lock.
         internal volatile bool Active = true;
-        internal LordVariantEntry(string owner, LordVariantPackage package) { Owner = owner; Package = package; }
+        // Prepared owner of unoccupied ground: the package's resolveOwner, else the shared map for its ownerRadius.
+        internal readonly Func<int, int, int> AreaOwner;
+        internal GroundOwnerMap GroundOwners;
+        internal LordVariantEntry(string owner, LordVariantPackage package)
+        {
+            Owner = owner;
+            Package = package;
+            AreaOwner = package.ResolveOwner;
+        }
         internal LordVariantSelector Selector => Package.Selector;
         internal string Label => Owner + "/" + Package.Name;
     }
@@ -47,6 +57,7 @@ namespace APIShared.Presentation
         private static readonly object InstanceGate = new object();
 
         private readonly ILordVariantWorld world;
+        private readonly GroundOwnerMapProvider groundMaps;
         private readonly LordIdentityReader identity;
         private readonly Func<int> now;
         private readonly bool live;
@@ -89,10 +100,12 @@ namespace APIShared.Presentation
             public int Image, RetryAt, Version, X, Y;
         }
 
-        internal LordGraphicVariantService(ILordVariantWorld world, LordIdentitySources sources = null, Func<int> now = null)
+        internal LordGraphicVariantService(ILordVariantWorld world, LordIdentitySources sources = null, Func<int> now = null,
+            GroundOwnerMapProvider groundMaps = null)
         {
             this.world = world ?? throw new ArgumentNullException(nameof(world));
             live = world is LordVariantGameWorld;
+            this.groundMaps = groundMaps ?? (live ? (GroundOwnerMapProvider)GroundOwnerMap.TryAcquire : NoGroundMaps);
             this.now = now ?? (() => Time.frameCount);
             identity = new LordIdentityReader(sources, message => WarnOnce("identity:" + message, message), this.now);
             units = new LordVariantUnitBindings(Sync);
@@ -125,6 +138,13 @@ namespace APIShared.Presentation
 
         internal LordVariantUnitBindings Units => units;
 
+        private static bool NoGroundMaps(int radius, out GroundOwnerMap map, out string reason)
+        {
+            map = null;
+            reason = "No ground owner maps outside the game.";
+            return false;
+        }
+
         internal static long Key(int file, int image) => ((long)file << 32) | (uint)image;
         internal static int FileOf(long key) => (int)(key >> 32);
         private static long LayerId(PaintLayer layer, int objectId) => ((long)layer << 32) | (uint)objectId;
@@ -140,9 +160,6 @@ namespace APIShared.Presentation
                     if (existing.Owner == ownerGuid && existing.Package.Name == package.Name)
                     { reason = "This owner already registered a package named \"" + package.Name + "\"."; return false; }
                 LordVariantEntry entry = Index(ownerGuid, package);
-                if (package.OwnerRadius > 0)
-                    WarnOnce("legacy-radius:" + entry.Label, "[" + entry.Label +
-                        "] ownerRadius no longer searches while painting. Supply a prepared resolveOwner lookup for ground.");
                 if (entry.Files.Count == 0)
                 { reason = "Package \"" + package.Name + "\" has no usable sprites."; return false; }
                 if (!started)
@@ -163,7 +180,7 @@ namespace APIShared.Presentation
                     if (world.EnableTileGraphicPass(out string pass)) tilePassEnabled = true;
                     else WarnOnce("tile-pass", "Tile paint passes unavailable; building tiles stay vanilla: " + pass);
                 }
-                entry.Active = !inactiveOwners.Contains(ownerGuid);
+                SetEntryActive(entry, !inactiveOwners.Contains(ownerGuid));
                 if (!unitsObserved && entry.Package.TeamMasks.Count > 0)
                 {
                     string visuals = world.ObserveUnitVisuals(units);
@@ -194,7 +211,7 @@ namespace APIShared.Presentation
                 {
                     if (entry.Owner != ownerGuid) continue;
                     found = true;
-                    entry.Active = active;
+                    SetEntryActive(entry, active);
                 }
                 if (!found) { reason = "No lord variant package is registered for \"" + ownerGuid + "\"."; return false; }
                 if (active) inactiveOwners.Remove(ownerGuid);
@@ -204,6 +221,24 @@ namespace APIShared.Presentation
             }
             reason = string.Empty;
             return true;
+        }
+
+        private void SetEntryActive(LordVariantEntry entry, bool active)
+        {
+            entry.Active = active;
+            if (!active)
+            {
+                Interlocked.Exchange(ref entry.GroundOwners, null)?.Dispose();
+                return;
+            }
+            if (entry.GroundOwners != null || entry.AreaOwner != null || entry.Package.TileMatches != null ||
+                entry.Package.OwnerRadius <= 0 || !HasTileFiles(entry)) return;
+
+            if (groundMaps(entry.Package.OwnerRadius, out GroundOwnerMap map, out string why))
+                Volatile.Write(ref entry.GroundOwners, map);
+            else
+                WarnOnce("ground-map:" + entry.Label, "[" + entry.Label + "] ownerRadius " + entry.Package.OwnerRadius +
+                    " unavailable, ground stays vanilla: " + why);
         }
 
         private static int Compare(LordVariantEntry left, LordVariantEntry right)
@@ -410,8 +445,9 @@ namespace APIShared.Presentation
                     SHCDESE.Interop.Enums.TilePropertyFlag.GoodsyardRelated)) == 0;
             foreach (LordVariantEntry entry in packages)
             {
+                GroundOwnerMap ground = Volatile.Read(ref entry.GroundOwners);
                 if (!entry.Active || (entry.Package.TileMatches == null &&
-                    (!mayResolveArea || entry.Package.ResolveOwner == null))) continue;
+                    (!mayResolveArea || entry.AreaOwner == null && ground == null))) continue;
                 if (!TryVariant(entry, key, requireMask, extenderOverride, out Sprite sprite)) continue;
 
                 int rank;
@@ -424,7 +460,7 @@ namespace APIShared.Presentation
                     }
                     else
                     {
-                        int owner = entry.Package.ResolveOwner(gameX, gameY);
+                        int owner = entry.AreaOwner != null ? entry.AreaOwner(gameX, gameY) : ground.OwnerAt(gameX, gameY);
                         if (!identity.TryGet(owner, out LordIdentity who)) continue;
                         rank = LordVariantSelection.Rank(entry.Selector, who);
                     }
