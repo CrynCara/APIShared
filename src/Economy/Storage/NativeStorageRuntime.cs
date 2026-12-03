@@ -429,7 +429,7 @@ namespace APIShared.Economy
             NativeStorageNativeRuntime.TryRead(expected.BuildingId, out NativeStorageProbe current);
             var armory = ArmoryTransaction.Capture(this, world, expected.Probe.Kind);
             bool applied = exchanges.TryExchange(state, good.Key, expected, current, sequence, quantityDelta,
-                goldDelta, out status, out reason, armory);
+                goldDelta, readProbe, out status, out reason, armory);
             if (applied) PublishCapacityDemand(state.HasRows);
             return applied;
         }

@@ -66,6 +66,12 @@ namespace APISharedTests
             CollectionAssert.AreEqual(before.Goods, after.Goods); CollectionAssert.AreEqual(before.Stores, after.Stores);
         }
 
+        private static bool ExchangeWithUnchangedStorage(NativeStorageExchangeEngine engine, NativeStorageState state,
+            CustomGoodId good, NativeStorageSnapshot expected, NativeStorageProbe current, long sequence, int quantityDelta,
+            int goldDelta, out GoodsTransactionStatus status, out string reason) =>
+            engine.TryExchange(state, good, expected, current, sequence, quantityDelta, goldDelta,
+                _ => current, out status, out reason);
+
         [TestMethod]
         [DataRow(-7, false)]
         [DataRow(-7, true)]
@@ -80,9 +86,9 @@ namespace APISharedTests
                 var engine = new NativeStorageExchangeEngine(backend); var expected = Observe(backend, probe);
                 lock (backend.Gate)
                 {
-                    Assert.IsTrue(engine.TryExchange(state, good, expected, probe, 1, 2, 0, out var status, out string reason), reason);
+                    Assert.IsTrue(ExchangeWithUnchangedStorage(engine, state, good, expected, probe, 1, 2, 0, out var status, out string reason), reason);
                     Assert.AreEqual(GoodsTransactionStatus.Applied, status); AssertStock(state, good, probe, 2, 1);
-                    Assert.IsTrue(engine.TryExchange(state, good, expected, probe, 2, -1, 0, out status, out reason), reason);
+                    Assert.IsTrue(ExchangeWithUnchangedStorage(engine, state, good, expected, probe, 2, -1, 0, out status, out reason), reason);
                     Assert.AreEqual(GoodsTransactionStatus.Applied, status); AssertStock(state, good, probe, 1, 2);
                 }
                 Assert.AreEqual(debt, backend.Gold); Assert.AreEqual(0, backend.Resolves);
@@ -98,16 +104,19 @@ namespace APISharedTests
                 backend.Gold = 20; var engine = new NativeStorageExchangeEngine(backend); var expected = Observe(backend, probe);
                 lock (backend.Gate)
                 {
-                    Assert.IsTrue(engine.TryExchange(state, good, expected, probe, 1, 2, -5, out var status, out string reason), reason);
+                    Assert.IsTrue(ExchangeWithUnchangedStorage(engine, state, good, expected, probe, 1, 2, -5, out var status, out string reason), reason);
                     Assert.AreEqual(GoodsTransactionStatus.Applied, status); Assert.AreEqual(15, backend.Gold); AssertStock(state, good, probe, 2, 1);
                     Assert.IsTrue(state.Reconcile(_ => default, out NativeStorageState reconciled, out reason), reason);
                     state = reconciled; AssertStock(state, good, probe, 0, 2);
                     var beforeRetry = Capture(state); int resolves = backend.Resolves;
                     backend.Gold = -10; backend.Missing = true;
-                    Assert.IsTrue(engine.TryExchange(state, good, expected, default, 1, 2, -5, out status, out reason), reason);
+                    int finalReads = 0;
+                    Assert.IsTrue(engine.TryExchange(state, good, expected, default, 1, 2, -5,
+                        _ => { finalReads++; return default; }, out status, out reason), reason);
                     Assert.AreEqual(GoodsTransactionStatus.AlreadyApplied, status);
+                    Assert.AreEqual(0, finalReads, "A retained retry does not re-read a destroyed store.");
                     Assert.AreEqual(resolves, backend.Resolves); Assert.AreEqual(-10, backend.Gold); AssertUnchanged(beforeRetry, state);
-                    Assert.IsFalse(engine.TryExchange(state, good, expected, default, 3, 1, 0, out status, out reason));
+                    Assert.IsFalse(ExchangeWithUnchangedStorage(engine, state, good, expected, default, 3, 1, 0, out status, out reason));
                     Assert.AreEqual(GoodsTransactionStatus.InvalidRequest, status); AssertUnchanged(beforeRetry, state);
                 }
             }
@@ -130,11 +139,11 @@ namespace APISharedTests
                 var engine = new NativeStorageExchangeEngine(backend); var expected = Observe(backend, probe);
                 lock (backend.Gate)
                 {
-                    Assert.IsFalse(engine.TryExchange(state, good, expected, probe, 1, 1, delta, out var status, out string reason));
+                    Assert.IsFalse(ExchangeWithUnchangedStorage(engine, state, good, expected, probe, 1, 1, delta, out var status, out string reason));
                     Assert.AreEqual(rejected, status); Assert.IsFalse(string.IsNullOrEmpty(reason));
                     Assert.AreEqual(initial, backend.Gold); AssertUnchanged(before, state); AssertStock(state, good, probe, 0, 0);
                     backend.Missing = false; backend.BeforeResolve = null; backend.Gold = 20;
-                    Assert.IsTrue(engine.TryExchange(state, good, expected, probe, 1, 1, delta, out status, out reason), reason);
+                    Assert.IsTrue(ExchangeWithUnchangedStorage(engine, state, good, expected, probe, 1, 1, delta, out status, out reason), reason);
                     Assert.AreEqual(GoodsTransactionStatus.Applied, status); Assert.AreEqual(20 + delta, backend.Gold); AssertStock(state, good, probe, 1, 1);
                 }
             }
@@ -159,7 +168,7 @@ namespace APISharedTests
                 if (mismatch == "world") backend.CurrentWorld = new object();
                 lock (backend.Gate)
                 {
-                    Assert.IsFalse(engine.TryExchange(state, good, expected, current, 1, 1, -5, out var status, out _));
+                    Assert.IsFalse(ExchangeWithUnchangedStorage(engine, state, good, expected, current, 1, 1, -5, out var status, out _));
                     Assert.AreEqual(GoodsTransactionStatus.InvalidRequest, status);
                 }
                 Assert.AreEqual(0, backend.Resolves); Assert.AreEqual(20, backend.Gold); AssertUnchanged(before, state);
@@ -181,11 +190,11 @@ namespace APISharedTests
                 backend.Gold = 20; var engine = new NativeStorageExchangeEngine(backend); var expected = Observe(backend, original);
                 lock (backend.Gate)
                 {
-                    Assert.IsTrue(engine.TryExchange(state, good, expected, original, 1, 1, -5, out _, out string reason), reason);
+                    Assert.IsTrue(ExchangeWithUnchangedStorage(engine, state, good, expected, original, 1, 1, -5, out _, out string reason), reason);
                     var before = Capture(state); int resolves = backend.Resolves;
                     var retry = changed == "slot" ? Probe(slot: 2) : changed == "global" ? Probe(global: 11) :
                         changed == "player" ? Probe(player: 2) : changed == "pool" ? Probe(kind: StoragePool.Granary, capacity: 250) : original;
-                    Assert.IsFalse(engine.TryExchange(state, good, Observe(backend, retry), retry, 1,
+                    Assert.IsFalse(ExchangeWithUnchangedStorage(engine, state, good, Observe(backend, retry), retry, 1,
                         changed == "quantity" ? 2 : 1, changed == "price" ? -6 : -5, out var status, out _));
                     Assert.AreEqual(GoodsTransactionStatus.Conflict, status); Assert.AreEqual(resolves, backend.Resolves);
                     Assert.AreEqual(15, backend.Gold); AssertUnchanged(before, state);
@@ -202,9 +211,9 @@ namespace APISharedTests
                 backend.Missing = true; var engine = new NativeStorageExchangeEngine(backend); var expected = Observe(backend, original);
                 lock (backend.Gate)
                 {
-                    Assert.IsFalse(engine.TryExchange(state, good, expected, current, 1, 2, 0, out var status, out _));
+                    Assert.IsFalse(ExchangeWithUnchangedStorage(engine, state, good, expected, current, 1, 2, 0, out var status, out _));
                     Assert.AreEqual(GoodsTransactionStatus.CapacityExceeded, status); AssertStock(state, good, current, 0, 0);
-                    Assert.IsTrue(engine.TryExchange(state, good, expected, current, 1, 1, 0, out status, out string reason), reason);
+                    Assert.IsTrue(ExchangeWithUnchangedStorage(engine, state, good, expected, current, 1, 1, 0, out status, out string reason), reason);
                     AssertStock(state, good, current, 1, 1); Assert.AreEqual(0, backend.Resolves);
                 }
             }
@@ -230,9 +239,63 @@ namespace APISharedTests
                 };
                 lock (backend.Gate)
                 {
-                    Assert.IsFalse(engine.TryExchange(state, good, expected, probe, 1, 1, -5, out var status, out _));
+                    Assert.IsFalse(ExchangeWithUnchangedStorage(engine, state, good, expected, probe, 1, 1, -5, out var status, out _));
                     Assert.AreEqual(GoodsTransactionStatus.InvalidRequest, status); AssertUnchanged(before, state);
                     Assert.AreEqual(change == "gold" ? 19 : 20, backend.Gold);
+                }
+            }
+        }
+
+        [TestMethod]
+        [DataRow("capture", -5)]
+        [DataRow("reuse", -5)]
+        [DataRow("full", 0)]
+        [DataRow("world", -5)]
+        [DataRow("wallet", -5)]
+        public void FinalStoreReadProtectsPaymentAndRowsAgainstChangesAfterPreparation(string change, int goldDelta)
+        {
+            var state = Setup(out var good); var probe = Probe(); var before = Capture(state);
+            using (var backend = new Backend())
+            {
+                backend.Gold = 20;
+                var engine = new NativeStorageExchangeEngine(backend);
+                var expected = Observe(backend, probe);
+                var live = probe;
+                backend.BeforeResolve = () =>
+                {
+                    if (change == "capture") live = Probe(player: 2);
+                    if (change == "reuse") live = Probe(global: 11);
+                };
+                int finalReads = 0, checkedSlot = 0;
+                NativeStorageProbe ReadFinal(int slot)
+                {
+                    finalReads++;
+                    checkedSlot = slot;
+                    if (change == "world") backend.CurrentWorld = new object();
+                    if (change == "wallet") backend.Gold = 19;
+                    return change == "full" ? Probe(native: 50) : live;
+                }
+
+                lock (backend.Gate)
+                {
+                    Assert.IsFalse(engine.TryExchange(state, good, expected, probe, 1, 1, goldDelta,
+                        ReadFinal, out var status, out string reason));
+                    Assert.AreEqual(GoodsTransactionStatus.InvalidRequest, status);
+                    Assert.IsFalse(string.IsNullOrEmpty(reason));
+                    Assert.AreEqual(1, finalReads);
+                    Assert.AreEqual(probe.Slot, checkedSlot);
+                    Assert.AreEqual(goldDelta == 0 ? 0 : 1, backend.Resolves);
+                    Assert.AreEqual(change == "wallet" ? 19 : 20, backend.Gold);
+                    AssertUnchanged(before, state);
+                    AssertStock(state, good, probe, 0, 0);
+
+                    backend.CurrentWorld = expected.World;
+                    backend.BeforeResolve = null;
+                    backend.Gold = 20;
+                    Assert.IsTrue(ExchangeWithUnchangedStorage(engine, state, good, expected, probe, 1, 1,
+                        goldDelta, out status, out reason), reason);
+                    Assert.AreEqual(20 + goldDelta, backend.Gold);
+                    AssertStock(state, good, probe, 1, 1);
                 }
             }
         }
@@ -246,17 +309,17 @@ namespace APISharedTests
                 backend.Gold = 20; var engine = new NativeStorageExchangeEngine(backend); var expected = Observe(backend, probe);
                 backend.BeforeResolve = () =>
                 {
-                    Assert.IsFalse(engine.TryExchange(state, good, expected, probe, 2, 1, 0, out var nested, out _));
+                    Assert.IsFalse(ExchangeWithUnchangedStorage(engine, state, good, expected, probe, 2, 1, 0, out var nested, out _));
                     Assert.AreEqual(GoodsTransactionStatus.InvalidRequest, nested);
                     Assert.IsFalse(state.TryRegister(new CustomGoodId("other", "good"), StoragePool.Armory, out _));
                     throw new InvalidOperationException("Synthetic failure after rejected reentry.");
                 };
                 lock (backend.Gate)
                 {
-                    Assert.IsFalse(engine.TryExchange(state, good, expected, probe, 1, 1, -5, out var status, out _));
+                    Assert.IsFalse(ExchangeWithUnchangedStorage(engine, state, good, expected, probe, 1, 1, -5, out var status, out _));
                     Assert.AreEqual(GoodsTransactionStatus.InvalidRequest, status); AssertUnchanged(before, state); Assert.AreEqual(20, backend.Gold);
                     backend.BeforeResolve = null;
-                    Assert.IsTrue(engine.TryExchange(state, good, expected, probe, 1, 1, -5, out status, out string reason), reason);
+                    Assert.IsTrue(ExchangeWithUnchangedStorage(engine, state, good, expected, probe, 1, 1, -5, out status, out string reason), reason);
                     AssertStock(state, good, probe, 1, 1); Assert.AreEqual(15, backend.Gold);
                 }
             }
@@ -276,7 +339,7 @@ namespace APISharedTests
                 var engine = new NativeStorageExchangeEngine(backend); var expected = Observe(backend, probe); object gate = backend.Gate;
                 Action verify = () =>
                 {
-                    Assert.IsFalse(engine.TryExchange(state, good, expected, probe, 1, 1, -1, out var status, out _));
+                    Assert.IsFalse(ExchangeWithUnchangedStorage(engine, state, good, expected, probe, 1, 1, -1, out var status, out _));
                     Assert.AreEqual(GoodsTransactionStatus.InvalidRequest, status);
                 };
                 if (failure == "monitor") verify();
@@ -304,7 +367,7 @@ namespace APISharedTests
                 var engine = new NativeStorageExchangeEngine(backend); var expected = Observe(backend, probe);
                 lock (backend.Gate)
                 {
-                    Assert.IsTrue(engine.TryExchange(state, good, expected, probe, 1, 3, -5, out var status, out string reason), reason);
+                    Assert.IsTrue(ExchangeWithUnchangedStorage(engine, state, good, expected, probe, 1, 3, -5, out var status, out string reason), reason);
                     Assert.AreEqual(GoodsTransactionStatus.Applied, status); AssertStock(state, good, probe, 3, 1);
                 }
                 Assert.AreEqual(15, backend.Gold); Assert.AreEqual(1, backend.Resolves);

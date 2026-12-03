@@ -470,7 +470,8 @@ namespace APISharedTests
                     bool applied;
                     GoodsTransactionStatus status;
                     if (path == "scalar")
-                        applied = scalar.TryExchange(state, good, expected, destination, 1, 1, -10, out status, out reason, witness);
+                        applied = scalar.TryExchange(state, good, expected, destination, 1, 1, -10,
+                            _ => destination, out status, out reason, witness);
                     else if (path == "batch")
                     {
                         var changes = new[] { new NativeStorageBatchRow(good, destination, 1) };
@@ -558,7 +559,7 @@ namespace APISharedTests
                 long nestedSequenceValue = -1;
                 GoodsBalance stock = default;
                 string nestedReason = null;
-                RetirementProbes(fixture, slot =>
+                Func<int, NativeStorageProbe> finalProbe = slot =>
                 {
                     if (failExistingProbe && slot == 11)
                         throw new InvalidOperationException("Controlled failure of an existing published store probe.");
@@ -576,7 +577,8 @@ namespace APISharedTests
                     return outcome == "rollback"
                         ? new NativeStorageProbe(true, 12, 120, 1, StoragePool.Armory, 46, 50)
                         : destination;
-                });
+                };
+                RetirementProbes(fixture, finalProbe);
                 using (var wallet = new ArmoryTransactionWallet(fixture.Gate, world))
                 {
                     var exchange = new NativeStorageExchangeEngine(wallet);
@@ -584,7 +586,7 @@ namespace APISharedTests
                     var witness = NativeStorageRuntime.ArmoryTransaction.Capture(fixture.Runtime, world, StoragePool.Armory);
                     Assert.IsTrue(witness.IsElected && witness.CanPrepare,
                         "The actual current protected Armory witness must own this operation.");
-                    bool applied = exchange.TryExchange(state, good, expected, destination, 1, 1, -10,
+                    bool applied = exchange.TryExchange(state, good, expected, destination, 1, 1, -10, finalProbe,
                         out var status, out reason, witness);
                     armed = false;
                     Assert.AreEqual(1, calls, "The nested read must run in the actual final destination probe.");
@@ -621,7 +623,7 @@ namespace APISharedTests
                     var next = new NativeStorageSnapshot(world, destination, occupied + state.GetQuantity(good, destination));
                     witness = NativeStorageRuntime.ArmoryTransaction.Capture(fixture.Runtime, world, StoragePool.Armory);
                     Assert.IsTrue(exchange.TryExchange(state, good, next, destination, sequence + 1,
-                        applied ? -1 : 1, 0, out status, out reason, witness), reason);
+                        applied ? -1 : 1, 0, finalProbe, out status, out reason, witness), reason);
                     Assert.AreEqual(GoodsTransactionStatus.Applied, status);
                     Assert.IsFalse(state.HasPreparedPublication);
                     Assert.AreEqual(9, state.GetOccupied(11, 111, 1, StoragePool.Granary));
