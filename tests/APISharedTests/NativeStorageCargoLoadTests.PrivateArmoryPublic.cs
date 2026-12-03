@@ -1,4 +1,5 @@
 using System;
+using System.Threading.Tasks;
 using APIShared;
 using APIShared.Economy;
 using APIShared.Goods;
@@ -125,6 +126,81 @@ namespace APISharedTests
         [TestMethod]
         [DataRow(false)]
         [DataRow(true)]
+        public void NativeStoragePublicArmoryLoadedMapBindsColdStorageAndKeepsReplayState(bool editorMap)
+        {
+            WithCreatedArmory(false, true, fixture =>
+            {
+                var binding = fixture.Binding;
+                var kind = editorMap ? MissionStartKind.EditorLoaded : MissionStartKind.NewGame;
+                var source = editorMap ? VersionedSaveLoadSource.EditorMap : VersionedSaveLoadSource.MapToPlay;
+                var granary = RetirementBuilding(11);
+                var rack = fixture.Armory;
+                RetirementProbes(binding, slot => slot == rack.Slot ? rack : RetirementBuilding(slot));
+                var capacity = fixture.Owner.PublicHandle;
+                var empty = new PrivateRestoreStock(0);
+                NativeStorageArmoryWorld<PrivateRestoreStock> current = null;
+                fixture.Member.PreparedObserver = load =>
+                {
+                    Assert.IsTrue(capacity.TryPrepareLoadedMap(load, empty, out current, out string prepareReason), prepareReason);
+                };
+                byte[] record = MapWithForeignStock(1);
+                binding.Begin(kind);
+                binding.Read(record, binding.Session, source);
+                var stale = current;
+                Assert.IsNotNull(stale);
+                Assert.IsFalse(stale.TryBindAndPublishLoadedMap(out var status, out _));
+                Assert.AreEqual(GoodsTransactionStatus.InvalidRequest, status);
+                Assert.IsNull(binding.BoundWorld);
+
+                // A replacement archive may share the same session and bytes. Its
+                // completed absence must never authorize the old token to bind storage.
+                binding.Read(record, binding.Session, source);
+                fixture.Member.PreparedObserver = null;
+                binding.Ready();
+                Assert.IsNotNull(current);
+                Assert.AreNotSame(stale, current);
+                Assert.IsNull(binding.BoundWorld);
+                Assert.IsFalse(stale.TryBindAndPublishLoadedMap(out status, out _));
+                Assert.AreEqual(GoodsTransactionStatus.InvalidRequest, status);
+                Assert.IsNull(binding.BoundWorld);
+                Assert.IsFalse(current.TryPublish(out _, out _));
+                Assert.IsNull(binding.BoundWorld);
+
+                Assert.IsTrue(current.TryBindAndPublishLoadedMap(out status, out string reason), reason);
+                Assert.AreEqual(GoodsTransactionStatus.Applied, status);
+                Assert.IsTrue(current.TryReadCurrent(out var initial, out reason), reason);
+                Assert.AreSame(empty, initial);
+                var accepted = new PrivateRestoreStock(4);
+                var claims = new[] { new NativeStorageArmoryClaim(rack.Slot, rack.GlobalId, rack.PlayerId, 4) };
+                Assert.IsTrue(current.TryReplaceCurrent(initial, accepted, claims, out reason), reason);
+
+                // The world is already bound. A different thread must still own the
+                // actual engine monitor, even when a valid replay needs no cold binding.
+                var ungated = Task.Run(() =>
+                {
+                    bool replayed = current.TryBindAndPublishLoadedMap(out var replayStatus, out _);
+                    return (Replayed: replayed, Status: replayStatus);
+                });
+                Assert.IsTrue(ungated.Wait(TimeSpan.FromSeconds(5)), "Ungated publication must refuse without waiting for the engine monitor.");
+                Assert.IsFalse(ungated.Result.Replayed);
+                Assert.AreEqual(GoodsTransactionStatus.InvalidRequest, ungated.Result.Status);
+                Assert.IsTrue(current.TryReadCurrent(out var afterUngated, out reason), reason);
+                Assert.AreSame(accepted, afterUngated);
+
+                Assert.IsTrue(current.TryBindAndPublishLoadedMap(out status, out reason), reason);
+                Assert.AreEqual(GoodsTransactionStatus.AlreadyApplied, status);
+                Assert.IsTrue(current.TryReadCurrent(out var selected, out reason), reason);
+                Assert.AreSame(accepted, selected);
+                Assert.IsTrue(binding.Runtime.TryGetNativeOccupied(rack, out int privateOccupied));
+                Assert.AreEqual(4, privateOccupied);
+                Assert.IsTrue(binding.Runtime.TryGetNativeOccupied(granary, out int foreignOccupied));
+                Assert.AreEqual(9, foreignOccupied);
+            });
+        }
+
+        [TestMethod]
+        [DataRow(false)]
+        [DataRow(true)]
         public void NativeStoragePublicArmoryLoadedMapUpdatesAndReopensThroughTheFacade(bool editorMap)
         {
             PublicArmoryRecord member = null;
@@ -219,6 +295,8 @@ namespace APISharedTests
 
                 Assert.IsFalse(map.TryReadCurrent(out _, out _));
                 Assert.IsFalse(archive.TryPublishCapacityOnly(out _));
+                Assert.IsFalse(archive.TryBindAndPublishLoadedMap(out var wrongKindStatus, out _));
+                Assert.AreEqual(GoodsTransactionStatus.InvalidRequest, wrongKindStatus);
                 Assert.IsFalse(ordinary.TryPublish(out var ordinaryStatus, out _),
                     "The existing generic token can still stage but cannot bypass elected Armory capacity.");
                 Assert.AreEqual(GoodsTransactionStatus.InvalidRequest, ordinaryStatus);

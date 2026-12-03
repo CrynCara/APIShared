@@ -48,7 +48,8 @@ See [saved-good retirement](NATIVE_STORAGE.md#retire-one-saved-good) and
 The elected owner of a retired Armory good can coordinate private rack stock and
 framework capacity through [private Armory world tokens](NATIVE_STORAGE.md#share-capacity-for-private-armory-stock).
 Enrollment is process-lived and needs the exact protected participant before
-the first world.
+the first world. An exact loaded-map token can use `TryBindAndPublishLoadedMap`
+at managed readiness, after imports finish and before the first storage read.
 
 `NativeStorageClient.TryPrepareImport` and `TryCommitImport` support bounded typed
 cold migration of an enrolled owner's physical allocations and final cargo. A

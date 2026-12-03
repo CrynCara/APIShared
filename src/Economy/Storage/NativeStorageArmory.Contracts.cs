@@ -112,6 +112,24 @@ namespace APIShared.Economy
         public bool TryPublish(out GoodsTransactionStatus status, out string reason) =>
             backend.TryPublish(out status, out reason);
 
+        /// <summary>Binds shared storage and publishes the exact loaded-map Armory state.</summary>
+        /// <remarks>Call with the actual engine monitor in the completed managed-ready map after
+        /// imports finish and outside storage mutation or capture. This can perform the ordinary
+        /// shared-storage activation from the matching archive when no earlier gameplay read has
+        /// bound it. A stale or incomplete token cannot start activation. If the normal shared
+        /// activation succeeds and private selection subsequently refuses, that shared binding
+        /// remains. An already selected current token replays with AlreadyApplied. Other token types
+        /// and pending imports refuse. This method runs no consumer callbacks and writes no files.</remarks>
+        public bool TryBindAndPublishLoadedMap(out GoodsTransactionStatus status, out string reason)
+        {
+            if (backend is NativeStorageRuntime.PrivateArmoryLoadedMap<TState> map)
+                return map.TryBindAndPublish(out status, out reason);
+
+            status = GoodsTransactionStatus.InvalidRequest;
+            reason = "Shared binding requires an exact loaded-map Armory token.";
+            return false;
+        }
+
         /// <summary>Publishes empty Armory capacity for an exact completed loaded map before private state selection.</summary>
         /// <remarks>Hold the actual engine monitor in the managed-ready map. This permits matching
         /// foreign legacy imports to commit while shared observation still waits for them. It leaves

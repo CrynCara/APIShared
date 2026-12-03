@@ -619,7 +619,10 @@ Choose the token preparation that matches the exact origin.
 Call `TryPublish` in the completed, managed-ready world while holding the
 actual engine monitor. The mapped and created paths require shared storage to
 be bound, which an ordinary storage observation can establish once pending
-imports are finished. If a loaded map must first admit another owner's exact
+imports are finished. For a loaded map, `TryBindAndPublishLoadedMap` can establish
+that binding from the exact completed archive when an earlier storage observation
+has yet to run. A binding that succeeds remains in effect if the subsequent
+private selection refuses. If a loaded map must first admit another owner's exact
 pending legacy import, call the same map token's `TryPublishCapacityOnly`, let
 those owners commit, and then select the detached state with `TryPublish`.
 Early capacity leaves private state unavailable and preserves the pending-import
