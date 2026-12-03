@@ -2864,6 +2864,9 @@ quantity or native-only inference. Follow the [identity, home and world lifetime
 limits](WEAPON_PRODUCTION.md#observe-a-workers-latched-batch) and the opt-in
 [compiled helper](../examples/ThirdPartyMod/CustomWorkshopExample.cs).
 
+An existing external Armourer owner can qualify its carrier against the frozen
+framework catalogue and worker state using [external custody verification](WEAPON_PRODUCTION.md#verify-external-armourer-custody).
+
 ## Huntable prey
 
 Register further unit types for Vanilla Hunters with `HuntablePrey.TryRegister`

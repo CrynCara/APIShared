@@ -1341,6 +1341,9 @@ and [paid manufacturing adoption](WEAPON_PRODUCTION.md#adopt-an-already-paid-leg
 `TryGetWorkerBatch` provides an immutable protected observation of an existing
 additional-recipe worker's latched option, phase and exact worker/home identities;
 see [workflow and lifetime limits](WEAPON_PRODUCTION.md#observe-a-workers-latched-batch).
+`TryVerifyUnclaimedArmourerCarrier` certifies that a carrying actor in an admitted
+offline/editor world has no eligible Armourer recipe or existing framework row.
+See [external Armourer custody](WEAPON_PRODUCTION.md#verify-external-armourer-custody).
 
 ## Huntable prey
 

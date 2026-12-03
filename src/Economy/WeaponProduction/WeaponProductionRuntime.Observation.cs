@@ -1,3 +1,4 @@
+using System;
 using System.Threading;
 using APIShared.GameModes;
 using SHCDESE.Interop;
@@ -30,17 +31,17 @@ namespace APIShared.Economy
 
         // Called synchronously with the exact just-published world, before public NativeLoaded
         // notifications can nest another load. Pre-native Activate/queued notifications never bind it.
-        // Failure affects only the optional read; it must not veto or initialize native production.
+        // An empty catalogue also needs the receipt to certify absent custody for an external reader.
+        // Failure affects only these reads and cannot veto or initialize native production.
         internal static void BindWorkerObservationWorld(long session, MissionLifecycleState.NativeWorldState world)
         {
-            if (!frozen.HasOptions || engine == null || world == null) return;
+            if (engine == null || world == null) return;
             try
             {
                 lock (engine)
                     // Keep the first matching completed token even if it has already retired.
                     // Skipping it could let a later load bless this owner's retained batch rows.
-                    if (frozen.HasOptions)
-                        workerObservationWorld.Bind(session, world);
+                    workerObservationWorld.Bind(session, world);
             }
             catch { /* Observation is optional; existing production admission remains independent. */ }
         }
@@ -60,6 +61,35 @@ namespace APIShared.Economy
                 !ReferenceEquals(clock.World, MissionLifecycleService.NativeWorld)) return false;
             snapshot = observed; return true;
         }
+
+        internal static bool TryVerifyUnclaimedArmourerCarrier(int unitId, uint globalId, int playerId)
+        {
+            if (engine == null || !Monitor.IsEntered(engine) || unitId < 1 || unitId > MaxUnitId ||
+                globalId == 0 || playerId < 1 || playerId > 8) return false;
+            var clock = MissionLifecycleService.NativeClock;
+            var catalogue = frozen;
+            long epoch = WorkerProductionWorldSafety.Generation;
+            if (clock == null || clock.Context.Mode.IsRealMultiplayer ||
+                !workerObservationWorld.IsCurrent(clock, WorkerProductionWorldSafety.IsAdmitted, WorkerProductionWorldSafety.IsFaulted) ||
+                !WeaponProductionNativeRuntime.CanDeliverStoredGoods(eStructs.STRUCT_ARMOURERS_WORKSHOP) ||
+                !UnitAccess.TryGetById(unitId, out GameUnit* worker, out _) ||
+                !IsUnclaimedArmourerCarrier(catalogue, workers.ContainsKey(unitId), WorkerWire(unitId), worker, globalId, playerId))
+                return false;
+            // Role absence in the world-frozen catalogue prevents framework
+            // acquisition even if a later callback tries to re-enter admission.
+            var current = MissionLifecycleService.NativeClock;
+            return current != null && !current.Context.Mode.IsRealMultiplayer && ReferenceEquals(clock.World, current.World) &&
+                ReferenceEquals(catalogue, frozen) && epoch == WorkerProductionWorldSafety.Generation &&
+                workerObservationWorld.IsCurrent(current, WorkerProductionWorldSafety.IsAdmitted, WorkerProductionWorldSafety.IsFaulted);
+        }
+
+        internal static bool IsUnclaimedArmourerCarrier(WeaponProductionCatalog catalogue, bool hasManagedRow,
+            ReadOnlySpan<byte> wire, GameUnit* worker, uint globalId, int playerId) =>
+            catalogue.For(eStructs.STRUCT_ARMOURERS_WORKSHOP).Count == 0 && !hasManagedRow &&
+            wire.Length == WorkerWireBytes && IsZero(wire) && UnitAccess.IsReallyAlive(worker) &&
+            worker->r_GlobalId == globalId && worker->r_ControllableForPlayerId == playerId &&
+            worker->r_UnitChimp == eChimps.CHIMP_TYPE_ARMOURER && (worker->r_AIState == 7 || worker->r_AIState == 8) &&
+            *(short*)((byte*)worker + NativeStorageDeliveryEngine.CargoOffset) > 0;
 
         // Typed leaf shared by the public read and packed-actor fixtures. Inputs are the existing
         // Batch fields; no selection fallback, cargo read, callback, row repair or native pointer escapes.

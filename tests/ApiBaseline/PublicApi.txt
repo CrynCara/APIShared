@@ -1058,6 +1058,7 @@ APIShared.Economy.WeaponProduction | public static bool TryGetWorkerBatch(int un
 APIShared.Economy.WeaponProduction | public static bool TryPrepareManufacturingAdoption(string ownerGuid, APIShared.Savegames.CriticalSaveParticipant participant, APIShared.Savegames.VersionedSaveLoad load, APIShared.Economy.NativeStorageImportPlan storageImport, System.Collections.Generic.IReadOnlyList<APIShared.Economy.WeaponProductionPaidManufacturing> actors, out APIShared.Economy.WeaponProductionManufacturingAdoption adoption, out string reason)
 APIShared.Economy.WeaponProduction | public static bool TryRegister(string ownerGuid, string optionId, APIShared.Economy.WeaponProductionOptionDefinition definition, out APIShared.Economy.WeaponProductionRegistration registration, out string reason)
 APIShared.Economy.WeaponProduction | public static bool TrySetAiNextOption(int buildingId, uint globalId, APIShared.Economy.WeaponProductionOptionId optionId)
+APIShared.Economy.WeaponProduction | public static bool TryVerifyUnclaimedArmourerCarrier(int unitId, uint globalId, int playerId)
 APIShared.Economy.WeaponProductionBatchPhase | public enum APIShared.Economy.WeaponProductionBatchPhase : int
 APIShared.Economy.WeaponProductionBatchPhase | Cargo = 2
 APIShared.Economy.WeaponProductionBatchPhase | LocalProduct = 1
