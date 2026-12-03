@@ -96,7 +96,7 @@ namespace APIShared.Multiplayer
                     declared += prior.Maximum;
                 }
                 if (declared > MaxTotalBytes)
-                { reason = "Combined resync record bounds exceed four MiB."; return false; }
+                { reason = "Combined resync record bounds exceed the shared capacity."; return false; }
                 if (Providers.Count == 0 &&
                     !SimulationAgreement.TryRegisterResyncCohort(FreezeManifest, MultiplayerResyncData.CheckIntegrity,
                         ApplyAgreement, out reason)) return false;

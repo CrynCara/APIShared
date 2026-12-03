@@ -27,11 +27,18 @@ namespace APIShared.Multiplayer
 
                 try
                 {
+                    if (CheckDeadline(attempt, services.Timestamp())) return;
                     UpdateRosterProof(attempt);
                     if (!Live(attempt)) return;
                     if (attempt.IsHost) ReceiveFromClient(attempt, peer, sender, packet);
                     else if (packet.Operation == Kind.Manifest) ReceiveManifest(attempt, packet.Body);
                     else if (packet.Operation == Kind.Chunk) ReceiveChunk(attempt, packet);
+                    else if (packet.Operation == Kind.Advance)
+                    {
+                        if (packet.Offset <= attempt.Advance) return;
+                        attempt.Advance = packet.Offset;
+                        if (attempt.Deadline != 0) SetDeadline(attempt, services.Timestamp());
+                    }
                     else throw new InvalidDataException("Unexpected message from the resync host.");
                 }
                 catch (Exception error) { Fail(attempt, error.Message); }
@@ -51,15 +58,19 @@ namespace APIShared.Multiplayer
                 case Kind.Hello:
                     if (peer.Nonce != 0 && peer.Nonce != packet.Nonce)
                         throw new InvalidDataException("A resync peer changed its attempt nonce.");
+                    bool firstHello = peer.Nonce == 0;
                     peer.Nonce = packet.Nonce;
                     if (attempt.Manifest != null)
                         Send(attempt, sender, peer.Nonce, Kind.Manifest, body: attempt.Manifest);
+                    if (firstHello) MadeProgress(attempt, peer);
                     return;
                 case Kind.Ready:
                     if (attempt.ManifestHash == null || peer.Index >= 0 ||
                         !packet.Body.AsSpan().SequenceEqual(attempt.ManifestHash))
                         throw new InvalidDataException("A resync peer acknowledged an unfinished or different manifest.");
+                    if (peer.Ready) return;
                     peer.Ready = true;
+                    MadeProgress(attempt, peer);
                     return;
                 case Kind.Request:
                 case Kind.Progress:
@@ -78,12 +89,14 @@ namespace APIShared.Multiplayer
                 peer.Index = packet.Index;
                 peer.Sent = peer.Acknowledged = 0;
                 attempt.RequestedRecords++;
+                MadeProgress(attempt, peer);
             }
             else
             {
                 if (peer.Index != packet.Index || !IsExpectedProgress(record.Length, peer.Sent, peer.Acknowledged, packet.Offset))
                     throw new InvalidDataException("A resync peer acknowledged data outside the active window.");
                 peer.Acknowledged = packet.Offset;
+                MadeProgress(attempt, peer);
                 if (peer.Acknowledged == record.Length)
                 {
                     peer.Delivered[packet.Index] = true;
@@ -93,6 +106,22 @@ namespace APIShared.Multiplayer
             }
 
             SendWindow(attempt, sender, peer);
+        }
+
+        // Only finite, validated state transitions count. Hello/Ready retries and
+        // repeated manifests cannot keep a stalled repair alive. Notify ready clients
+        // too: their matching snapshot may finish long before another peer's transfer.
+        private void MadeProgress(Attempt attempt, Peer peer)
+        {
+            if (attempt.Deadline != 0)
+            {
+                SetDeadline(attempt, services.Timestamp());
+                peer.Deadline = attempt.Deadline;
+            }
+            int advance = ++attempt.Advance;
+            foreach (var entry in attempt.Peers)
+                if (entry.Value.Nonce != 0)
+                    Send(attempt, entry.Key, entry.Value.Nonce, Kind.Advance, offset: advance);
         }
 
         private void SendWindow(Attempt attempt, ulong recipient, Peer peer)
@@ -221,6 +250,7 @@ namespace APIShared.Multiplayer
             bool complete = attempt.Received == record.Length;
             if (complete && !MatchesRecordDigest(attempt.Manifest, packet.Index, record))
                 throw new InvalidDataException("Resync record digest mismatch.");
+            if (attempt.Deadline != 0) SetDeadline(attempt, services.Timestamp());
             if (!complete && attempt.Received % (Window * ChunkBytes) != 0) return;
             if (Send(attempt, attempt.World.Host, attempt.Nonce, Kind.Progress, packet.Index, attempt.Received) && complete)
                 RequestNext(attempt);

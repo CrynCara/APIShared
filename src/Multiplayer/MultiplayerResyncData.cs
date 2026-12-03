@@ -19,6 +19,7 @@ namespace APIShared.Multiplayer
         /// Register the same records on all peers. Capture returns a private canonical byte array, including an
         /// empty array for inactive data. Prepare validates host bytes against the repaired world and returns
         /// an owned, fully prepared replacement. It must not mutate simulation or retain native pointers.
+        /// Records may declare up to 16 MiB each, with 64 MiB across the cohort; declare the actual consumer bound.
         /// Commit only publishes that replacement. It must not allocate, block or throw.
         /// Callbacks run under the engine monitor on the native caller thread; never dispatch Unity work from
         /// them or enter a nested load, save or engine run. APIShared retains registrations for the process.
