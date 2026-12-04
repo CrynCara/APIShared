@@ -48,21 +48,24 @@ namespace APIShared.WorldMutations
         public static long CallbackFailures => Registry.CallbackFailures;
 
         /// <summary>Registers an initially disabled observer with an exact owner GUID and ID. At least one of
-        /// <paramref name="beforeWrite"/> and <paramref name="afterWrite"/> is required.
+        /// <paramref name="beforeWrite"/> and <paramref name="afterObservedWrite"/> is required.
         /// Register on the Unity thread during LibraryLoaded, before the first mission starts. The first
         /// registration installs the shared native sites for the process. An occupied span, unsupported
         /// image, closed patch window, invalid arguments or duplicate identity returns false with a reason.
         /// Successful registration returns a handle and an empty reason.</summary>
         /// <remarks>Both phases run synchronously on the native caller's thread, outside the registry lock.
-        /// <paramref name="beforeWrite"/> runs before the native write of the cell, <paramref name="afterWrite"/>
-        /// after it and before the brush continues. Each phase runs its observers by ascending order, then
+        /// <paramref name="beforeWrite"/> runs before the observed native store, <paramref name="afterObservedWrite"/>
+        /// after it. For <see cref="TerrainCellEditKind.Paint"/> the observed store is the cell's logic-flag update;
+        /// the brush writes the cell's terrain byte afterwards, so that byte is not yet updated in either phase.
+        /// For <see cref="TerrainCellEditKind.Clear"/> the observed store is the clear-byte write; both phases run
+        /// before the tile refresh. Each phase runs its observers by ascending order, then
         /// ordinal owner and ID, and captures the enabled observers at entry. There is no replay, veto or
         /// mutation. Do not block, call Unity APIs, or edit terrain from an observer. Use deterministic
         /// behavior and equivalent activation on peers if an observation feeds simulation work.</remarks>
         public static bool TryRegister(string ownerGuid, string registrationId, int order,
-            TerrainCellEditHandler beforeWrite, TerrainCellEditHandler afterWrite,
+            TerrainCellEditHandler beforeWrite, TerrainCellEditHandler afterObservedWrite,
             out TerrainCellEditRegistration registration, out string reason)
-            => Registry.TryRegister(ownerGuid, registrationId, order, beforeWrite, afterWrite, out registration, out reason);
+            => Registry.TryRegister(ownerGuid, registrationId, order, beforeWrite, afterObservedWrite, out registration, out reason);
 
         internal static void Dispatch(int kind, int phase, int tileId, int y) => Registry.Invoke(kind, phase, tileId, y);
     }
@@ -95,7 +98,7 @@ namespace APIShared.WorldMutations
 
     internal sealed class TerrainCellEditRegistry
     {
-        internal const int BeforeWrite = 0, AfterWrite = 1;
+        internal const int BeforeWrite = 0, AfterObservedWrite = 1;
         private static readonly Func<TerrainCellEditRegistration, RegistrationKey> KeyOf = item => item.Key;
         private readonly OrderedActivationSet<TerrainCellEditRegistration> registrations;
         private readonly Action<TerrainCellEditRegistration, Exception> reportFailure;

@@ -230,7 +230,7 @@ namespace APIShared.WorldMutations
                 a.AddInstruction(instruction);
             }
             a.Label(ref after);
-            EmitPhase(a, site, TerrainCellEditRegistry.AfterWrite, demand, callback);
+            EmitPhase(a, site, TerrainCellEditRegistry.AfterObservedWrite, demand, callback);
         }
 
         private static void EmitPhase(Assembler a, TerrainCellEditNative.Site site, int phase, ulong demand, ulong callback)

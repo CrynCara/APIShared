@@ -3020,7 +3020,7 @@ Observe `0x7083F`/8 and `0x7B002`/5 (continuations). Installed on the first regi
 
 - Paint, tile-type brush `0x6FE90`: span `41 81 26 3E FF C5 1F 41 83 FF 02 74 04 41 83 26 F7`
   (`and dword ptr [r14],1FC5FF3Eh`, `cmp r15d,2`, `je 0x7083F`, `and dword ptr [r14],-9`). The span's
-  only branch targets the span end; the stub redirects it to its after-write phase. EBX and EBP hold the
+  only branch targets the span end; the stub redirects it to its after-observed-write phase. EBX and EBP hold the
   tile ID (`mov ebp,[rsp+0A0h]`, `movsxd rbx,ebp` at `0x700FE`), R12D holds Y. Continuation `0x7083F`
   `44 88 BC 3B 00 25 9D 00` (terrain byte store).
 - Clear, clear brush `0x7AE50`: span `48 8D 0D 69 26 03 06 44 8B C5 C6 84 3D E0 AF E1 00 00`

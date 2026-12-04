@@ -157,8 +157,15 @@ during LibraryLoaded, before the first mission starts. Registration returns fals
 image is not the audited one, the window is closed, or another owner holds one of the spans. Registrations
 start disabled; enable them through the returned handle.
 
-Each registration supplies `beforeWrite`, `afterWrite` or both. `beforeWrite` runs before the native
-write of the cell and `afterWrite` after it, before the brush continues. Within a phase, observers run by
+Each registration supplies `beforeWrite`, `afterObservedWrite` or both. `beforeWrite` runs before the
+observed native store and `afterObservedWrite` after it, before the brush continues:
+
+| Kind | Observed store | Not yet written in either phase |
+| --- | --- | --- |
+| `Paint` | the cell's logic-flag update (`0x7082E`) | the cell's terrain byte, stored right after |
+| `Clear` | the cell's clear-byte write (`0x7AFF0`) | nothing; the tile refresh follows both phases |
+
+Within a phase, observers run by
 ascending order, then ordinal owner and ID. Callbacks are synchronous on the native caller's thread and
 read-only: there is no veto, replay or mutation. An edit made from an observer is not observed again.
 Do not block, call Unity APIs or edit terrain from an observer.

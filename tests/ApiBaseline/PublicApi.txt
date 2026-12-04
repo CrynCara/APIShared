@@ -5072,7 +5072,7 @@ APIShared.WorldMutations.TerrainCellEdit | public int TileId { get; }
 APIShared.WorldMutations.TerrainCellEdit | public int X { get; }
 APIShared.WorldMutations.TerrainCellEdit | public int Y { get; }
 APIShared.WorldMutations.TerrainCellEditBroker | public static class APIShared.WorldMutations.TerrainCellEditBroker
-APIShared.WorldMutations.TerrainCellEditBroker | public static bool TryRegister(string ownerGuid, string registrationId, int order, APIShared.WorldMutations.TerrainCellEditHandler beforeWrite, APIShared.WorldMutations.TerrainCellEditHandler afterWrite, out APIShared.WorldMutations.TerrainCellEditRegistration registration, out string reason)
+APIShared.WorldMutations.TerrainCellEditBroker | public static bool TryRegister(string ownerGuid, string registrationId, int order, APIShared.WorldMutations.TerrainCellEditHandler beforeWrite, APIShared.WorldMutations.TerrainCellEditHandler afterObservedWrite, out APIShared.WorldMutations.TerrainCellEditRegistration registration, out string reason)
 APIShared.WorldMutations.TerrainCellEditBroker | public static long CallbackFailures { get; }
 APIShared.WorldMutations.TerrainCellEditHandler | public delegate void APIShared.WorldMutations.TerrainCellEditHandler(in APIShared.WorldMutations.TerrainCellEdit edit)
 APIShared.WorldMutations.TerrainCellEditKind | public enum APIShared.WorldMutations.TerrainCellEditKind : int

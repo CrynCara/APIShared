@@ -45,8 +45,8 @@ namespace APISharedTests
 
             late.SetEnabled(true); early.SetEnabled(true); second.SetEnabled(true);
             registry.Invoke((int)TerrainCellEditKind.Paint, TerrainCellEditRegistry.BeforeWrite, 7042, 7);
-            registry.Invoke((int)TerrainCellEditKind.Paint, TerrainCellEditRegistry.AfterWrite, 7042, 7);
-            registry.Invoke((int)TerrainCellEditKind.Clear, TerrainCellEditRegistry.AfterWrite, 12, 0);
+            registry.Invoke((int)TerrainCellEditKind.Paint, TerrainCellEditRegistry.AfterObservedWrite, 7042, 7);
+            registry.Invoke((int)TerrainCellEditKind.Clear, TerrainCellEditRegistry.AfterObservedWrite, 12, 0);
             CollectionAssert.AreEqual(new[] {
                 "a2-before", "z-before Paint 7042 42,7",
                 "a-after Paint", "z-after",
@@ -54,7 +54,7 @@ namespace APISharedTests
 
             late.Dispose(); late.SetEnabled(true); early.SetEnabled(false); second.Dispose();
             trace.Clear();
-            registry.Invoke((int)TerrainCellEditKind.Paint, TerrainCellEditRegistry.AfterWrite, 1, 0);
+            registry.Invoke((int)TerrainCellEditKind.Paint, TerrainCellEditRegistry.AfterObservedWrite, 1, 0);
             Assert.AreEqual(0, trace.Count);
             CollectionAssert.AreEqual(new[] { true, false }, demand);
         }
@@ -74,11 +74,11 @@ namespace APISharedTests
             Assert.IsTrue(registry.TryRegister("b", "nested", 1, null, (in TerrainCellEdit e) =>
             {
                 trace.Add("nested " + e.TileId);
-                registry.Invoke((int)TerrainCellEditKind.Paint, TerrainCellEditRegistry.AfterWrite, e.TileId + 1, e.Y);
+                registry.Invoke((int)TerrainCellEditKind.Paint, TerrainCellEditRegistry.AfterObservedWrite, e.TileId + 1, e.Y);
             }, out var nested, out _));
             throws.SetEnabled(true); nested.SetEnabled(true);
-            registry.Invoke((int)TerrainCellEditKind.Paint, TerrainCellEditRegistry.AfterWrite, 10, 2);
-            registry.Invoke((int)TerrainCellEditKind.Paint, TerrainCellEditRegistry.AfterWrite, 20, 2);
+            registry.Invoke((int)TerrainCellEditKind.Paint, TerrainCellEditRegistry.AfterObservedWrite, 10, 2);
+            registry.Invoke((int)TerrainCellEditKind.Paint, TerrainCellEditRegistry.AfterObservedWrite, 20, 2);
             CollectionAssert.AreEqual(new[] { "throws x=-1", "nested 10", "throws x=-1", "nested 20" }, trace);
             Assert.AreEqual(2L, registry.CallbackFailures);
             CollectionAssert.AreEqual(new[] { "throws:observer" }, failures, "Each registration reports its first failure only.");
@@ -218,7 +218,7 @@ namespace APISharedTests
                 CollectionAssert.AreEqual(dormant, active, "Registers or flags differ with active demand (operation=" + operation + ").");
                 CollectionAssert.AreEqual(new[] {
                     ((int)TerrainCellEditKind.Paint, TerrainCellEditRegistry.BeforeWrite, 7042, 9),
-                    ((int)TerrainCellEditKind.Paint, TerrainCellEditRegistry.AfterWrite, 7042, 9) }, f.Calls,
+                    ((int)TerrainCellEditKind.Paint, TerrainCellEditRegistry.AfterObservedWrite, 7042, 9) }, f.Calls,
                     "Both phases must run, including the je path (operation=" + operation + ").");
                 Assert.AreEqual(Sentinel + 2, active[RCX]); Assert.AreEqual((ulong)9, active[RDX] & 0xFFFFFFFF);
                 Assert.AreEqual(Sentinel + 3, active[R8]); Assert.AreEqual(Sentinel + 6, active[R11]);
@@ -241,7 +241,7 @@ namespace APISharedTests
             Assert.AreEqual(4UL, active[RDX] & 0xFFFFFFFF);
             CollectionAssert.AreEqual(new[] {
                 ((int)TerrainCellEditKind.Clear, TerrainCellEditRegistry.BeforeWrite, 801, 4),
-                ((int)TerrainCellEditKind.Clear, TerrainCellEditRegistry.AfterWrite, 801, 4) }, f.Calls);
+                ((int)TerrainCellEditKind.Clear, TerrainCellEditRegistry.AfterObservedWrite, 801, 4) }, f.Calls);
         }
     }
 }
