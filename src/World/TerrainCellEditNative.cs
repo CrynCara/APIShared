@@ -7,6 +7,7 @@ using BepInEx.Logging;
 using Iced.Intel;
 using RedBird.X64.Hooks;
 using RedBird.Abstractions.Hooks;
+using RedBird.Abstractions.Hooks.Transaction;
 using SHCDESE.API;
 using SHCDESE.API.LowLevel;
 using static Iced.Intel.AssemblerRegisters;

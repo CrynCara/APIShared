@@ -153,7 +153,7 @@ namespace APISharedTests
         private static void Write(ulong address, byte[] code) => Marshal.Copy(code, 0, new IntPtr(unchecked((long)address)), code.Length);
 
         // Runs one site's generated stub with the given native register values and returns the epilogue snapshot.
-        private static ulong[] Run(Fixture f, TerrainCellEditNative.Site site, bool active, int tile, int y, int r15)
+        private static ulong[] Run(Fixture f, TerrainCellEditNative.Site site, bool active, int tile, int y, int operation)
         {
             Marshal.WriteInt32(new IntPtr((long)f.Demand), active ? 1 : 0);
             Marshal.WriteInt32(new IntPtr((long)f.Cell), -1);
@@ -178,7 +178,7 @@ namespace APISharedTests
             var main = new Assembler(64);
             main.push(rbx); main.push(rbp); main.push(rdi); main.push(rsi);
             main.push(r12); main.push(r13); main.push(r14); main.push(r15);
-            main.mov(ebx, tile); main.mov(ebp, tile); main.mov(r12d, y); main.mov(r15d, r15);
+            main.mov(ebx, tile); main.mov(ebp, tile); main.mov(r12d, y); main.mov(r15d, operation);
             main.mov(r14, f.Cell);
             main.mov(rdi, f.ClearByte - 0xE1AFE0UL - (ulong)tile);
             main.mov(rax, Sentinel + 1); main.mov(rcx, Sentinel + 2); main.mov(r8, Sentinel + 3);
@@ -205,21 +205,21 @@ namespace APISharedTests
             if (IntPtr.Size != 8) Assert.Inconclusive("Requires x64.");
             var f = new Fixture();
             Assert.AreNotEqual(IntPtr.Zero, f.Memory);
-            foreach (int r15 in new[] { 1, 2 })
+            foreach (int operation in new[] { 1, 2 })
             {
                 f.Calls.Clear();
-                ulong[] dormant = Run(f, TerrainCellEditNative.Paint, false, 7042, 9, r15);
+                ulong[] dormant = Run(f, TerrainCellEditNative.Paint, false, 7042, 9, operation);
                 int dormantCell = Marshal.ReadInt32(new IntPtr((long)f.Cell));
                 Assert.AreEqual(0, f.Calls.Count, "The dormant stub called managed code.");
-                ulong[] active = Run(f, TerrainCellEditNative.Paint, true, 7042, 9, r15);
+                ulong[] active = Run(f, TerrainCellEditNative.Paint, true, 7042, 9, operation);
                 int activeCell = Marshal.ReadInt32(new IntPtr((long)f.Cell));
-                Assert.AreEqual(r15 == 2 ? 0x1FC5FF3E : 0x1FC5FF36, dormantCell, "Displaced flag writes differ from Vanilla.");
+                Assert.AreEqual(operation == 2 ? 0x1FC5FF3E : 0x1FC5FF36, dormantCell, "Displaced flag writes differ from Vanilla.");
                 Assert.AreEqual(dormantCell, activeCell);
-                CollectionAssert.AreEqual(dormant, active, "Registers or flags differ with active demand (r15=" + r15 + ").");
+                CollectionAssert.AreEqual(dormant, active, "Registers or flags differ with active demand (operation=" + operation + ").");
                 CollectionAssert.AreEqual(new[] {
                     ((int)TerrainCellEditKind.Paint, TerrainCellEditRegistry.BeforeWrite, 7042, 9),
                     ((int)TerrainCellEditKind.Paint, TerrainCellEditRegistry.AfterWrite, 7042, 9) }, f.Calls,
-                    "Both phases must run, including the je path (r15=" + r15 + ").");
+                    "Both phases must run, including the je path (operation=" + operation + ").");
                 Assert.AreEqual(Sentinel + 2, active[RCX]); Assert.AreEqual((ulong)9, active[RDX] & 0xFFFFFFFF);
                 Assert.AreEqual(Sentinel + 3, active[R8]); Assert.AreEqual(Sentinel + 6, active[R11]);
             }
