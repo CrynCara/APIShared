@@ -88,7 +88,11 @@ namespace APIShared.Economy
                     if (state == StockpileSectorState.MarkedWithoutReservation)
                     { kept.Add(claim); planned.Add(StockpileMarkerWrite.For(current, StockpileMarkerOperation.Reservation)); continue; }
                     if (current.CounterTotal == 0)
-                    { kept.Add(claim); planned.Add(StockpileMarkerWrite.For(current, StockpileMarkerOperation.Apply)); continue; }
+                    {
+                        kept.Add(claim);
+                        planned.Add(StockpileMarkerWrite.For(current, StockpileMarkerOperation.Apply, GetStockpileVisualCode(claim.Good)));
+                        continue;
+                    }
                 }
                 else if (current.IsLive && current.Slot == claim.Slot && current.GlobalId == claim.GlobalId && current.HasMarker)
                     planned.Add(StockpileMarkerWrite.For(current, StockpileMarkerOperation.Release));
@@ -138,10 +142,13 @@ namespace APIShared.Economy
                             state == StockpileSectorState.NativeEmpty)
                         {
                             kept.Add(claim); bound[claim.Slot] = true;
-                            if (state == StockpileSectorState.MarkedWithoutReservation)
-                                writes.Add(StockpileMarkerWrite.For(current, StockpileMarkerOperation.Reservation));
-                            else if (state == StockpileSectorState.NativeEmpty)
-                            { writes.Add(StockpileMarkerWrite.For(current, StockpileMarkerOperation.Apply)); reapplied++; }
+                            int code = restored.GetStockpileVisualCode(claim.Good);
+                            if (state == StockpileSectorState.NativeEmpty)
+                            { writes.Add(StockpileMarkerWrite.For(current, StockpileMarkerOperation.Apply, code)); reapplied++; }
+                            // A hidden marker (with or without its reservation) or a visible
+                            // marker of another look adopts the good's current look.
+                            else if (current.VisualCode != code)
+                                writes.Add(StockpileMarkerWrite.For(current, StockpileMarkerOperation.Visual, code));
                             continue;
                         }
                     }

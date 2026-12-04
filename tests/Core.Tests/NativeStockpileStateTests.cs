@@ -155,7 +155,8 @@ namespace Core.Tests
                 var write = plan.Writes.Single();
                 AssertWrite(write, 7, StockpileMarkerOperation.Apply);
                 Assert.AreEqual(70u, write.GlobalId);
-                Assert.AreEqual((1, 1, (int?)0, 1), (write.Aggregate, write.MaxStack, write.GoodType, write.Reserved));
+                // Default look: the visible marker with the pad code (AGG 1, MAX 2, TYPE 0, RES 0).
+                Assert.AreEqual((1, StockpileMarker.PadVisualCode, (int?)0, 0), (write.Aggregate, write.MaxStack, write.GoodType, write.Reserved));
                 Assert.IsFalse(state.IsStockpileClaimed(7), "Preparation must not publish the claim.");
                 plan.Publish();
             }
@@ -753,10 +754,10 @@ namespace Core.Tests
         public void BindsIntactClaim()
         {
             NativeStorageState restored = LoadedWorld(out var wax);
-            var plan = Plan(StockpileLoadKind.Restored, restored, World(Marked(5), Marked(6), Native(7, 2, 3)));
+            var plan = Plan(StockpileLoadKind.Restored, restored, World(Pad(5), Pad(6), Native(7, 2, 3)));
             Assert.IsFalse(plan.Blocked);
             Assert.AreSame(restored, plan.Candidate);
-            Assert.AreEqual(0, plan.Writes.Length);
+            Assert.AreEqual(0, plan.Writes.Length, "An intact marker with the good's look needs no write.");
             Assert.AreEqual((2, 0, 0, 0), (plan.Bound, plan.Reapplied, plan.Lost, plan.Released));
             Assert.AreEqual(15, Balance(plan.Candidate, wax));
         }
@@ -767,8 +768,10 @@ namespace Core.Tests
             NativeStorageState restored = LoadedWorld(out _);
             var plan = Plan(StockpileLoadKind.Restored, restored, World(Empty(5), Marked(6, reserved: 0)));
             Assert.AreSame(restored, plan.Candidate);
-            CollectionAssert.AreEqual(new[] { StockpileMarkerOperation.Apply, StockpileMarkerOperation.Reservation },
+            // The hidden marker without its reservation adopts the good's visible look.
+            CollectionAssert.AreEqual(new[] { StockpileMarkerOperation.Apply, StockpileMarkerOperation.Visual },
                 plan.Writes.Select(write => write.Operation).ToArray());
+            Assert.IsTrue(plan.Writes.All(write => write.VisualCode == StockpileMarker.PadVisualCode));
             Assert.AreEqual((2, 1, 0), (plan.Bound, plan.Reapplied, plan.Lost));
             Assert.AreEqual(12, Quantity(plan.Candidate, 5));
         }
@@ -807,6 +810,7 @@ namespace Core.Tests
         // the hidden form, and an orphaned visible marker is released like a hidden one.
         private static StockpileProbe Visible(int slot, int code, int player = 1) =>
             StockpileProbe.FromCounters(slot, (uint)(slot * 10), player, Counters(), 1, code, 0, 0);
+        private static StockpileProbe Pad(int slot, int player = 1) => Visible(slot, StockpileMarker.PadVisualCode, player);
 
         [TestMethod]
         public void HookReadClaimsOnlyTheExactPublishedSector()
@@ -865,13 +869,144 @@ namespace Core.Tests
             var wax = Register(state);
             Apply(state, wax, 1, Empty(5), 12);
             NativeStorageState restored = Restore(state, Array.Empty<NativeStorageGoodRegistration>());
-            var plan = Plan(StockpileLoadKind.Restored, restored, World(Marked(5)));
+            var plan = Plan(StockpileLoadKind.Restored, restored, World(Pad(5)));
             Assert.AreSame(restored, plan.Candidate);
             Assert.AreEqual(0, plan.Writes.Length);
             Assert.AreEqual(1, plan.Bound);
             Assert.AreEqual(12, Quantity(plan.Candidate, 5));
             Assert.IsTrue(plan.Candidate.IsStockpileClaimed(5), "The dormant claim keeps consuming its sector.");
             Prepare(plan.Candidate, wax, 2, Marked(5), -1, GoodsTransactionStatus.UnknownGood);
+        }
+
+        // ------------------------------------------------------------------ Phase 3: look, receipts, versions
+
+        private const int HopsFull = 147; // hops (base 585, stack 16) at level 16: (585 - 1) / 4 + 1
+
+        [TestMethod]
+        public void VanillaPileCodesAddressTheNativePileFrames()
+        {
+            // The LagerSpike 0.3.0 measurement drew hops level L with MAX = 163 - L.
+            for (int level = 1; level <= 16; level++)
+            {
+                Assert.IsTrue(StockpileMarker.TryVanillaPileCode(3, level, out int code));
+                Assert.AreEqual(163 - level, code);
+            }
+            Assert.IsTrue(StockpileMarker.TryVanillaPileCode(16, 1, out int last));
+            Assert.AreEqual(StockpileMarker.MaximumVisualCode, last, "flour level 1 is the last addressable frame group");
+            Assert.IsTrue(StockpileMarker.TryVanillaPileCode(2, 48, out int planks));
+            Assert.AreEqual(3, planks);
+            Assert.IsFalse(StockpileMarker.TryVanillaPileCode(1, 1, out _), "logs have no own stockpile frames");
+            Assert.IsFalse(StockpileMarker.TryVanillaPileCode(3, 0, out _));
+            Assert.IsFalse(StockpileMarker.TryVanillaPileCode(3, 17, out _));
+            Assert.IsFalse(StockpileMarker.TryVanillaPileCode(25, 1, out _));
+            Assert.AreEqual(0, StockpileMarker.PileLevels(10), "bread is a Granary good");
+        }
+
+        [TestMethod]
+        public void RegisteredLookIsWrittenOnClaimAndFixedWhileActive()
+        {
+            var state = new NativeStorageState();
+            var wax = new CustomGoodId(Owner, "wax");
+            Assert.IsFalse(state.TryRegisterStockpile(wax, 48, 1, out _), "code 1 is the hidden form, not a look");
+            Assert.IsFalse(state.TryRegisterStockpile(wax, 48, 259, out _));
+            Assert.IsTrue(state.TryRegisterStockpile(wax, 48, HopsFull, out string reason), reason);
+            Assert.IsFalse(state.TryRegisterStockpile(wax, 48, StockpileMarker.PadVisualCode, out reason));
+            StringAssert.Contains(reason, "look");
+            Assert.IsTrue(state.TryRegisterStockpile(wax, 48, HopsFull, out reason), reason);
+            var write = Apply(state, wax, 1, Empty(3), 2).Single();
+            Assert.AreEqual((StockpileMarkerOperation.Apply, HopsFull, HopsFull, 0), (write.Operation, write.VisualCode, write.MaxStack, write.Reserved));
+            Assert.AreEqual(HopsFull, state.GetRegistrations().Single().VisualCode);
+        }
+
+        [TestMethod]
+        public void LookRoundTripsAndADormantEntryAdoptsTheCurrentLook()
+        {
+            var state = new NativeStorageState();
+            var wax = new CustomGoodId(Owner, "wax");
+            Assert.IsTrue(state.TryRegisterStockpile(wax, 48, HopsFull, out string reason), reason);
+            Apply(state, wax, 1, Empty(5), 4);
+            NativeStorageState same = Restore(state);
+            Assert.AreEqual(HopsFull, same.GetStockpileVisualCode(wax));
+            NativeStorageState dormant = Restore(state, Array.Empty<NativeStorageGoodRegistration>());
+            Assert.AreEqual(HopsFull, dormant.GetStockpileVisualCode(wax), "a dormant entry keeps its saved look");
+            var current = new[] { new NativeStorageGoodRegistration(wax, StoragePool.Stockpile, 48, StockpileMarker.PadVisualCode) };
+            NativeStorageState changed = Restore(state, current);
+            Assert.AreEqual(StockpileMarker.PadVisualCode, changed.GetStockpileVisualCode(wax));
+            // The intact saved marker still shows hops: activation rewrites only its look.
+            var plan = Plan(StockpileLoadKind.Restored, changed, World(Visible(5, HopsFull)));
+            var write = plan.Writes.Single();
+            Assert.AreEqual((5, StockpileMarkerOperation.Visual, StockpileMarker.PadVisualCode), (write.Slot, write.Operation, write.VisualCode));
+            Assert.AreEqual((1, 0, 0), (plan.Bound, plan.Reapplied, plan.Lost));
+        }
+
+        [TestMethod]
+        public void TickRepairOfAnErasedMarkerUsesTheGoodsLook()
+        {
+            var state = new NativeStorageState();
+            var wax = new CustomGoodId(Owner, "wax");
+            Assert.IsTrue(state.TryRegisterStockpile(wax, 48, HopsFull, out string reason), reason);
+            Apply(state, wax, 1, Empty(4), 9);
+            long sequence = state.GetLastSequence(Owner);
+            // SE UpdateVisuals / C05B0 cleared AGG and MAX: counter-free, identity unchanged.
+            Assert.IsTrue(state.ReconcileStockpile(slot => Empty(slot), out var candidate, out var writes, out reason), reason);
+            Assert.AreSame(state, candidate, "a repair is no loss");
+            var write = writes.Single();
+            Assert.AreEqual((4, StockpileMarkerOperation.Apply, HopsFull), (write.Slot, write.Operation, write.VisualCode));
+            Assert.AreEqual(sequence, state.GetLastSequence(Owner));
+        }
+
+        [TestMethod]
+        public void RetainedStockpileReceiptsAnswerBeforeMaintenance()
+        {
+            var state = new NativeStorageState();
+            var wax = Register(state);
+            Apply(state, wax, 1, Empty(4), 5);
+            Assert.IsFalse(state.ProbeStockpileReceipt(wax, 2, Empty(4), null, 5, 0, out _, out _), "a new sequence needs normal preparation");
+            Assert.IsTrue(state.ProbeStockpileReceipt(wax, 1, Empty(4), null, 5, 0, out var status, out string reason), reason);
+            Assert.AreEqual(GoodsTransactionStatus.AlreadyApplied, status);
+            Assert.IsTrue(state.ProbeStockpileReceipt(wax, 1, Empty(4), null, 6, 0, out status, out reason));
+            Assert.AreEqual(GoodsTransactionStatus.Conflict, status);
+            Assert.IsFalse(state.HasPreparedPublication, "a probe leaves nothing prepared");
+
+            using (var plan = PreparePlayer(state, wax, 2, 1, 3, new[] { Pad(4), Empty(5) })) plan.Publish();
+            Assert.IsTrue(state.ProbeStockpileReceipt(wax, 2, default, 1, 3, 0, out status, out reason), reason);
+            Assert.AreEqual(GoodsTransactionStatus.AlreadyApplied, status, "the player receipt identifies the request");
+            Assert.IsTrue(state.ProbeStockpileReceipt(wax, 2, default, 2, 3, 0, out status, out _));
+            Assert.AreEqual(GoodsTransactionStatus.Conflict, status);
+        }
+
+        private static NativeStorageState.PreparedStockpileChange PreparePlayer(NativeStorageState state, CustomGoodId good, long sequence,
+            int player, int delta, IReadOnlyList<StockpileProbe> sectors)
+        {
+            GoodsTransactionStatus status = state.PrepareStockpilePlayerExchange(good, sequence, player, delta, 0, sectors, out var plan, out string reason);
+            Assert.AreEqual(GoodsTransactionStatus.Applied, status, reason);
+            return plan;
+        }
+
+        [TestMethod]
+        public void SectorQuantityReadsOnlyTheExactClaimOfThatGood()
+        {
+            var state = new NativeStorageState();
+            var wax = Register(state);
+            var candles = Register(state, "candles", 32);
+            Apply(state, wax, 1, Empty(4), 7);
+            Assert.IsTrue(state.TryGetStockpileQuantity(wax, Pad(4), out int quantity, out string reason), reason);
+            Assert.AreEqual(7, quantity);
+            Assert.IsTrue(state.TryGetStockpileQuantity(candles, Pad(4), out quantity, out reason), reason);
+            Assert.AreEqual(0, quantity, "another good's claim");
+            Assert.IsTrue(state.TryGetStockpileQuantity(wax, Empty(4, globalId: 41), out quantity, out reason));
+            Assert.AreEqual(0, quantity, "a reused slot is another sector");
+            Assert.IsTrue(state.TryGetStockpileQuantity(wax, Pad(4, player: 2), out quantity, out reason));
+            Assert.AreEqual(0, quantity, "a captured sector is another owner's");
+            Assert.IsFalse(state.TryGetStockpileQuantity(new CustomGoodId(Owner, "unknown"), Pad(4), out _, out _));
+        }
+
+        [TestMethod]
+        public void StockpileSchemaUsesRecordVersionFour()
+        {
+            Assert.AreEqual(1, NativeStorageState.RecordVersionForSchema(1));
+            Assert.AreEqual(2, NativeStorageState.RecordVersionForSchema(2));
+            Assert.AreEqual(NativeStorageState.StockpileRecordVersion, NativeStorageState.RecordVersionForSchema(3));
         }
     }
 }

@@ -118,6 +118,35 @@ namespace APIShared.Economy
         internal const int MinimumStackSize = 1, MaximumStackSize = 1000;
         internal const int PadVisualCode = 2, MaximumVisualCode = 258;
         internal static bool IsVisualCode(long code) => code >= PadVisualCode && code <= MaximumVisualCode;
+
+        // Vanilla pile placeholders (research R1 3.1, build 24816905). 0x6E620 draws a native
+        // pile of good g holding amount a of stack s as frame base[g] - 1 + sub + (s - a) * 4
+        // (base table 0x2D36E0, stack table 0x2E5FA0). The marker draws frame
+        // sub + (code - 1) * 4, so the same frame needs code = (base[g] - 1) / 4 + 1 + (s - a).
+        // Only the eight goods with their own stockpile frame range are accepted; every other
+        // good shares base 1 (the empty pad and planks frames) or is no stockpile good at all.
+        private static readonly int[] PileBase = new int[25], PileStack = new int[25];
+        static StockpileMarker()
+        {
+            // Planks, hops, stone, iron, pitch, wheat, ale, flour (eGoods indices).
+            Pile(2, 9, 48); Pile(3, 585, 16); Pile(4, 265, 48); Pile(6, 713, 48);
+            Pile(7, 201, 16); Pile(9, 457, 32); Pile(14, 649, 16); Pile(16, 905, 32);
+        }
+        private static void Pile(int good, int frameBase, int stack) { PileBase[good] = frameBase; PileStack[good] = stack; }
+
+        // Levels a vanilla placeholder of this good offers (its native stack size); 0 when unsupported.
+        internal static int PileLevels(int nativeGood) => nativeGood >= 0 && nativeGood < PileStack.Length ? PileStack[nativeGood] : 0;
+
+        // Visual code of the vanilla pile of nativeGood at fill level 1..PileLevels; false when
+        // the good has no stockpile art or the level is out of range.
+        internal static bool TryVanillaPileCode(int nativeGood, int level, out int code)
+        {
+            code = 0;
+            int levels = PileLevels(nativeGood);
+            if (levels == 0 || level < 1 || level > levels) return false;
+            code = (PileBase[nativeGood] - 1) / 4 + 1 + (levels - level);
+            return IsVisualCode(code);
+        }
     }
 
     internal enum StockpileMarkerOperation : byte

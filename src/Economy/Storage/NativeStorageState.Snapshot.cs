@@ -25,7 +25,7 @@ namespace APIShared.Economy
                 {
                     indices.Add(entry.Key, indices.Count);
                     writer.Write(entry.Key.OwnerGuid); writer.Write(entry.Key.LocalId); writer.Write((byte)entry.Value.Kind);
-                    if (entry.Value.Kind == StoragePool.Stockpile) writer.Write(entry.Value.StackSize);
+                    if (entry.Value.Kind == StoragePool.Stockpile) { writer.Write(entry.Value.StackSize); writer.Write(entry.Value.VisualCode); }
                 }
                 Row[] rows = published.Rows;
                 writer.Write(rows.Length);
@@ -80,9 +80,11 @@ namespace APIShared.Economy
                         int stackSize = stockpileKind ? reader.ReadInt32() : 0;
                         Require(!stockpileKind || (stackSize >= StockpileMarker.MinimumStackSize && stackSize <= StockpileMarker.MaximumStackSize),
                             "Invalid stockpile stack size.");
+                        int visualCode = stockpileKind ? reader.ReadInt32() : 0;
+                        Require(!stockpileKind || StockpileMarker.IsVisualCode(visualCode), "Invalid stockpile look.");
                         goods[i] = good;
                         Require(next.ledger.ForOwner(good.OwnerGuid).TryRegister(good.LocalId, int.MaxValue, out _, out _), "Invalid ledger registration.");
-                        next.catalog.Add(good, new CatalogEntry(kind, false, stackSize));
+                        next.catalog.Add(good, new CatalogEntry(kind, false, stackSize, visualCode));
                     }
                     rows = new Row[ReadCount(reader, MaximumRows)];
                     for (int i = 0; i < rows.Length; i++)

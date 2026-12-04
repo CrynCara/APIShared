@@ -17,8 +17,13 @@ namespace APIShared.Economy
         internal readonly StoragePool Kind;
         // Units per claimed 2x2 goods-yard sector; zero for pooled kinds.
         internal readonly int StackSize;
-        internal NativeStorageGoodRegistration(CustomGoodId good, StoragePool kind) { Good = good; Kind = kind; StackSize = 0; }
-        internal NativeStorageGoodRegistration(CustomGoodId good, StoragePool kind, int stackSize) { Good = good; Kind = kind; StackSize = stackSize; }
+        // Visible marker code (MAX) a claimed sector of this good carries, 2..258; zero for pooled kinds.
+        internal readonly int VisualCode;
+        internal NativeStorageGoodRegistration(CustomGoodId good, StoragePool kind) { Good = good; Kind = kind; StackSize = 0; VisualCode = 0; }
+        internal NativeStorageGoodRegistration(CustomGoodId good, StoragePool kind, int stackSize)
+            : this(good, kind, stackSize, kind == StoragePool.Stockpile ? StockpileMarker.PadVisualCode : 0) { }
+        internal NativeStorageGoodRegistration(CustomGoodId good, StoragePool kind, int stackSize, int visualCode)
+        { Good = good; Kind = kind; StackSize = stackSize; VisualCode = visualCode; }
     }
 
     internal readonly struct NativeStorageProbe
@@ -63,7 +68,7 @@ namespace APIShared.Economy
             var result = new NativeStorageGoodRegistration[count];
             int index = 0;
             foreach (var entry in catalog)
-                if (!activeOnly || entry.Value.Active) result[index++] = new NativeStorageGoodRegistration(entry.Key, entry.Value.Kind, entry.Value.StackSize);
+                if (!activeOnly || entry.Value.Active) result[index++] = new NativeStorageGoodRegistration(entry.Key, entry.Value.Kind, entry.Value.StackSize, entry.Value.VisualCode);
             return result;
         }
 
@@ -96,7 +101,7 @@ namespace APIShared.Economy
         // clones and empty-world preparation register stockpile goods with their stack size.
         internal bool TryRegisterDefinition(NativeStorageGoodRegistration definition, out string reason) =>
             definition.Kind == StoragePool.Stockpile
-                ? TryRegisterStockpile(definition.Good, definition.StackSize, out reason)
+                ? TryRegisterStockpile(definition.Good, definition.StackSize, definition.VisualCode, out reason)
                 : TryRegister(definition.Good, definition.Kind, out reason);
 
         // A freshly created protected world can checkpoint an exact retired identity
@@ -114,11 +119,11 @@ namespace APIShared.Economy
             return TryAddCatalogGood(good, StoragePool.Armory, false, out reason);
         }
 
-        private bool TryAddCatalogGood(CustomGoodId good, StoragePool kind, bool active, out string reason, int stackSize = 0)
+        private bool TryAddCatalogGood(CustomGoodId good, StoragePool kind, bool active, out string reason, int stackSize = 0, int visualCode = 0)
         {
             if (catalog.Count >= MaximumGoods) { reason = "The storage-good catalog is full."; return false; }
             if (!ledger.ForOwner(good.OwnerGuid).TryRegister(good.LocalId, int.MaxValue, out _, out reason)) return false;
-            catalog.Add(good, new CatalogEntry(kind, active, stackSize)); reason = string.Empty; return true;
+            catalog.Add(good, new CatalogEntry(kind, active, stackSize, visualCode)); reason = string.Empty; return true;
         }
 
         internal long GetLastSequence(string owner) => ledger.ForOwner(owner).LastAcceptedSequence;
@@ -303,8 +308,9 @@ namespace APIShared.Economy
         {
             internal readonly StoragePool Kind;
             internal readonly bool Active;
-            internal readonly int StackSize;
-            internal CatalogEntry(StoragePool kind, bool active, int stackSize = 0) { Kind = kind; Active = active; StackSize = stackSize; }
+            internal readonly int StackSize, VisualCode;
+            internal CatalogEntry(StoragePool kind, bool active, int stackSize = 0, int visualCode = 0)
+            { Kind = kind; Active = active; StackSize = stackSize; VisualCode = visualCode; }
         }
         internal readonly struct Row
         {

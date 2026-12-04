@@ -19,7 +19,10 @@ namespace APIShared.Economy
         // see as TooNew. Stores schema 3 therefore needs record version 4 with minimum reader 4
         // (not 3), so both reader 2 and protected reader 3 keep such archives passive instead
         // of misreading them. Wiring this into the save registration belongs to the runtime.
-        internal const int StockpileRecordVersion = 4;
+        internal const int StockpileRecordVersion = 4, ProtectedRecordVersion = 3;
+
+        // Record version (and minimum reader) an ordinary capture uses for a stores schema.
+        internal static int RecordVersionForSchema(int storesSchema) => storesSchema == 3 ? StockpileRecordVersion : storesSchema;
         private volatile StockpileTable stockpile = StockpileTable.Empty;
         private PreparedStockpileChange activeStockpilePlan;
 
@@ -39,19 +42,28 @@ namespace APIShared.Economy
         // Initialized-startup registration. The stack size (1..1000 units per sector) is fixed for
         // the process: re-registering an active good with another size refuses. A saved (dormant)
         // entry adopts the current size; quantities above it stay as overfull claims.
-        internal bool TryRegisterStockpile(CustomGoodId good, int stackSize, out string reason)
+        internal bool TryRegisterStockpile(CustomGoodId good, int stackSize, out string reason) =>
+            TryRegisterStockpile(good, stackSize, StockpileMarker.PadVisualCode, out reason);
+
+        // The visual code (2..258, the visible marker's MAX) is fixed for the process like the
+        // stack size; a saved dormant entry adopts the current code and the load activation
+        // rewrites intact markers of that good to it.
+        internal bool TryRegisterStockpile(CustomGoodId good, int stackSize, int visualCode, out string reason)
         {
             if (HasPreparedPublication) { reason = "An exchange is prepared."; return false; }
             if (!ValidGood(good)) { reason = "Invalid storage good."; return false; }
             if (stackSize < StockpileMarker.MinimumStackSize || stackSize > StockpileMarker.MaximumStackSize)
             { reason = "The stockpile stack size must be 1 to 1000 units per sector."; return false; }
+            if (!StockpileMarker.IsVisualCode(visualCode))
+            { reason = "The stockpile look must be a visual code of 2 to 258."; return false; }
             if (catalog.TryGetValue(good, out CatalogEntry prior))
             {
                 if (prior.Kind != StoragePool.Stockpile) { reason = "The storage pool for this good changed."; return false; }
                 if (prior.Active && prior.StackSize != stackSize) { reason = "The stockpile stack size for this good changed."; return false; }
-                catalog[good] = new CatalogEntry(StoragePool.Stockpile, true, stackSize); reason = string.Empty; return true;
+                if (prior.Active && prior.VisualCode != visualCode) { reason = "The stockpile look for this good changed."; return false; }
+                catalog[good] = new CatalogEntry(StoragePool.Stockpile, true, stackSize, visualCode); reason = string.Empty; return true;
             }
-            return TryAddCatalogGood(good, StoragePool.Stockpile, true, out reason, stackSize);
+            return TryAddCatalogGood(good, StoragePool.Stockpile, true, out reason, stackSize, visualCode);
         }
 
         internal bool TryGetStockpileStackSize(CustomGoodId good, out int stackSize)
@@ -59,6 +71,42 @@ namespace APIShared.Economy
             bool found = catalog.TryGetValue(good, out CatalogEntry entry) && entry.Kind == StoragePool.Stockpile;
             stackSize = found ? entry.StackSize : 0;
             return found;
+        }
+
+        // Current (or saved, for a dormant good) visual code; the pad for an unknown good.
+        internal int GetStockpileVisualCode(CustomGoodId good) =>
+            catalog.TryGetValue(good, out CatalogEntry entry) && entry.Kind == StoragePool.Stockpile &&
+            StockpileMarker.IsVisualCode(entry.VisualCode) ? entry.VisualCode : StockpileMarker.PadVisualCode;
+
+        // Committed quantity of this good in the exact sector (slot, GlobalId, owner); zero for
+        // an unclaimed sector or another good's claim. False only for an unregistered good.
+        internal bool TryGetStockpileQuantity(CustomGoodId good, StockpileProbe sector, out int quantity, out string reason)
+        {
+            quantity = 0;
+            if (!catalog.TryGetValue(good, out CatalogEntry entry) || entry.Kind != StoragePool.Stockpile)
+            { reason = "This stockpile good is not registered."; return false; }
+            if (TryGetStockpileClaim(sector.Slot, out StockpileClaim claim) && claim.Good.Equals(good) &&
+                claim.GlobalId == sector.GlobalId && claim.Player == sector.PlayerId)
+                quantity = claim.Quantity;
+            reason = string.Empty; return true;
+        }
+
+        // Retained-receipt check before maintenance (as ProbeExchangeReceipt for pooled rows):
+        // a sequence at or below the watermark is answered by the ledger alone. True when the
+        // ledger decided (AlreadyApplied, Conflict, ExpiredOperation); nothing is prepared.
+        internal bool ProbeStockpileReceipt(CustomGoodId good, long ownerSequence, StockpileProbe sector, int? playerId,
+            int quantityDelta, int goldDelta, out GoodsTransactionStatus status, out string reason)
+        {
+            status = GoodsTransactionStatus.InvalidRequest; reason = string.Empty;
+            if (ownerSequence <= 0 || ownerSequence > ledger.LastSequence(good.OwnerGuid)) return false;
+            PreparedStockpileChange unpublished;
+            status = playerId.HasValue
+                ? PrepareStockpilePlayerExchange(good, ownerSequence, playerId.Value, quantityDelta, goldDelta,
+                    Array.Empty<StockpileProbe>(), out unpublished, out reason)
+                : PrepareStockpileExchange(good, ownerSequence, sector, quantityDelta, goldDelta, out unpublished, out reason);
+            unpublished?.Dispose();
+            return status == GoodsTransactionStatus.AlreadyApplied || status == GoodsTransactionStatus.Conflict ||
+                status == GoodsTransactionStatus.ExpiredOperation;
         }
 
         // Lock-free hook read: the 4000-entry table is immutable after publication.
@@ -271,7 +319,10 @@ namespace APIShared.Economy
                 if (changed.ContainsKey(delta.Sector.Slot))
                     return Reject(GoodsTransactionStatus.InvalidRequest, "A sector appears more than once.", out reason);
                 changed.Add(delta.Sector.Slot, delta);
-                if (delta.Operation != StockpileMarkerOperation.None) writes.Add(StockpileMarkerWrite.For(delta.Sector, delta.Operation));
+                // A new claim carries its good's visible marker; a release clears every form.
+                if (delta.Operation == StockpileMarkerOperation.Apply)
+                    writes.Add(StockpileMarkerWrite.For(delta.Sector, delta.Operation, GetStockpileVisualCode(delta.Good)));
+                else if (delta.Operation != StockpileMarkerOperation.None) writes.Add(StockpileMarkerWrite.For(delta.Sector, delta.Operation));
                 if (delta.Operation == StockpileMarkerOperation.Apply)
                     claims.Add(new StockpileClaim(delta.Good, delta.Sector.Slot, delta.Sector.GlobalId, delta.Sector.PlayerId, delta.Next));
             }
@@ -471,6 +522,8 @@ namespace APIShared.Economy
 
         private static int Distance(StockpileProbe sector, int x, int y) =>
             Math.Max(Math.Abs(sector.TileX - x), Math.Abs(sector.TileY - y));
+
+        internal bool TryGetActiveStockpileStackSize(CustomGoodId good, out int stack) => TryGetActiveStockpileGood(good, out stack, out _);
 
         private bool TryGetActiveStockpileGood(CustomGoodId good, out int stack, out string reason)
         {
