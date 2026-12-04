@@ -267,6 +267,7 @@ namespace APIShared
             Group(PlayerControlInput, PlayerControlInputSpans()),
             Group(VisibleMapRender, VisibleMapRenderSpans()),
             Group(Pathfinding.TileRefreshNative.Site, Pathfinding.TileRefreshNative.Spans()),
+            Group(WorldMutations.TerrainCellEditNative.SiteGroup, WorldMutations.TerrainCellEditNative.Spans()),
             Group(Pathfinding.PclReachabilityNative.Site, Pathfinding.PclReachabilityNative.Spans()),
             Group(AllyTransferChatNative.Site, AllyTransferChatNative.Spans()),
             Group("Units.AiMilitary.Calls", Units.AiMilitary.Native.AiMilitaryNativeBindings.CallOnlySpans()),

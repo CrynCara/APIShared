@@ -143,6 +143,28 @@ or TLS dictionary is created per call. Generated typed delegates call their
 original directly. Active work scales with mutation invocations and interested
 observers, not the total number of units or map tiles.
 
+
+## Observing terrain cell edits
+
+[`TerrainCellEditBroker`](../src/World/TerrainCellEditBroker.cs) reports each cell that the native
+tile-type brush (`Paint`) or clear brush (`Clear`) actually wrote, after the brush's own rejection tests.
+The brush events of the Script Extender describe brush inputs instead; this broker reports the edited
+cells. The payload `TerrainCellEdit` carries `Kind`, `TileId`, `Y` and `X` (derived from the tile ID and
+`Y`, or -1 when unavailable).
+
+Register on the Unity thread. The first registration installs the shared native sites and must happen
+during LibraryLoaded, before the first mission starts. Registration returns false with a reason when the
+image is not the audited one, the window is closed, or another owner holds one of the spans. Registrations
+start disabled; enable them through the returned handle.
+
+Each registration supplies `beforeWrite`, `afterWrite` or both. `beforeWrite` runs before the native
+write of the cell and `afterWrite` after it, before the brush continues. Within a phase, observers run by
+ascending order, then ordinal owner and ID. Callbacks are synchronous on the native caller's thread and
+read-only: there is no veto, replay or mutation. An edit made from an observer is not observed again.
+Do not block, call Unity APIs or edit terrain from an observer.
+
+The broker owns only these two writes. Other native terrain sites, such as moat history writers, keep
+their existing owners.
 ## Offline verification and remaining game validation
 
 The production registry is source-linked into `Core.Tests.WorldMutationTests`:

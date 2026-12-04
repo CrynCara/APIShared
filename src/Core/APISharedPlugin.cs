@@ -210,6 +210,7 @@ namespace APIShared
                 // consumer's first registration inside the native inline patch window.
                 new NativeInitializationStep("line of sight", () => Sight.LineOfSightNative.Initialize(context, hash, RuntimeLogger)),
                 new NativeInitializationStep("sight-blocking buildings", () => Sight.SightBlockingBuildingsNative.Initialize(context, hash, RuntimeLogger)),
+                new NativeInitializationStep("terrain cell edits", () => WorldMutations.TerrainCellEditNative.Initialize(context, hash, RuntimeLogger)),
                 new NativeInitializationStep("worker production admission", () => Economy.WorkerProductionRuntime.Initialize(RuntimeLogger)),
                 new NativeInitializationStep("multiplayer simulation capability agreement", () => Multiplayer.SimulationAgreement.Initialize(RuntimeLogger)),
                 new NativeInitializationStep("multiplayer packet route agreement", () =>
