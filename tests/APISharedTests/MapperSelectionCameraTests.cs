@@ -156,5 +156,105 @@ namespace APISharedTests
             Assert.AreEqual(0L, GC.GetAllocatedBytesForCurrentThread() - before);
             Assert.AreEqual(1100, f.Calls); Assert.AreEqual(0, f.Demand);
         }
+
+        [TestMethod]
+        public void SharedMapperLifecycleWorksWithoutACameraPolicyOrAnActiveMission()
+        {
+            var f = new Fixture { Main = false, Session = 0, World = 0 };
+            int installs = 0, starts = 0, completions = 0, selected = 0, answer = 0;
+            var lifecycle = new MapperStartBroker(() => installs++);
+            Assert.IsTrue(lifecycle.TryRegister("sdk", "start", _ => starts++, (mapper, result) => {
+                completions++; selected = mapper; answer = result;
+            }, false, out var registration, out var reason), reason);
+            Assert.AreEqual(80, lifecycle.Invoke(80, f.Original));
+            Assert.AreEqual(0, starts);
+            Assert.AreEqual(0, completions);
+            registration.SetEnabled(true);
+            Assert.AreEqual(-1, lifecycle.Invoke(81, _ => -1));
+            Assert.AreEqual(1, installs);
+            Assert.AreEqual(1, starts);
+            Assert.AreEqual(1, completions);
+            Assert.AreEqual(81, selected);
+            Assert.AreEqual(-1, answer);
+        }
+
+        [TestMethod]
+        public void SharedMapperLifecycleCompletesAfterTheCameraScopeAndPreservesTheExactOriginal()
+        {
+            var f = new Fixture(); var sequence = new List<string>();
+            int demandInside = 0, demandAtEnd = -1, originalMapper = 0, completedResult = 0;
+            var lifecycle = new MapperStartBroker(() => { });
+            f.Register("camera", "pre", e => { sequence.Add("camera-pre"); e.SuppressCamera = true; },
+                e => sequence.Add("camera-post"));
+            lifecycle.AttachCamera(f.Broker);
+            Assert.IsTrue(lifecycle.TryRegister("sdk", "lifecycle", _ => sequence.Add("mapper-pre"), (_, result) => {
+                completedResult = result; demandAtEnd = f.Demand; sequence.Add("mapper-post");
+            }, true, out _, out var reason), reason);
+            int result = lifecycle.Invoke(83, mapper => {
+                originalMapper = mapper; demandInside = f.Demand; sequence.Add("original"); return 12;
+            });
+            Assert.AreEqual(83, originalMapper);
+            Assert.AreEqual(12, result);
+            Assert.AreEqual(12, completedResult);
+            Assert.AreEqual(1, demandInside);
+            Assert.AreEqual(0, demandAtEnd);
+            CollectionAssert.AreEqual(new[] { "mapper-pre", "camera-pre", "original", "camera-post", "mapper-post" }, sequence);
+        }
+
+        [TestMethod]
+        public void ThrowingOriginalStillRestoresCameraAndDoesNotPublishMapperCompletion()
+        {
+            var f = new Fixture();
+            var failure = new InvalidOperationException("mapper original");
+            Exception cameraFailure = null;
+            int finished = 0, originalCalls = 0;
+            var lifecycle = new MapperStartBroker(() => { });
+            f.Register("camera", "pre", e => e.SuppressCamera = true, e => cameraFailure = e.Exception);
+            lifecycle.AttachCamera(f.Broker);
+            Assert.IsTrue(lifecycle.TryRegister("sdk", "lifecycle", _ => throw new Exception("mapper observer"),
+                (_, _) => finished++, true, out _, out var reason), reason);
+            var observed = Assert.ThrowsExactly<InvalidOperationException>(() => lifecycle.Invoke(81, _ => {
+                originalCalls++; throw failure;
+            }));
+            Assert.AreSame(failure, observed);
+            Assert.AreSame(failure, cameraFailure);
+            Assert.AreEqual(0, f.Demand);
+            Assert.AreEqual(0, finished);
+            Assert.AreEqual(1, originalCalls);
+        }
+
+        [TestMethod]
+        public void SharedMapperLifecycleSnapshotsActivationAndDoesNotRecurseFromItsOwnCallbacks()
+        {
+            var f = new Fixture(); var sequence = new List<int>();
+            var lifecycle = new MapperStartBroker(() => { });
+            PresentationRegistration registration = null;
+            Assert.IsTrue(lifecycle.TryRegister("sdk", "lifecycle", mapper => {
+                sequence.Add(mapper);
+                if (mapper != 85) return;
+                lifecycle.Invoke(91, f.Original);
+                registration.SetEnabled(false);
+            }, (mapper, _) => sequence.Add(-mapper), true, out registration, out var reason), reason);
+            lifecycle.Invoke(85, f.Original);
+            lifecycle.Invoke(86, f.Original);
+            Assert.AreEqual(3, f.Calls);
+            CollectionAssert.AreEqual(new[] { 85, -85 }, sequence);
+        }
+
+        [TestMethod]
+        public void SharedMapperLifecycleDormantPathDoesNotAllocate()
+        {
+            var f = new Fixture();
+            var lifecycle = new MapperStartBroker(() => { });
+            lifecycle.AttachCamera(f.Broker);
+            Assert.IsTrue(lifecycle.TryRegister("sdk", "disabled", _ => { }, null, false,
+                out _, out var reason), reason);
+            Func<int, int> original = f.Original;
+            for (int i = 0; i < 100; i++) lifecycle.Invoke(81, original);
+            long before = GC.GetAllocatedBytesForCurrentThread();
+            for (int i = 0; i < 1000; i++) lifecycle.Invoke(81, original);
+            Assert.AreEqual(0L, GC.GetAllocatedBytesForCurrentThread() - before);
+            Assert.AreEqual(1100, f.Calls);
+        }
     }
 }
