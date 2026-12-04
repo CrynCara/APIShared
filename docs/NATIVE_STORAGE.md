@@ -705,21 +705,25 @@ a captured sector's intact marker is released. At world activation an intact
 claim binds, a pristine empty sector gets its marker again, other changes are
 losses and markers without a saved claim (orphans) are released.
 
-**Saves.** Stockpile data is an optional section of the one NativeStorage record,
-not a new record or schema version. The stores entry keeps schema 1 (no cargo) or 2
-(cargo), record version 1/1 or 2/2; stockpile catalog entries carry their stack size
-and look inline, and a tagged claim section follows the schema body exactly when the
-catalog holds a stockpile good. Worlds without one stay byte-identical. A protected
-(version 3) record stays TooNew for an unenrolled runtime, and the protected cohort
-refuses stockpile data. A development build that predates the stockpile section
-cannot validate a record that carries it: that load fails preparation and the
-original bytes are written back unchanged, so the whole NativeStorage record of that
-world, including other mods' pooled goods, is unavailable until a current build
-loads it. Loaded without
-APIShared, claimed sectors show their look but stay unusable for native goods
-until the stockpile is demolished; if that session saves, the next load with
-APIShared releases the orphan markers and the custom quantities are lost. Loaded
-with APIShared but without the registering mod, the claims stay dormant.
+**Saves.** Stockpile data is an optional section of the one NativeStorage record and
+its stores schema; it adds no schema version. Stockpile catalog entries carry their
+stack size and look inline (including a fill look), and a tagged claim section
+(`STK1`) follows the schema body exactly when the catalog holds a stockpile good.
+Because an older reader cannot read that section, such a record declares **record
+version 4 with minimum reader 4**: an older build (ordinary reader 2, or the protected
+reader 3) reports `TooNew`, stays passive and writes the original bytes back unchanged.
+Worlds without a stockpile good keep their byte-identical 1/1 or 2/2 record. A record
+that carries the section under a lower version or reader floor is refused (blocked,
+bytes kept). The ordinary reader reads versions 1 to 4 but keeps a protected (version
+3) record `TooNew`/passive as before, and the protected cohort refuses stockpile data.
+
+**Vanilla and missing mods** (measured in game, SE 2.14.1). Loaded with APIShared but
+without the registering mod, the claims stay dormant with their quantities, and the
+sectors stay closed to native goods. Loaded in vanilla (without APIShared), the marker
+does not block every native intake path: the finders respect AGG, but vanilla's
+start-goods delivery filled both marked sectors with wood within the first minute.
+If such a session is saved, the next load with APIShared releases the orphan markers
+and **the custom quantities are lost**; the sectors are ordinary native sectors again.
 
 **Single player and editor only.** The record is not part of
 `MultiplayerResyncData`, so a resynced peer could not restore claims. Registration
