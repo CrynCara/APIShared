@@ -10,14 +10,25 @@ namespace APIShared.Pathfinding
         /// <summary>All queries. Replacements must obey the engine's native result semantics for the caller.</summary>
         AllQueries,
         /// <summary>Verified boolean branches in the native input dispatcher. Only 0 or 1 may be returned.</summary>
-        DispatcherBoolean
+        DispatcherBoolean,
+        /// <summary>Opt-in: verified boolean branches in functions that only the native input dispatcher calls.
+        /// Disjoint from <see cref="DispatcherBoolean"/>; register once per scope to cover both.
+        /// Only 0 or 1 may be returned.</summary>
+        /// <remarks>Each admitted call site has a CALL and result-consumer witness that is rechecked on
+        /// attributed queries, and an audited invocation context: in the reference image the enclosing
+        /// function has no caller other than the dispatcher. The broker does not inspect the stack, so a
+        /// hook on that function which runs its original inside those invocations keeps the provenance.
+        /// A managed call of the enclosing function from elsewhere would also reach the site.
+        /// The consumer must still establish its own conditions, as for DispatcherBoolean.</remarks>
+        DispatcherCalleeBoolean
     }
 
     /// <summary>One completed native path-component query. The manager address is borrowed for the synchronous call.</summary>
     public readonly struct PclReachabilityResult
     {
         internal PclReachabilityResult(IntPtr manager, int player, int firstComponent, int secondComponent,
-            int mode, int returnRva, bool dispatcherBoolean, int originalResult, int currentResult)
+            int mode, int returnRva, bool dispatcherBoolean, bool dispatcherCalleeBoolean, int originalResult,
+            int currentResult)
         {
             Manager = manager;
             Player = player;
@@ -26,6 +37,7 @@ namespace APIShared.Pathfinding
             Mode = mode;
             NativeReturnRva = returnRva;
             IsDispatcherBoolean = dispatcherBoolean;
+            IsDispatcherCalleeBoolean = dispatcherCalleeBoolean;
             OriginalResult = originalResult;
             CurrentResult = currentResult;
         }
@@ -44,6 +56,9 @@ namespace APIShared.Pathfinding
         public int NativeReturnRva { get; }
         /// <summary>The query belongs to an audited boolean input-dispatcher call, directly or through the published effective gate cursor adapter.</summary>
         public bool IsDispatcherBoolean { get; }
+        /// <summary>The query belongs to an audited boolean call in a function only the input dispatcher calls.
+        /// Never true together with <see cref="IsDispatcherBoolean"/>.</summary>
+        public bool IsDispatcherCalleeBoolean { get; }
         /// <summary>The original query's result, independent of transformations.</summary>
         public int OriginalResult { get; }
         /// <summary>The result after preceding transforms, or the final broker result in an observer.</summary>
@@ -92,7 +107,8 @@ namespace APIShared.Pathfinding
             => Registry.TryObserve(ownerGuid, registrationId, order, scope, observer, out registration, out reason);
 
         /// <summary>Whether a different owner has ever registered an all-queries transform. Includes disabled or
-        /// disposed transforms so callers can conservatively retire proofs that depend on exclusive control.</summary>
+        /// disposed transforms so callers can conservatively retire proofs that depend on exclusive control.
+        /// Observers and the two boolean scopes do not count.</summary>
         public static bool HasRegisteredForeignUnrestrictedTransform(string ownerGuid) =>
             Registry.HasRegisteredForeignUnrestrictedTransform(ownerGuid);
 
@@ -177,7 +193,8 @@ namespace APIShared.Pathfinding
         {
             registration = null;
             if (string.IsNullOrWhiteSpace(owner) || string.IsNullOrWhiteSpace(id) || (transform == null && observer == null) ||
-                (scope != PclReachabilityScope.AllQueries && scope != PclReachabilityScope.DispatcherBoolean))
+                (scope != PclReachabilityScope.AllQueries && scope != PclReachabilityScope.DispatcherBoolean &&
+                 scope != PclReachabilityScope.DispatcherCalleeBoolean))
             {
                 reason = "Owner GUID, registration ID, callback and a recognized scope are required.";
                 return false;
@@ -212,6 +229,8 @@ namespace APIShared.Pathfinding
             bool dispatcherBoolean = publishedGateCursor
                 ? verifyGateContinuation?.Invoke() == true
                 : PclReachabilityNative.IsDispatcherBoolean(returnRva);
+            // The published gate cursor forwards only its own dispatcher query, never a callee query.
+            bool calleeBoolean = !publishedGateCursor && PclReachabilityNative.IsDispatcherCalleeBoolean(returnRva);
             int result = originalResult;
             notifying = true;
             try
@@ -220,18 +239,18 @@ namespace APIShared.Pathfinding
                 for (int i = 0; i < snapshot.Length; i++)
                 {
                     PclReachabilityRegistration registration = snapshot[i];
-                    bool restricted = registration.Scope == PclReachabilityScope.DispatcherBoolean;
-                    if (restricted && !dispatcherBoolean) continue;
+                    if (!Admits(registration.Scope, dispatcherBoolean, calleeBoolean)) continue;
                     if (registration.Observer != null)
                     {
                         if (firstObserver < 0) firstObserver = i;
                         continue;
                     }
+                    bool restricted = registration.Scope != PclReachabilityScope.AllQueries;
                     int? next;
                     try
                     {
                         var query = new PclReachabilityResult(manager, player, first, second, mode, returnRva,
-                            dispatcherBoolean, originalResult, result);
+                            dispatcherBoolean, calleeBoolean, originalResult, result);
                         next = registration.Transform(in query);
                     }
                     catch (Exception error)
@@ -248,7 +267,7 @@ namespace APIShared.Pathfinding
                 if (firstObserver >= 0)
                 {
                     var query = new PclReachabilityResult(manager, player, first, second, mode, returnRva,
-                        dispatcherBoolean, originalResult, result);
+                        dispatcherBoolean, calleeBoolean, originalResult, result);
                     NotifyObservers(snapshot, firstObserver, in query);
                 }
             }
@@ -256,13 +275,27 @@ namespace APIShared.Pathfinding
             return result;
         }
 
+        // The boolean scopes are disjoint: a dispatcher return site is never also a callee site.
+        private static bool Admits(PclReachabilityScope scope, bool dispatcherBoolean, bool calleeBoolean)
+        {
+            switch (scope)
+            {
+                case PclReachabilityScope.DispatcherBoolean:
+                    return dispatcherBoolean;
+                case PclReachabilityScope.DispatcherCalleeBoolean:
+                    return calleeBoolean;
+                default:
+                    return true;
+            }
+        }
+
         private void NotifyObservers(PclReachabilityRegistration[] snapshot, int start, in PclReachabilityResult query)
         {
             for (int i = start; i < snapshot.Length; i++)
             {
                 PclReachabilityRegistration registration = snapshot[i];
-                if (registration.Observer == null || (!query.IsDispatcherBoolean &&
-                    registration.Scope == PclReachabilityScope.DispatcherBoolean)) continue;
+                if (registration.Observer == null ||
+                    !Admits(registration.Scope, query.IsDispatcherBoolean, query.IsDispatcherCalleeBoolean)) continue;
                 try { registration.Observer(in query); }
                 catch (Exception error) { RecordFailure(registration, error); }
             }

@@ -3124,6 +3124,7 @@ APIShared.Pathfinding.PclReachabilityRegistration | public void SetEnabled(bool 
 APIShared.Pathfinding.PclReachabilityResult | public struct APIShared.Pathfinding.PclReachabilityResult
 APIShared.Pathfinding.PclReachabilityResult | public System.IntPtr Manager { get; }
 APIShared.Pathfinding.PclReachabilityResult | public bool IsDispatcherBoolean { get; }
+APIShared.Pathfinding.PclReachabilityResult | public bool IsDispatcherCalleeBoolean { get; }
 APIShared.Pathfinding.PclReachabilityResult | public int CurrentResult { get; }
 APIShared.Pathfinding.PclReachabilityResult | public int FirstComponent { get; }
 APIShared.Pathfinding.PclReachabilityResult | public int Mode { get; }
@@ -3134,6 +3135,7 @@ APIShared.Pathfinding.PclReachabilityResult | public int SecondComponent { get; 
 APIShared.Pathfinding.PclReachabilityScope | public enum APIShared.Pathfinding.PclReachabilityScope : int
 APIShared.Pathfinding.PclReachabilityScope | AllQueries = 0
 APIShared.Pathfinding.PclReachabilityScope | DispatcherBoolean = 1
+APIShared.Pathfinding.PclReachabilityScope | DispatcherCalleeBoolean = 2
 APIShared.Pathfinding.PclReachabilityTransform | public delegate int? APIShared.Pathfinding.PclReachabilityTransform(in APIShared.Pathfinding.PclReachabilityResult query)
 APIShared.Pathfinding.RouteEngineFeatures | public enum APIShared.Pathfinding.RouteEngineFeatures : int
 APIShared.Pathfinding.RouteEngineFeatures | None = 0

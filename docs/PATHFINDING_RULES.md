@@ -88,7 +88,7 @@ an adapter's own cursor policy. A query reentered from an observer runs Vanilla.
 `HasRegisteredForeignUnrestrictedTransform` is a process-lifetime check for
 consumers whose cache proof assumes exclusive control of ordinary queries. A
 foreign all-queries transform counts from its first registration, even when
-disabled or disposed. Observers and dispatcher-only transforms do not count.
+disabled or disposed. Observers and transforms in the two boolean scopes do not count.
 
 The native result can be a path-component ID. Use DispatcherBoolean for policies
 that return only zero or one. This scope admits only eight audited direct boolean
@@ -98,6 +98,17 @@ match the audit. It also admits the same cursor branch when APIShared's publishe
 the query and verifies the live continuation. The consumer must establish its own
 conditions, such as the current selected units. Ordinary managed queries have no
 dispatcher provenance. Keep any existing cursor decision after the effective result.
+
+DispatcherCalleeBoolean is a separate opt-in scope for boolean calls made by
+functions that only the input dispatcher calls. It never includes the eight
+DispatcherBoolean calls; register once in each scope to cover both. Each site is
+admitted only after its CALL, its result consumer and its invocation context are
+audited, and the broker rechecks the CALL and consumer bytes like the dispatcher
+calls. The first site is the acknowledgment check of the direct cursor move
+stager. `IsDispatcherCalleeBoolean` marks these queries. The broker does not
+inspect the stack: a hook on the enclosing function that runs its original keeps
+the provenance, and a managed call of that function from elsewhere reaches the
+same site. Establish your own conditions as for DispatcherBoolean.
 
 Only apply an AllQueries transform when you understand the caller's result
 domain. An effective result can depend on selection, invocation context and
