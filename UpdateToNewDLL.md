@@ -195,7 +195,9 @@ capacity on every intake path. Like the finder, the tick reports the Granary as
 full (`Int32.MaxValue`) when custom occupancy is unknown. That covers an unavailable
 protected read, a callback fault (logged once) and a ledger refusal. The JGE then
 skips the transfer and the food stays in the owner's queue for a later tick, so a
-failed read can delay intake but never exceed the combined limit.
+failed read can delay intake but never exceed the combined limit. Once the tick stub
+observes demand, a failed current-world recheck also defers the transfer. The
+zero-demand path continues with the native aggregate.
 A Ghidra flow-reference scan of the whole function found no branch into any
 aperture interior; the four JGE targets lie outside the apertures.
 

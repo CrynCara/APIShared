@@ -19,7 +19,7 @@ namespace APISharedTests
     {
         private const int NativeAggregate = 249, FilteredAggregate = 250, CandidateSlot = 137;
         private const ulong NativeReturnBits = 0xA55AA55A000000F9UL;
-        private const ulong CallbackReturnBits = 0xDEADBEEF000000FAUL;
+        private const ulong CallbackReturnHighBits = 0xDEADBEEF00000000UL;
         private const ulong ArithmeticFlags = 0x8D5;
         private const ulong GuardValue = 0x7162534455667788UL;
         private const ulong SimdSeed = 0x61728394A5B6C7D8UL;
@@ -87,6 +87,10 @@ namespace APISharedTests
         public void GranaryTickActualStubsFilterTheCurrentGranaryAndPreserveTheirDormantResult()
         {
             RequireWindowsX64();
+            int unavailable = NativeStorageNativeRuntime.FilteredAggregate(NativeAggregate,
+                NativeStorageNativeRuntime.AggregateRead.Unavailable, 0);
+            int verifiedEmpty = NativeStorageNativeRuntime.FilteredAggregate(NativeAggregate,
+                NativeStorageNativeRuntime.AggregateRead.Occupied, 0);
             for (int site = 0; site < NativeStorageNativeDefinition.GranaryTickApertureRvas.Length; site++)
             {
                 using (var fixture = new Fixture(false, site))
@@ -105,6 +109,18 @@ namespace APISharedTests
                     Assert.AreEqual(CandidateSlot, fixture.Int32(CallbackSlot));
                     Assert.AreEqual(NativeAggregate, fixture.Int32(CallbackAggregate));
                     Assert.AreEqual(8UL, fixture.UInt64(CallbackRsp) & 15UL, "Callback entry must follow the Windows x64 stack ABI.");
+                }
+                using (var fixture = new Fixture(true, site, unavailable))
+                {
+                    Assert.AreEqual(int.MaxValue, fixture.Run());
+                    CheckCommon(fixture, int.MaxValue, 0x04UL, true);
+                    Assert.AreEqual(1, fixture.Int32(CallbackCalls));
+                }
+                using (var fixture = new Fixture(true, site, verifiedEmpty))
+                {
+                    Assert.AreEqual(NativeAggregate, fixture.Run());
+                    CheckCommon(fixture, NativeAggregate, 0x95UL, false);
+                    Assert.AreEqual(1, fixture.Int32(CallbackCalls));
                 }
             }
         }
@@ -162,7 +178,7 @@ namespace APISharedTests
             internal ulong ExpectedRbx => Tick ? TickRbx : (ulong)CandidateSlot;
 
             // site -1 is the finder aperture; 0..3 are GranaryTickApertureRvas.
-            internal Fixture(bool active, int site = -1)
+            internal Fixture(bool active, int site = -1, int callbackAggregate = FilteredAggregate)
             {
                 this.site = site;
                 memory = VirtualAlloc(IntPtr.Zero, (UIntPtr)AllocationBytes, 0x3000, 0x40);
@@ -176,7 +192,7 @@ namespace APISharedTests
                     Write(NativeStorageNativeDefinition.GranaryRecomputeRva, Recompute(), 0x400);
                     Write(Tick ? NativeStorageNativeDefinition.GranaryTickApertureRvas[site] + NativeStorageNativeDefinition.GranaryTickApertureLength
                         : NativeStorageNativeDefinition.GranaryFinderContinuationRva, Continuation(), 0x400);
-                    Write(CallbackRva, Filter(), 0x1000);
+                    Write(CallbackRva, Filter(callbackAggregate), 0x1000);
                     Write(EntryRva, Entry(), 0x1000);
                     byte[] stub = Tick
                         ? NativeStorageAssembly.ExpectedTickStub(Image, site, Image + StubRva, Image + DemandRva, Image + CallbackRva)
@@ -241,7 +257,7 @@ namespace APISharedTests
                 return a;
             }
 
-            private Assembler Filter()
+            private Assembler Filter(int callbackAggregate)
             {
                 var a = new Assembler(64);
                 a.mov(rax, Image + ReceiptRva);
@@ -254,7 +270,7 @@ namespace APISharedTests
                 // Leave all nonvolatiles and RSP untouched so failures isolate the emitter.
                 for (int index = 0; index < Simd.Length; index++) a.pxor(Simd[index], Simd[index]);
                 for (int index = 0; index < Volatiles.Length; index++) a.mov(Volatiles[index], ~VolatileSeeds[index]);
-                a.mov(rax, CallbackReturnBits); a.ret();
+                a.mov(rax, CallbackReturnHighBits | (uint)callbackAggregate); a.ret();
                 return a;
             }
 

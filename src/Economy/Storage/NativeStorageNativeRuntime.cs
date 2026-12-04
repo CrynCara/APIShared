@@ -506,11 +506,14 @@ namespace APIShared.Economy
             private int FilterGranaryAggregate(IntPtr manager, int slot, int aggregate) =>
                 !Active ? aggregate : ReadAggregate(manager, slot, aggregate, false);
             private int FilterGranaryTickAggregate(IntPtr manager, int slot, int aggregate) =>
-                !Active ? aggregate : ReadAggregate(manager, slot, aggregate, true);
+                ReadAggregate(manager, slot, aggregate, true);
             private int ReadAggregate(IntPtr manager, int slot, int aggregate, bool tickSite)
             {
                 try
                 {
+                    // The native tick stub has already observed demand. If that world can
+                    // no longer be verified, defer queue intake until a later tick.
+                    if (tickSite && !Active) return int.MaxValue;
                     if (!TryReadCore(manager, slot, out NativeStorageProbe probe, out bool unsupported))
                     {
                         if (unsupported) return FilteredAggregate(aggregate, AggregateRead.Unsupported, 0);

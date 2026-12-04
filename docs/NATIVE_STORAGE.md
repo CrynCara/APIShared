@@ -734,7 +734,9 @@ buys. Custom goods consume capacity on every intake path. If their occupancy can
 be read, for example without a protected world read, after a callback fault (logged
 once by the tick) or on a ledger refusal, the Granary counts as full. The finder then
 skips that candidate, and the tick leaves the food queued for a later tick. A failed
-read can delay intake but never exceeds the combined limit. The tick's live validation
+read can delay intake but never exceeds the combined limit. After the tick observes
+active demand, a failed current-world recheck also leaves the food queued. The
+zero-demand path uses the native count directly. The tick's live validation
 covers only its food-transfer section. A foreign patch there, or a different
 `B23F0` load image, leaves the whole native cohort unavailable, including Armory
 admission and the finder. The tick's separate 230 check, which gates an AI

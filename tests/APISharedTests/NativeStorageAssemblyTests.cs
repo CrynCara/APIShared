@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
+using System.Reflection;
 using System.Security.Cryptography;
 using APIShared.Compatibility;
 using APIShared.Economy;
@@ -103,6 +104,18 @@ namespace APISharedTests
             Assert.AreEqual(int.MaxValue, NativeStorageNativeRuntime.FilteredAggregate(int.MaxValue - 1, NativeStorageNativeRuntime.AggregateRead.Occupied, 5));
             Assert.AreEqual(int.MaxValue, NativeStorageNativeRuntime.FilteredAggregate(-1, NativeStorageNativeRuntime.AggregateRead.Occupied, 5));
             Assert.AreEqual(int.MaxValue, NativeStorageNativeRuntime.FilteredAggregate(120, NativeStorageNativeRuntime.AggregateRead.Occupied, -1));
+        }
+
+        [TestMethod]
+        public void EnteredGranaryTickCallbackRefusesWhenDemandCanNoLongerBeConfirmed()
+        {
+            // Enter the real managed callback with an unready owner to exercise the
+            // recheck after the native stub has already seen nonzero demand.
+            const BindingFlags instance = BindingFlags.Instance | BindingFlags.NonPublic;
+            Type type = typeof(NativeStorageNativeRuntime).GetNestedType("Candidate", BindingFlags.NonPublic);
+            object candidate = Activator.CreateInstance(type, instance, null, new object[] { null, null }, null);
+            MethodInfo callback = type.GetMethod("FilterGranaryTickAggregate", instance);
+            Assert.AreEqual(int.MaxValue, (int)callback.Invoke(candidate, new object[] { IntPtr.Zero, 137, 249 }));
         }
 
         // The Granary tick B23F0 moves incoming food only while the C05B0 aggregate is below
