@@ -417,7 +417,7 @@ namespace Core.Tests
             Assert.IsTrue(state.ReconcileStockpile(slot => Marked(slot, reserved: 0), out var candidate, out var writes, out string reason), reason);
             Assert.AreSame(state, candidate);
             AssertWrite(writes.Single(), 4, StockpileMarkerOperation.Reservation);
-            Assert.IsFalse(writes[0].WritesAggregateAndMax);
+            Assert.IsFalse(writes[0].WritesAggregate || writes[0].WritesMax);
             Assert.AreEqual(sequence, state.GetLastSequence(Owner));
             Assert.AreEqual(9, Quantity(state, 4));
         }
@@ -801,6 +801,33 @@ namespace Core.Tests
             Assert.AreSame(empty, plan.Candidate);
             Assert.IsFalse(NativeStorageState.TryPlanStockpileActivation(StockpileLoadKind.Absent, LoadedWorld(out _), World(), out _, out _),
                 "An absent record cannot come with saved claims.");
+        }
+
+        // Visible form (plan 16): RES 0 and MAX = visual code. The tick must not "repair" it back to
+        // the hidden form, and an orphaned visible marker is released like a hidden one.
+        private static StockpileProbe Visible(int slot, int code, int player = 1) =>
+            StockpileProbe.FromCounters(slot, (uint)(slot * 10), player, Counters(), 1, code, 0, 0);
+
+        [TestMethod]
+        public void TickAcceptsAVisibleMarkerWithoutWrites()
+        {
+            var state = new NativeStorageState();
+            var wax = Register(state);
+            Apply(state, wax, 1, Empty(4), 9);
+            Assert.IsTrue(state.ReconcileStockpile(slot => Visible(slot, 159), out var candidate, out var writes, out string reason), reason);
+            Assert.AreSame(state, candidate);
+            Assert.AreEqual(0, writes.Length);
+            Assert.AreEqual(9, Quantity(state, 4));
+        }
+
+        [TestMethod]
+        public void LoadReleasesOrphanVisibleMarkers()
+        {
+            var empty = new NativeStorageState();
+            Register(empty);
+            var plan = Plan(StockpileLoadKind.Absent, empty, World(Visible(12, 159), Visible(13, StockpileMarker.PadVisualCode)));
+            CollectionAssert.AreEqual(new[] { 12, 13 }, plan.Writes.Select(write => write.Slot).ToArray());
+            Assert.IsTrue(plan.Writes.All(write => write.Operation == StockpileMarkerOperation.Release));
         }
 
         [TestMethod]

@@ -25,6 +25,7 @@
     <Compile Include="../../src/Economy/Storage/NativeStorageStockpile.cs" Link="Production/NativeStorageStockpile.cs" />
     <Compile Include="../../src/Economy/Storage/NativeStorageState.Stockpile.cs" Link="Production/NativeStorageState.Stockpile.cs" />
     <Compile Include="../../src/Economy/Storage/NativeStorageState.StockpileReconcile.cs" Link="Production/NativeStorageState.StockpileReconcile.cs" />
+    <Compile Include="../../src/Economy/Storage/NativeStockpileSectorMemory.cs" Link="Production/NativeStockpileSectorMemory.cs" />
   </ItemGroup>
   <ItemGroup>
     <Compile Include="../../src/Modifiers/*.cs" Link="Production/Modifiers/%(Filename)%(Extension)" />
