@@ -61,7 +61,11 @@ namespace APISharedTests
                 (0x16346B, 20, APIShared.Wildlife.CorpseLifetimeNative.SiteGroup),
                 (0xD2AB4, 17, APIShared.Wildlife.ChickenPopulationRuntime.SiteGroup),
                 (0xFFC70, 14, APIShared.Buildings.BuildMenuAvailabilityRuntime.SiteGroup),
-                (0x6BA0C, 17, APIShared.Sight.SightBlockingBuildingsNative.SiteGroup)
+                (0x6BA0C, 17, APIShared.Sight.SightBlockingBuildingsNative.SiteGroup),
+                (0xB24B2, 19, APIShared.Economy.NativeStorageNativeRuntime.SiteName),
+                (0xB2534, 19, APIShared.Economy.NativeStorageNativeRuntime.SiteName),
+                (0xB25BB, 19, APIShared.Economy.NativeStorageNativeRuntime.SiteName),
+                (0xB2642, 19, APIShared.Economy.NativeStorageNativeRuntime.SiteName)
             };
             foreach (var expected in expectedWriters)
             {

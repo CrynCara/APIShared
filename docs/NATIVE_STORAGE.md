@@ -736,8 +736,21 @@ policy or native hook.
 
 The [native owner](../src/Economy/Storage/NativeStorageNativeRuntime.cs) coordinates
 Armory admission/free count, Granary free count, the existing Granary finder
-comparison and the Script Extender's managed add-goods Original call. The Extender
-retains its native entry and Pre/Post order. No second B6100 native detour is
+comparison, the four incoming-food comparisons of the native Granary tick and the
+Script Extender's managed add-goods Original call. Queued incoming food therefore
+stops at the same native-plus-virtual 250 limit as worker deliveries and market
+buys. Custom goods consume capacity on every intake path. If their occupancy cannot
+be read, for example without a protected world read, after a callback fault (logged
+once by the tick) or on a ledger refusal, the Granary counts as full. The finder then
+skips that candidate, and the tick leaves the food queued for a later tick. A failed
+read can delay intake but never exceeds the combined limit. After the tick observes
+active demand, a failed current-world recheck also leaves the food queued. The
+zero-demand path uses the native count directly. The tick's live validation
+covers only its food-transfer section. A foreign patch there, or a different
+`B23F0` load image, leaves the whole native cohort unavailable, including Armory
+admission and the finder. The tick's separate 230 check, which gates an AI
+build-step item, still counts only native goods. The Extender retains its native
+entry and Pre/Post order. No second B6100 native detour is
 installed. The Granary finder still performs its original aggregate recomputation
 and reachability search. See [the native update contract](../UpdateToNewDLL.md#native-pooled-storage).
 

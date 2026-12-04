@@ -81,6 +81,33 @@ namespace APIShared.Economy
         internal static readonly byte[] GranaryFinderContinuationBytes =
             new byte[] { 0x7D, 0x11, 0x45, 0x33, 0xC0, 0x8B, 0xD3, 0x48, 0x8B, 0xCE, 0xE8, 0xBD, 0x95, 0x00, 0x00, 0x85, 0xC0 };
 
+        // B23F0 is the Granary building tick (vtable type 0x13). Every fourth tick it moves
+        // one unit per food type from the owner's incoming-food queue into this Granary when
+        // the native C05B0 aggregate is below 250. Each of the four food blocks has its own
+        // 19-byte aperture: MOV EDX,ESI and LEA RCX,[manager] (site 0 has LEA first), CALL
+        // C05B0, CMP EAX,250, followed by the unchanged JGE that skips the transfer. ESI is
+        // the current building slot; RCX is the RIP-relative building manager. The stub uses
+        // the finder's adjustment: one native call, custom occupancy added only to EAX.
+        // The full flow-reference scan of [B23F0,B2B2E) found no branch into any aperture
+        // interior. The whole function is hashed only on the load snapshot (identity); live
+        // validation covers the food-transfer section [B24AB,B26B7): the slot loads into ESI,
+        // the four blocks, their JGE continuations and targets. The later CMP EAX,230 at
+        // B26DE clears per-owner record +0x2AD8, read only by the AI build-step functions
+        // 51790/52270 as a gate for build item 0x50; it moves no goods and stays native.
+        internal const int GranaryTickRva = 0xB23F0, GranaryTickLength = 1854;
+        internal const int GranaryTickObservedRva = 0xB24AB, GranaryTickObservedEnd = 0xB26B7;
+        internal const string GranaryTickSha256 = "470AC40D86BD0AB55BF9ED10C7A484E119CC482BBF5FA32E1AF667632EBBD6C5";
+        internal const int BuildingManagerRva = 0x64CCBB0, GranaryTickApertureLength = 19;
+        internal static readonly int[] GranaryTickApertureRvas = { 0xB24B2, 0xB2534, 0xB25BB, 0xB2642 };
+        internal static readonly byte[][] GranaryTickApertureBytes = {
+            Convert.FromBase64String("SI0N96ZBBovW6PDgAAA9+gAAAA=="),
+            Convert.FromBase64String("i9ZIjQ1zpkEG6G7gAAA9+gAAAA=="),
+            Convert.FromBase64String("i9ZIjQ3spUEG6OffAAA9+gAAAA=="),
+            Convert.FromBase64String("i9ZIjQ1lpUEG6GDfAAA9+gAAAA==") };
+        // The short JGE at each continuation; its target is outside every aperture.
+        internal static readonly byte[][] GranaryTickContinuationBytes = {
+            new byte[] { 0x7D, 0x59 }, new byte[] { 0x7D, 0x5E }, new byte[] { 0x7D, 0x5E }, new byte[] { 0x7D, 0x5B } };
+
         // B6100 is already Script-Extender-owned. Coordinate its managed Original
         // invocation with final Pre args/opaque Int64; do not add a native entry hook.
         // Its supplied capacity bounds only selected-good count, NOT pooled space.
