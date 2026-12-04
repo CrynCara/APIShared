@@ -14,19 +14,23 @@ namespace APIShared.Economy
     internal sealed partial class NativeStorageState
     {
         internal const int MaximumStockpileSectorsPerExchange = 64;
-        // Record-envelope versions already in use: 1/2 for ordinary pooled stores (schema 1/2)
-        // and 3 for the protected critical cohort, which an unenrolled reader-2 runtime must
-        // see as TooNew. Stores schema 3 therefore needs record version 4 with minimum reader 4
-        // (not 3), so both reader 2 and protected reader 3 keep such archives passive instead
-        // of misreading them. Wiring this into the save registration belongs to the runtime.
-        internal const int StockpileRecordVersion = 4, ProtectedRecordVersion = 3;
-
-        // Record version (and minimum reader) an ordinary capture uses for a stores schema.
-        internal static int RecordVersionForSchema(int storesSchema) => storesSchema == 3 ? StockpileRecordVersion : storesSchema;
+        // Stockpile data is an optional section of the one storage schema, not a new schema or
+        // record version: the stores entry keeps schema 1 (no cargo) or 2 (cargo) and appends
+        // the stockpile section only when the catalog holds a stockpile good. Worlds without one
+        // stay byte-identical; the record version stays 1/1 or 2/2 and the protected cohort 3.
         private volatile StockpileTable stockpile = StockpileTable.Empty;
         private PreparedStockpileChange activeStockpilePlan;
 
         internal bool HasStockpileClaims => stockpile.Claims.Length != 0;
+        // Whether the saved stores entry carries the stockpile section (claims need a catalog entry).
+        internal bool HasStockpileCatalog
+        {
+            get
+            {
+                foreach (CatalogEntry entry in catalog.Values) if (entry.Kind == StoragePool.Stockpile) return true;
+                return false;
+            }
+        }
         internal bool HasStockpileData
         {
             get

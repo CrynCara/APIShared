@@ -9,6 +9,8 @@ namespace APIShared.Economy
     internal sealed partial class NativeStorageState
     {
         private const int StoresMagic = 0x3153474E;
+        // "STK1": opens the optional stockpile section of the stores entry.
+        private const int StockpileSectionTag = 0x314B5453;
         internal const int MaximumSnapshotBytes = 1024 * 1024;
 
         internal void Capture(out byte[] goodsData, out byte[] storesData)
@@ -35,13 +37,9 @@ namespace APIShared.Economy
                     writer.Write((byte)row.Player); writer.Write((byte)row.Kind); writer.Write(row.Quantity);
                 }
                 if (schema == 2) WriteCargo(writer, indices);
-                if (schema == 3)
-                {
-                    // Schema 3 tail: optional cargo section, then the stockpile claims by slot.
-                    writer.Write((byte)(cargo.Used ? 1 : 0));
-                    if (cargo.Used) WriteCargo(writer, indices);
-                    WriteStockpile(writer, indices);
-                }
+                // Optional stockpile section after either schema's body. It is present exactly
+                // when the catalog holds a stockpile good, so every state has one encoding.
+                if (HasStockpileCatalog) WriteStockpile(writer, indices);
                 writer.Flush();
                 if (stream.Length > MaximumSnapshotBytes) throw new InvalidOperationException("Storage allocations exceed their bounded snapshot format.");
                 storesData = stream.ToArray();
@@ -68,14 +66,14 @@ namespace APIShared.Economy
                 {
                     Require(reader.ReadInt32() == StoresMagic, "Unknown storage signature.");
                     int schema = reader.ReadInt32();
-                    Require(schema >= 1 && schema <= 3, "Unknown storage schema.");
+                    Require(schema == 1 || schema == 2, "Unknown storage schema.");
                     int count = ReadCount(reader, MaximumGoods);
                     var goods = new CustomGoodId[count];
                     for (int i = 0; i < count; i++)
                     {
                         var good = new CustomGoodId(ReadId(reader, 128), ReadId(reader, 64));
                         var kind = (StoragePool)reader.ReadByte();
-                        bool stockpileKind = schema == 3 && kind == StoragePool.Stockpile;
+                        bool stockpileKind = kind == StoragePool.Stockpile;
                         Require((ValidKind(kind) || stockpileKind) && (i == 0 || GoodOrder.Instance.Compare(goods[i - 1], good) < 0), "Invalid storage catalog order or pool.");
                         int stackSize = stockpileKind ? reader.ReadInt32() : 0;
                         Require(!stockpileKind || (stackSize >= StockpileMarker.MinimumStackSize && stackSize <= StockpileMarker.MaximumStackSize),
@@ -97,13 +95,7 @@ namespace APIShared.Economy
                     }
                     if (schema == 2) next.ReadCargo(reader, goods);
                     StockpileClaim[] claims = Array.Empty<StockpileClaim>();
-                    if (schema == 3)
-                    {
-                        byte cargoPresent = reader.ReadByte();
-                        Require(cargoPresent <= 1, "Invalid cargo presence flag.");
-                        if (cargoPresent == 1) next.ReadCargo(reader, goods);
-                        claims = next.ReadStockpile(reader, goods);
-                    }
+                    if (next.HasStockpileCatalog) claims = next.ReadStockpile(reader, goods);
                     Require(stream.Position == stream.Length, "Trailing storage bytes.");
                     next.stockpile = StockpileTable.Build(claims);
                 }
@@ -243,11 +235,13 @@ namespace APIShared.Economy
             totals[key] = total;
         }
 
-        // Schema 3 claims: count, then (good index, slot, GlobalId, player byte, quantity) in
-        // strictly ascending slot order, so every slot holds at most one claim of any owner/good.
+        // Stockpile section: the tag, the claim count, then (good index, slot, GlobalId, player
+        // byte, quantity) in strictly ascending slot order, so every slot holds at most one claim
+        // of any owner/good. Stockpile catalog entries carry their stack size and look inline.
         private void WriteStockpile(BinaryWriter writer, Dictionary<CustomGoodId, int> goodIndices)
         {
             StockpileClaim[] claims = stockpile.Claims;
+            writer.Write(StockpileSectionTag);
             writer.Write(claims.Length);
             foreach (StockpileClaim claim in claims)
             {
@@ -258,6 +252,7 @@ namespace APIShared.Economy
 
         private StockpileClaim[] ReadStockpile(BinaryReader reader, CustomGoodId[] goods)
         {
+            Require(reader.ReadInt32() == StockpileSectionTag, "Missing stockpile section.");
             var claims = new StockpileClaim[ReadCount(reader, BuildingSlots - 1)];
             for (int i = 0; i < claims.Length; i++)
             {

@@ -157,12 +157,10 @@ namespace APIShared.Economy
         // The normal startup path uses this exact descriptor. Keeping the legacy
         // descriptor at reader2 also makes protected3 archives TooNew/passive in
         // an unenrolled runtime rather than silently dropping their known marker.
-        // An unenrolled runtime reads up to record version 4 (stockpile data, stores schema 3).
-        // A protected-3 record would therefore decode as Restored; Prepare keeps it passive
-        // (TooNew-like, original bytes kept), so the documented protected3/reader2 behaviour holds.
+        // Stockpile data is an optional section of the same stores schema, so it adds no
+        // version: protected3 stays TooNew for this reader2 descriptor.
         internal VersionedSaveDataRegistration CreateSaveRegistration(bool critical) =>
-            new VersionedSaveDataRegistration(APISharedPlugin.PluginGuid, NativeStorageProductionSave.RecordIdentifier,
-                critical ? 3 : NativeStorageState.StockpileRecordVersion, 1,
+            new VersionedSaveDataRegistration(APISharedPlugin.PluginGuid, NativeStorageProductionSave.RecordIdentifier, critical ? 3 : 2, 1,
                 critical ? new[] { "ledger", "stores", NativeStorageProductionSave.CriticalMarkerEntry } : new[] { "ledger", "stores" }, Capture, Loaded)
             { Scope = VersionedSaveScope.SaveGamesAndMaps, SimulationRelevant = true, Prepared = Prepare };
 
@@ -521,9 +519,7 @@ namespace APIShared.Economy
                 state.Capture(out byte[] ledger, out byte[] stores);
                 if (!ReferenceEquals(world, MissionLifecycleService.NativeWorld) || blocked) return false;
                 // Cargo history requires reader 2; untouched worlds retain byte-identical v1 envelopes.
-                // Stockpile data (stores schema 3) is record version 4 / minimum reader 4.
-                int version = NativeStorageState.RecordVersionForSchema(state.StoresSchema);
-                writer.UseVersion(version, version);
+                writer.UseVersion(state.StoresSchema, state.StoresSchema);
                 writer.Write("ledger", ledger); writer.Write("stores", stores); return true;
             }
         }
@@ -563,7 +559,7 @@ namespace APIShared.Economy
                 PublishCapacityDemand(true);
                 var prepared = new NativeStoragePreparedLoad();
                 preparedLoad = prepared;
-                try { prepared.Prepare(definitions, load, executingSession, criticalEnrollmentRequested); }
+                try { prepared.Prepare(definitions, load, executingSession); }
                 finally
                 {
                     staged = prepared.State;

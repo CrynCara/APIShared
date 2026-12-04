@@ -695,7 +695,7 @@ namespace APISharedTests
         [TestMethod]
         [DataRow(false)]
         [DataRow(true)]
-        public void ActualRegistrationReadsStockpileVersionFourAndRequiresExplicitProtectedMetadata(bool critical)
+        public void ActualRegistrationRetainsDefaultReaderTwoAndRequiresExplicitProtectedMetadata(bool critical)
         {
             using (var fixture = new RuntimeBinding(false))
             lock (fixture.Gate)
@@ -703,8 +703,8 @@ namespace APISharedTests
                 var registration = fixture.Runtime.CreateSaveRegistration(critical);
                 Assert.AreEqual(APISharedPlugin.PluginGuid, registration.OwnerGuid);
                 Assert.AreEqual(NativeStorageProductionSave.RecordIdentifier, registration.SaveDataIdentifier);
-                // Unenrolled: reader 4 for stockpile data (stores schema 3); protected: unchanged 3.
-                Assert.AreEqual(critical ? 3 : NativeStorageState.StockpileRecordVersion, registration.CurrentVersion);
+                // Stockpile data is an optional stores section: no version beyond develop's 2/3.
+                Assert.AreEqual(critical ? 3 : 2, registration.CurrentVersion);
                 Assert.AreEqual(1, registration.MinimumReaderVersion);
                 CollectionAssert.AreEquivalent(critical ? new[] { "ledger", "stores", NativeStorageProductionSave.CriticalMarkerEntry } :
                     new[] { "ledger", "stores" }, new List<string>(registration.KnownEntries));
@@ -743,10 +743,11 @@ namespace APISharedTests
             }
         }
 
-        // Reader 4 decodes a protected-3 record that reader 2 reported as TooNew. The unenrolled
-        // runtime must still keep it passive: no activation and the original bytes written back.
+        // The protection rule in the single-schema format: the actual unenrolled descriptor
+        // (reader 2) reports a protected-3 record TooNew, even when its stores carry the
+        // stockpile section. No activation; the original bytes are written back unchanged.
         [TestMethod]
-        public void UnenrolledReaderFourKeepsAProtectedThreeRecordPassive()
+        public void UnenrolledReaderTwoKeepsAProtectedThreeRecordPassive()
         {
             using (var fixture = new RuntimeBinding(false))
             lock (fixture.Gate)
@@ -758,7 +759,9 @@ namespace APISharedTests
                     save = capture; deliver = load; return true;
                 }, ignored => { }, ignored => { });
                 Assert.IsTrue(registry.TryRegister(fixture.Runtime.CreateSaveRegistration(false), out var handle, out string reason), reason);
-                var entries = Entries(fixture.CurrentState);
+                var withStockpile = State(true, out _);
+                Assert.IsTrue(withStockpile.TryRegisterStockpile(new CustomGoodId("stockpile.owner", "wax"), 48, out reason), reason);
+                var entries = Entries(withStockpile);
                 entries[NativeStorageProductionSave.CriticalMarkerEntry] = new byte[] { 0x43, 0x43, 0x48, 0x31 };
                 byte[] protectedRecord = VersionedSaveRecordCodec.Encode(3, 3, entries);
                 fixture.Begin(MissionStartKind.LoadedSave);

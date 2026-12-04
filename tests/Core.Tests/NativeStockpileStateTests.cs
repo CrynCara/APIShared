@@ -629,6 +629,12 @@ namespace Core.Tests
             var snapshot = Capture(state);
             CollectionAssert.AreEqual(Convert.FromBase64String(Schema1Goods), snapshot.Goods);
             CollectionAssert.AreEqual(Convert.FromBase64String(Schema1Stores), snapshot.Stores);
+            // A develop (pre-stockpile) record of this shape still restores and recaptures unchanged.
+            Assert.IsTrue(NativeStorageState.TryRestore(state.GetRegistrations(), Convert.FromBase64String(Schema1Goods),
+                Convert.FromBase64String(Schema1Stores), out var restored, out reason), reason);
+            var again = Capture(restored);
+            CollectionAssert.AreEqual(snapshot.Goods, again.Goods);
+            CollectionAssert.AreEqual(snapshot.Stores, again.Stores);
         }
 
         private static NativeStorageState StockpileWorld(out CustomGoodId wax, out CustomGoodId candles)
@@ -646,15 +652,23 @@ namespace Core.Tests
             return state;
         }
 
+        private const int StockpileSectionTag = 0x314B5453;
+
         [TestMethod]
-        public void StockpileRowsAndStackSizesRoundTripInSchema3()
+        public void StockpileRowsAndStackSizesRoundTripAsAnOptionalSectionOfTheSameSchema()
         {
             var state = new NativeStorageState();
             Register(state);
-            Assert.AreEqual(3, state.StoresSchema, "A registered stockpile catalog entry alone selects schema 3.");
+            Assert.AreEqual(1, state.StoresSchema, "A stockpile catalog entry never selects another schema.");
+            // An empty claim section (tag, count 0) closes the stores entry of such a world.
+            var empty = Capture(state);
+            Assert.AreEqual(1, BitConverter.ToInt32(empty.Stores, 4));
+            Assert.AreEqual(StockpileSectionTag, BitConverter.ToInt32(empty.Stores, empty.Stores.Length - 8));
+            Assert.AreEqual(0, BitConverter.ToInt32(empty.Stores, empty.Stores.Length - 4));
             state = StockpileWorld(out var wax, out var candles);
             var snapshot = Capture(state);
-            Assert.AreEqual(3, BitConverter.ToInt32(snapshot.Stores, 4));
+            Assert.AreEqual(1, BitConverter.ToInt32(snapshot.Stores, 4));
+            Assert.AreEqual(1, state.StoresSchema);
             NativeStorageState restored = Restore(state);
             CollectionAssert.AreEqual(new[] { 5, 6 }, restored.GetStockpileClaims().Select(claim => claim.Slot).ToArray());
             Assert.AreEqual(12, Quantity(restored, 5));
@@ -700,29 +714,54 @@ namespace Core.Tests
         {
             NativeStorageState state = StockpileWorld(out _, out _);
             AssertRejected(state, stores => WriteInt(stores, stores.Length - 4, 0));
-            // A pooled-schema record cannot carry the stockpile kind.
+            // Schema 2 expects a cargo section where the stockpile tag stands.
             AssertRejected(state, stores => WriteInt(stores, 4, 2));
         }
 
         [TestMethod]
-        public void Reader2TreatsSchema3AsTooNew()
+        public void StockpileSectionIsRequiredExactlyWithAStockpileCatalog()
         {
             NativeStorageState state = StockpileWorld(out _, out _);
+            int section = Capture(state).Stores.Length - 4 - 2 * 17 - 4;
+            AssertRejected(state, stores => WriteInt(stores, section, 0x334B5453));
+            // A stockpile catalog without its section (truncated after the body) rejects.
             var snapshot = Capture(state);
-            var entries = new List<KeyValuePair<string, byte[]>>
-            {
-                new KeyValuePair<string, byte[]>("ledger", snapshot.Goods),
-                new KeyValuePair<string, byte[]>("stores", snapshot.Stores),
-            };
-            int version = NativeStorageState.StockpileRecordVersion;
-            byte[] record = VersionedSaveRecordCodec.Encode(version, version, entries);
-            // Reader 2 is today's ordinary registration; reader 3 is the protected cohort.
-            foreach (int reader in new[] { 1, 2, 3 })
-                Assert.AreEqual(VersionedSaveRecordCodec.DecodeStatus.TooNew, VersionedSaveRecordCodec.Decode(record, reader).Status, "reader " + reader);
-            var decoded = VersionedSaveRecordCodec.Decode(record, version);
-            Assert.AreEqual(VersionedSaveRecordCodec.DecodeStatus.Valid, decoded.Status);
-            Assert.IsTrue(decoded.Entries.TryGet("stores", out byte[] stores));
-            Assert.IsTrue(NativeStorageState.TryRestore(state.GetRegistrations(), snapshot.Goods, stores, out _, out string reason), reason);
+            byte[] truncated = new byte[section];
+            Array.Copy(snapshot.Stores, truncated, section);
+            Assert.IsFalse(NativeStorageState.TryRestore(state.GetRegistrations(), snapshot.Goods, truncated, out _, out _));
+            // The unreleased 8649a0b layout (stores schema 3) is not carried forward.
+            AssertRejected(state, stores => WriteInt(stores, 4, 3));
+            // A pooled-only world never carries the section: an appended one is trailing data.
+            var pooled = new NativeStorageState();
+            Assert.IsTrue(pooled.TryRegister(new CustomGoodId(Owner, "ore"), StoragePool.Armory, out string reason), reason);
+            var plain = Capture(pooled);
+            byte[] appended = new byte[plain.Stores.Length + 8];
+            plain.Stores.CopyTo(appended, 0);
+            WriteInt(appended, plain.Stores.Length, StockpileSectionTag);
+            Assert.IsFalse(NativeStorageState.TryRestore(pooled.GetRegistrations(), plain.Goods, appended, out _, out reason));
+            StringAssert.Contains(reason, "Trailing storage bytes");
+        }
+
+        [TestMethod]
+        public void CargoWorldWithStockpileKeepsSchema2AndAppendsTheSection()
+        {
+            var state = new NativeStorageState();
+            var grain = new CustomGoodId(Owner, "grain");
+            Assert.IsTrue(state.TryRegister(grain, StoragePool.Granary, out string reason), reason);
+            var wax = Register(state);
+            Assert.AreEqual(GoodsTransactionStatus.Applied, state.PrepareCreateCargo(grain, 1, 1, 3, out var cargo, out _, out reason), reason);
+            using (cargo) cargo.Publish();
+            Apply(state, wax, 2, Empty(5), 4);
+            Assert.AreEqual(2, state.StoresSchema);
+            var snapshot = Capture(state);
+            Assert.AreEqual(2, BitConverter.ToInt32(snapshot.Stores, 4));
+            Assert.AreEqual(StockpileSectionTag, BitConverter.ToInt32(snapshot.Stores, snapshot.Stores.Length - 4 - 17 - 4));
+            NativeStorageState restored = Restore(state);
+            Assert.IsTrue(restored.HasCargoHistory);
+            Assert.AreEqual(4, Quantity(restored, 5));
+            var again = Capture(restored);
+            CollectionAssert.AreEqual(snapshot.Goods, again.Goods);
+            CollectionAssert.AreEqual(snapshot.Stores, again.Stores);
         }
 
         // ------------------------------------------------------------------ 2.2 activation
@@ -1001,12 +1040,5 @@ namespace Core.Tests
             Assert.IsFalse(state.TryGetStockpileQuantity(new CustomGoodId(Owner, "unknown"), Pad(4), out _, out _));
         }
 
-        [TestMethod]
-        public void StockpileSchemaUsesRecordVersionFour()
-        {
-            Assert.AreEqual(1, NativeStorageState.RecordVersionForSchema(1));
-            Assert.AreEqual(2, NativeStorageState.RecordVersionForSchema(2));
-            Assert.AreEqual(NativeStorageState.StockpileRecordVersion, NativeStorageState.RecordVersionForSchema(3));
-        }
     }
 }

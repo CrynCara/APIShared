@@ -12,8 +12,8 @@ namespace APIShared.Economy
         private PreparedCargoChange activeCargoPlan;
         internal bool HasCargoHistory => cargo.Used;
         internal object CargoPublicationIdentity => cargo;
-        // 3 only once a stockpile catalog entry or claim exists; pooled worlds keep 1/2 bytes.
-        internal int StoresSchema => HasStockpileData ? 3 : cargo.Used ? 2 : 1;
+        // Stockpile data adds an optional section to either schema; it never selects a schema.
+        internal int StoresSchema => cargo.Used ? 2 : 1;
         internal int CargoRecordCount => cargo.Lots.Count;
 
         internal readonly struct CargoKey
