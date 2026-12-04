@@ -144,7 +144,7 @@ namespace APIShared.Economy
             if (!UnityMainThreadDispatch.IsMainThread || ApiSharedRuntime.ProcessInstance.State != NativeApiState.Ready)
             { reason = "Request protected storage during initialized Unity startup."; return false; }
             if (MissionLifecycleService.NativeWorld != null || MissionLifecycleService.ActiveContext != null ||
-                (!criticalEnrollmentRequested && (attempted || ready || persistenceReady || registeredHandles.Length != 0)) ||
+                (!criticalEnrollmentRequested && (attempted || ready || persistenceReady || registeredHandles.Length != 0 || stockpileHandles.Length != 0)) ||
                 (criticalEnrollmentRequested && attempted && !HasCriticalWriterEnrollment))
             { reason = "Request protection before the first storage registration or world."; return false; }
             if (!WorkerProductionCriticalSaveRuntime.IsAvailable)
@@ -157,8 +157,12 @@ namespace APIShared.Economy
         // The normal startup path uses this exact descriptor. Keeping the legacy
         // descriptor at reader2 also makes protected3 archives TooNew/passive in
         // an unenrolled runtime rather than silently dropping their known marker.
+        // An unenrolled runtime reads up to record version 4 (stockpile data, stores schema 3).
+        // A protected-3 record would therefore decode as Restored; Prepare keeps it passive
+        // (TooNew-like, original bytes kept), so the documented protected3/reader2 behaviour holds.
         internal VersionedSaveDataRegistration CreateSaveRegistration(bool critical) =>
-            new VersionedSaveDataRegistration(APISharedPlugin.PluginGuid, NativeStorageProductionSave.RecordIdentifier, critical ? 3 : 2, 1,
+            new VersionedSaveDataRegistration(APISharedPlugin.PluginGuid, NativeStorageProductionSave.RecordIdentifier,
+                critical ? 3 : NativeStorageState.StockpileRecordVersion, 1,
                 critical ? new[] { "ledger", "stores", NativeStorageProductionSave.CriticalMarkerEntry } : new[] { "ledger", "stores" }, Capture, Loaded)
             { Scope = VersionedSaveScope.SaveGamesAndMaps, SimulationRelevant = true, Prepared = Prepare };
 
@@ -296,6 +300,7 @@ namespace APIShared.Economy
             }
             if (criticalPreparedSource != null)
             {
+                if (candidate.HasStockpileData) return Block(reason = "Protected native storage cannot carry stockpile-sector data.");
                 lock (importSync)
                 {
                     if (HasPendingImports || !ReferenceEquals(preparedLoad, prepared) || !ReferenceEquals(staged, pending) ||
@@ -312,7 +317,17 @@ namespace APIShared.Economy
                 }
             }
             else
-            { state = candidate; Volatile.Write(ref boundWorld, world); staged = null; }
+            {
+                // Stockpile markers are bound (or re-applied/released) together with the world;
+                // the raw stores run right before publication under the same monitor scope.
+                if (!TryActivateStockpile(prepared.Absent, candidate, out NativeStorageState activated,
+                    out StockpileMarkerWrite[] markerWrites, out reason)) return false;
+                if (!ReferenceEquals(world, MissionLifecycleService.NativeWorld)) { reason = "World replacement interrupted storage activation."; return false; }
+                if (markerWrites.Length != 0) StockpileAccess.Store(markerWrites);
+                state = activated; Volatile.Write(ref boundWorld, world); staged = null;
+                if (markerWrites.Length != 0) StockpileAccess.Refresh(markerWrites);
+                candidate = activated;
+            }
             prepared.ReleaseState();
             PublishCapacityDemand(candidate.HasRows);
             reason = string.Empty; return true;
@@ -461,7 +476,9 @@ namespace APIShared.Economy
             return applied;
         }
 
-        private bool Reconcile(out string reason)
+        private bool Reconcile(out string reason) => Reconcile(true, out reason);
+
+        private bool Reconcile(bool allowStockpileWrites, out string reason)
         {
             if (productionSave != null) { reason = "A production save checkpoint is frozen."; return false; }
             // A reentrant maintenance request cannot replace the state owned by an
@@ -471,6 +488,10 @@ namespace APIShared.Economy
             object world = boundWorld;
             if (!state.Reconcile(readProbe, out NativeStorageState next, out reason)) return Block(reason);
             if (!ReferenceEquals(world, MissionLifecycleService.NativeWorld)) { reason = "The native world changed during reconciliation."; return false; }
+            // Stockpile repairs/releases are native stores: only with mutation authority, and
+            // never from a save capture (which may run on the Extender's save thread).
+            if (!ReconcileStockpileClaims(next, allowStockpileWrites && GoodsWalletNative.Instance.HasAuthorityContext,
+                out next, out reason)) return Block(reason);
             state = next;
             PublishCapacityDemand(next.HasRows);
             return true;
@@ -481,7 +502,7 @@ namespace APIShared.Economy
             if (productionSave != null) return;
             if (!ready || engine == null || !Monitor.IsEntered(engine) || !GoodsWalletNative.Instance.HasAuthorityContext) return;
             if (!EnsureWorld(out _, out _)) return;
-            if (state.HasRows) Reconcile(out _);
+            if (state.HasRows || state.HasStockpileClaims) Reconcile(out _);
         }
 
         private bool Capture(VersionedSaveWriter writer)
@@ -496,11 +517,13 @@ namespace APIShared.Economy
                     productionSave.Write(writer); return true;
                 }
                 if (!EnsureWorld(out object world, out _)) return false;
-                if (GoodsWalletNative.Instance.HasAuthorityContext && !Reconcile(out _)) return false;
+                if (GoodsWalletNative.Instance.HasAuthorityContext && !Reconcile(false, out _)) return false;
                 state.Capture(out byte[] ledger, out byte[] stores);
                 if (!ReferenceEquals(world, MissionLifecycleService.NativeWorld) || blocked) return false;
                 // Cargo history requires reader 2; untouched worlds retain byte-identical v1 envelopes.
-                writer.UseVersion(state.StoresSchema, state.StoresSchema);
+                // Stockpile data (stores schema 3) is record version 4 / minimum reader 4.
+                int version = NativeStorageState.RecordVersionForSchema(state.StoresSchema);
+                writer.UseVersion(version, version);
                 writer.Write("ledger", ledger); writer.Write("stores", stores); return true;
             }
         }
@@ -540,7 +563,7 @@ namespace APIShared.Economy
                 PublishCapacityDemand(true);
                 var prepared = new NativeStoragePreparedLoad();
                 preparedLoad = prepared;
-                try { prepared.Prepare(definitions, load, executingSession); }
+                try { prepared.Prepare(definitions, load, executingSession, criticalEnrollmentRequested); }
                 finally
                 {
                     staged = prepared.State;

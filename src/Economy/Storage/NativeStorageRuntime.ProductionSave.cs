@@ -39,8 +39,10 @@ namespace APIShared.Economy
             publication = state.PublicationIdentity;
             cargoPublication = state.CargoPublicationIdentity;
             ReaderVersion = state.StoresSchema;
-            if (ReaderVersion != 1 && ReaderVersion != 2) throw new InvalidDataException("Unsupported storage checkpoint schema.");
-            containerVersion = protectedCapture ? 3 : ReaderVersion;
+            // Stockpile data (schema 3) is never protected: the protected cohort refuses it.
+            if (ReaderVersion != 1 && ReaderVersion != 2 && (ReaderVersion != 3 || protectedCapture))
+                throw new InvalidDataException("Unsupported storage checkpoint schema.");
+            containerVersion = protectedCapture ? 3 : NativeStorageState.RecordVersionForSchema(ReaderVersion);
             var frame = protectedCapture ? VersionedSaveFactoryFrame.Current : null;
             if (frame != null && frame.OwnsRegistry(registry))
             {
@@ -76,7 +78,7 @@ namespace APIShared.Economy
         internal bool MatchesRecord(byte[] record)
         {
             if (record == null) return false;
-            var decoded = VersionedSaveRecordCodec.Decode(record, 3);
+            var decoded = VersionedSaveRecordCodec.Decode(record, NativeStorageState.StockpileRecordVersion);
             // This verifies the physical pair and exact container floor. The protected
             // registry sink separately verifies the complete frozen record and marker.
             return decoded.Status == VersionedSaveRecordCodec.DecodeStatus.Valid &&

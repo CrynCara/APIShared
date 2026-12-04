@@ -695,7 +695,7 @@ namespace APISharedTests
         [TestMethod]
         [DataRow(false)]
         [DataRow(true)]
-        public void ActualRegistrationRetainsDefaultReaderTwoAndRequiresExplicitProtectedMetadata(bool critical)
+        public void ActualRegistrationReadsStockpileVersionFourAndRequiresExplicitProtectedMetadata(bool critical)
         {
             using (var fixture = new RuntimeBinding(false))
             lock (fixture.Gate)
@@ -703,7 +703,8 @@ namespace APISharedTests
                 var registration = fixture.Runtime.CreateSaveRegistration(critical);
                 Assert.AreEqual(APISharedPlugin.PluginGuid, registration.OwnerGuid);
                 Assert.AreEqual(NativeStorageProductionSave.RecordIdentifier, registration.SaveDataIdentifier);
-                Assert.AreEqual(critical ? 3 : 2, registration.CurrentVersion);
+                // Unenrolled: reader 4 for stockpile data (stores schema 3); protected: unchanged 3.
+                Assert.AreEqual(critical ? 3 : NativeStorageState.StockpileRecordVersion, registration.CurrentVersion);
                 Assert.AreEqual(1, registration.MinimumReaderVersion);
                 CollectionAssert.AreEquivalent(critical ? new[] { "ledger", "stores", NativeStorageProductionSave.CriticalMarkerEntry } :
                     new[] { "ledger", "stores" }, new List<string>(registration.KnownEntries));
@@ -739,6 +740,35 @@ namespace APISharedTests
                 }
                 // The opt-in row checks the actual descriptor, not enrollment,
                 // multiplayer repair, a protected native freeze or native saving.
+            }
+        }
+
+        // Reader 4 decodes a protected-3 record that reader 2 reported as TooNew. The unenrolled
+        // runtime must still keep it passive: no activation and the original bytes written back.
+        [TestMethod]
+        public void UnenrolledReaderFourKeepsAProtectedThreeRecordPassive()
+        {
+            using (var fixture = new RuntimeBinding(false))
+            lock (fixture.Gate)
+            {
+                Func<VersionedSaveContext, byte[]> save = null;
+                Action<byte[]> deliver = null;
+                var registry = new VersionedSaveDataRegistry((id, capture, load) =>
+                {
+                    save = capture; deliver = load; return true;
+                }, ignored => { }, ignored => { });
+                Assert.IsTrue(registry.TryRegister(fixture.Runtime.CreateSaveRegistration(false), out var handle, out string reason), reason);
+                var entries = Entries(fixture.CurrentState);
+                entries[NativeStorageProductionSave.CriticalMarkerEntry] = new byte[] { 0x43, 0x43, 0x48, 0x31 };
+                byte[] protectedRecord = VersionedSaveRecordCodec.Encode(3, 3, entries);
+                fixture.Begin(MissionStartKind.LoadedSave);
+                registry.BeginLoad(VersionedSaveLoadSource.SaveGame, "protected.sav", fixture.Session);
+                deliver(protectedRecord); registry.PrepareLoad(); registry.EndLoad();
+                Assert.IsTrue(handle.KeepsLoadedRecord, "The protected record must keep its original bytes.");
+                Assert.IsFalse(fixture.Runtime.TryGetStock(fixture.Good, 1, out _, out reason), "The protected record must not activate.");
+                Assert.IsFalse(fixture.Runtime.IsCurrentWorldReady);
+                fixture.Ready();
+                CollectionAssert.AreEqual(protectedRecord, save(new VersionedSaveContext(true, false, "protected.sav")));
             }
         }
     }

@@ -24,7 +24,8 @@ if (!api.NativeStorage.TryRegisterGood("medium-armor", NativeStoragePool.Armory,
 Armories provide **50 pooled slots**, including all native local counters and all
 owners' registered virtual goods. Granaries provide **250 pooled slots**. Their
 capacity comes from the audited aggregate rules, not `r_MaxGoodStackAmount`.
-Stockpiles have different per-good rules and are outside this contribution.
+Stockpiles have different per-good rules; see [stockpile sectors](#stockpile-sectors)
+for whole-sector goods in goods yards.
 
 ### Protected observation and exchange
 
@@ -664,6 +665,57 @@ protected writer. The first successful mapped or newly created selection
 retains a dormant Armory identity so its first protected save can reopen via
 `TryPrepareArchive`. The consumer owns durability, format compatibility,
 private actor/stock consistency and player authorization.
+
+## Stockpile sectors
+
+`TryRegisterStockpileGood` registers a good that occupies whole goods-yard
+sectors (building type 10, one 2x2 sector per building record). A sector holds
+one stockpile good of one owner and never native goods at the same time; its
+capacity is the registered `StackSize` (1 to 1000). `Look` chooses the fixed
+native art of a claimed sector: `EmptyPad` (default) or `VanillaPile(good[, level])`
+as a placeholder. Registration happens during Unity startup before the first
+world, is refused after protected-save enrollment and installs the separate
+cohort `Economy.NativeStorage.Stockpile` (native `0xBD490`) once.
+
+```csharp
+var options = new NativeStockpileGoodOptions { StackSize = 48 };
+if (!api.NativeStorage.TryRegisterStockpileGood("beeswax", options, out var wax, out string reason))
+    Log(reason);
+// Later, under the engine monitor in an authorized mutation context:
+wax.TryExchangePlayer(playerId, nextSequence, +1, 0, out var status, out reason);
+```
+
+`TryObserveStockpileSector`, `TryExchange` (exact sector), `TryExchangePlayer`
+(native-like distribution, at most 64 sectors), the read-only finders and
+`TryGetFreeSpace` follow the pooled rules for monitor, world, authority, owner
+sequences, receipts and gold. A deposit into an unclaimed empty sector claims it;
+the last withdrawal releases it.
+
+**Native data.** A claimed sector keeps all 25 native counters at zero and carries
+a marker in its own record: AGG `+0x184` = 1, TYPE `+0x18C` = 0, RES `+0x9C` = 0 and
+MAX `+0x188` = the look's visual code (2..258). Every native intake path treats
+the sector as occupied without room; the carrier arrival check `0xBD490` ignores
+AGG, so the stockpile cohort answers "no room" there for claimed sectors, and the
+shared AddGood adapter refuses every add. The marker is part of the native save.
+
+**Maintenance.** The reconcile tick (and every stockpile exchange) checks each
+claim: an erased but counter-free marker is repaired, native goods in a claimed
+sector, demolition, reuse or capture are losses that consume owner sequences, and
+a captured sector's intact marker is released. At world activation an intact
+claim binds, a pristine empty sector gets its marker again, other changes are
+losses and markers without a saved claim (orphans) are released.
+
+**Saves.** A world with stockpile data writes stores schema 3 in record version 4
+with minimum reader 4; other worlds keep their byte-identical 1/2 records. Older
+APIShared versions report such a record TooNew and keep the whole NativeStorage
+record of that world passive, including other mods' pooled goods. Loaded without
+APIShared, claimed sectors show their look but stay unusable for native goods
+until the stockpile is demolished; if that session saves, the next load with
+APIShared releases the orphan markers and the custom quantities are lost. Loaded
+with APIShared but without the registering mod, the claims stay dormant.
+
+**Not supported:** cargo, typed import, retirement, protected saves, HUD, AI,
+ally transfers and custom art. These paths refuse the stockpile kind.
 
 ## Public limits
 
