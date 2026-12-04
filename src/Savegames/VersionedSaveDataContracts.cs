@@ -250,6 +250,8 @@ namespace APIShared.Savegames
         internal SortedDictionary<string, byte[]> Written => written;
         internal int RecordVersion { get; private set; }
         internal int MinimumReaderVersion { get; private set; }
+        // Highest record version this registration may write.
+        internal int CurrentVersion => currentVersion;
     }
 
     /// <summary>Immutable result of one archive load for one registration.</summary>
@@ -351,6 +353,9 @@ namespace APIShared.Savegames
         public string SaveDataIdentifier { get; }
         /// <summary>Record version this build writes.</summary>
         public int CurrentVersion { get; }
+        // Internal: record versions at or below CurrentVersion that this registration still cannot
+        // read. They load as TooNew and keep their bytes (NativeStorage: protected3 for the ordinary reader).
+        internal IReadOnlyCollection<int> PassiveVersions { get; set; }
         /// <summary>Oldest record version whose reader can read what this build writes.</summary>
         public int MinimumReaderVersion { get; }
         /// <summary>Known entry names and '/'-terminated prefixes.</summary>

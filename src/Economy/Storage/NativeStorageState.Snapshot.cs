@@ -95,6 +95,7 @@ namespace APIShared.Economy
                     }
                     if (schema == 2) next.ReadCargo(reader, goods);
                     StockpileClaim[] claims = Array.Empty<StockpileClaim>();
+                    next.RestoredStockpileSection = next.HasStockpileCatalog;
                     if (next.HasStockpileCatalog) claims = next.ReadStockpile(reader, goods);
                     Require(stream.Position == stream.Length, "Trailing storage bytes.");
                     next.stockpile = StockpileTable.Build(claims);

@@ -477,6 +477,9 @@ namespace APIShared.Savegames
                 VersionedSaveRecordCodec.Decoded decoded = VersionedSaveRecordCodec.Decode(data, slot.Current);
                 if (decoded.Status == VersionedSaveRecordCodec.DecodeStatus.TooNew)
                     return Kept(VersionedSaveLoadStatus.TooNew, source, file, data, decoded.RecordVersion, decoded.MinimumReaderVersion, decoded.Detail, missionSessionId);
+                if (decoded.Status == VersionedSaveRecordCodec.DecodeStatus.Valid && slot.Passive != null && slot.Passive.Contains(decoded.RecordVersion))
+                    return Kept(VersionedSaveLoadStatus.TooNew, source, file, data, decoded.RecordVersion, decoded.MinimumReaderVersion,
+                        "Record version " + decoded.RecordVersion + " is not readable by this registration; its bytes are kept.", missionSessionId);
                 if (decoded.Status == VersionedSaveRecordCodec.DecodeStatus.Corrupt)
                     return new Outcome(new VersionedSaveLoad(VersionedSaveLoadStatus.Corrupt, source, file, 0, 0, null, 0, decoded.Detail, null, missionSessionId),
                         data, false, null);
@@ -716,6 +719,7 @@ namespace APIShared.Savegames
                 Owner = registration.OwnerGuid;
                 Identifier = registration.SaveDataIdentifier;
                 Current = registration.CurrentVersion;
+                Passive = registration.PassiveVersions == null ? null : new HashSet<int>(registration.PassiveVersions);
                 MinimumReader = registration.MinimumReaderVersion;
                 Known = known;
                 Migrations = migrations;
@@ -731,6 +735,7 @@ namespace APIShared.Savegames
 
             internal readonly string Owner, Identifier;
             internal readonly int Current, MinimumReader;
+            internal readonly HashSet<int> Passive;
             internal readonly VersionedSaveKnownEntries Known;
             internal readonly VersionedSaveMigration[] Migrations;
             internal readonly VersionedSaveCapture Capture;

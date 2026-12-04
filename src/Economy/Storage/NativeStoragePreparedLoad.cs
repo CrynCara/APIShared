@@ -55,6 +55,11 @@ namespace APIShared.Economy
                     throw new InvalidDataException("Invalid native-storage ledger/allocation pair.");
                 if (candidate.HasCargoHistory && (load.RecordVersion < 2 || load.MinimumReaderVersion < 2))
                     throw new InvalidDataException("Cargo history requires record version 2 and minimum reader 2 or later.");
+                // The STK1 section requires record 4/4 so that older readers report TooNew (#196).
+                // A record without the section keeps the existing forward-compatible rules.
+                if (candidate.RestoredStockpileSection && (load.RecordVersion < NativeStorageState.StockpileRecordVersion ||
+                    load.MinimumReaderVersion < NativeStorageState.StockpileRecordVersion))
+                    throw new InvalidDataException("Stockpile data requires record version 4 and minimum reader 4.");
                 State = candidate;
             }
             catch (Exception error)

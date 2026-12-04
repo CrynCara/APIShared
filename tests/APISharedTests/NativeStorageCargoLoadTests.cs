@@ -55,10 +55,10 @@ namespace APISharedTests
             internal Func<VersionedSaveContext, byte[]> Save;
             internal Action<byte[]> Load;
             internal int Captures;
-            internal Binding(IReadOnlyList<NativeStorageGoodRegistration> definitions)
+            internal Binding(IReadOnlyList<NativeStorageGoodRegistration> definitions, int currentVersion = 2)
             {
                 Registry = new VersionedSaveDataRegistry((id, save, load) => { Save = save; Load = load; return true; }, _ => { }, _ => { });
-                var registration = new VersionedSaveDataRegistration("cargo.test", "cargo-envelope", 2, 1, new[] { "ledger", "stores" },
+                var registration = new VersionedSaveDataRegistration("cargo.test", "cargo-envelope", currentVersion, 1, new[] { "ledger", "stores" },
                     writer => { Captures++; writer.Write("ledger", new byte[] { 99 }); writer.Write("stores", new byte[] { 99 }); return true; }, _ => { })
                 { Scope = VersionedSaveScope.SaveGamesAndMaps, Prepared = load => Prepared.Prepare(definitions, load) };
                 Assert.IsTrue(Registry.TryRegister(registration, out Handle, out string reason), reason);
@@ -265,10 +265,11 @@ namespace APISharedTests
                         if (id == "causal-storage") { Save = save; load = read; }
                         return true;
                     }, _ => { }, _ => { });
-                    var registration = new VersionedSaveDataRegistration("causal.storage", "causal-storage", protectedStorage ? 3 : 2, 1,
+                    var registration = new VersionedSaveDataRegistration("causal.storage", "causal-storage", protectedStorage ? 3 : 4, 1,
                         protectedStorage ? new[] { "ledger", "stores", NativeStorageProductionSave.CriticalMarkerEntry } : new[] { "ledger", "stores" },
                         writer => { Captures++; return capture(writer); }, loaded)
-                        { Scope = VersionedSaveScope.SaveGamesAndMaps, SimulationRelevant = protectedStorage || retirementOnly, Prepared = prepared };
+                        { Scope = VersionedSaveScope.SaveGamesAndMaps, SimulationRelevant = protectedStorage || retirementOnly, Prepared = prepared,
+                          PassiveVersions = protectedStorage ? null : new[] { 3 } };   // as the actual descriptor (#196)
                     Assert.IsTrue(Registry.TryRegister(registration, out Handle, out string reason), reason);
                     typeof(NativeStorageRuntime).GetField("saveHandle", Fields).SetValue(Runtime, Handle);
                     if (protectedStorage)
@@ -321,7 +322,11 @@ namespace APISharedTests
                                 using (plan) plan.Publish();
                             }
                         }
-                        else if (!editorCreated) Read(VersionedSaveRecordCodec.Encode(2, 2, Entries(stock)), Session);
+                        else if (!editorCreated)
+                        {
+                            int version = Math.Max(2, stock.RecordVersion);   // the stockpile section needs 4/4
+                            Read(VersionedSaveRecordCodec.Encode(version, version, Entries(stock)), Session);
+                        }
                         if (activate) Assert.IsTrue(Runtime.TryGetStock(Good, 1, out _, out reason), reason);
                     }
                     if (markManagedReady) Ready();
@@ -695,7 +700,7 @@ namespace APISharedTests
         [TestMethod]
         [DataRow(false)]
         [DataRow(true)]
-        public void ActualRegistrationRetainsDefaultReaderTwoAndRequiresExplicitProtectedMetadata(bool critical)
+        public void ActualRegistrationDeclaresReaderFourAndRequiresExplicitProtectedMetadata(bool critical)
         {
             using (var fixture = new RuntimeBinding(false))
             lock (fixture.Gate)
@@ -703,8 +708,8 @@ namespace APISharedTests
                 var registration = fixture.Runtime.CreateSaveRegistration(critical);
                 Assert.AreEqual(APISharedPlugin.PluginGuid, registration.OwnerGuid);
                 Assert.AreEqual(NativeStorageProductionSave.RecordIdentifier, registration.SaveDataIdentifier);
-                // Stockpile data is an optional stores section: no version beyond develop's 2/3.
-                Assert.AreEqual(critical ? 3 : 2, registration.CurrentVersion);
+                // #196: the stockpile section is record 4/4; the protected descriptor stays 3.
+                Assert.AreEqual(critical ? 3 : 4, registration.CurrentVersion);
                 Assert.AreEqual(1, registration.MinimumReaderVersion);
                 CollectionAssert.AreEquivalent(critical ? new[] { "ledger", "stores", NativeStorageProductionSave.CriticalMarkerEntry } :
                     new[] { "ledger", "stores" }, new List<string>(registration.KnownEntries));
@@ -744,8 +749,8 @@ namespace APISharedTests
         }
 
         // The protection rule in the single-schema format: the actual unenrolled descriptor
-        // (reader 2) reports a protected-3 record TooNew, even when its stores carry the
-        // stockpile section. No activation; the original bytes are written back unchanged.
+        // (reader 4, protected 3 passive) reports a protected-3 record TooNew, even when its
+        // stores carry the stockpile section. No activation; the original bytes are written back unchanged.
         [TestMethod]
         public void UnenrolledReaderTwoKeepsAProtectedThreeRecordPassive()
         {

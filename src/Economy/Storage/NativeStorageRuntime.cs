@@ -157,12 +157,16 @@ namespace APIShared.Economy
         // The normal startup path uses this exact descriptor. Keeping the legacy
         // descriptor at reader2 also makes protected3 archives TooNew/passive in
         // an unenrolled runtime rather than silently dropping their known marker.
-        // Stockpile data is an optional section of the same stores schema, so it adds no
-        // version: protected3 stays TooNew for this reader2 descriptor.
+        // A stores entry with the stockpile section is record 4/4 (#196): reader 2 and the
+        // protected reader 3 report it TooNew and keep its bytes. The ordinary descriptor
+        // reads 1..4 but still treats protected3 as not readable (TooNew/passive), exactly
+        // as the former reader2 descriptor did.
         internal VersionedSaveDataRegistration CreateSaveRegistration(bool critical) =>
-            new VersionedSaveDataRegistration(APISharedPlugin.PluginGuid, NativeStorageProductionSave.RecordIdentifier, critical ? 3 : 2, 1,
+            new VersionedSaveDataRegistration(APISharedPlugin.PluginGuid, NativeStorageProductionSave.RecordIdentifier,
+                critical ? 3 : NativeStorageState.StockpileRecordVersion, 1,
                 critical ? new[] { "ledger", "stores", NativeStorageProductionSave.CriticalMarkerEntry } : new[] { "ledger", "stores" }, Capture, Loaded)
-            { Scope = VersionedSaveScope.SaveGamesAndMaps, SimulationRelevant = true, Prepared = Prepare };
+            { Scope = VersionedSaveScope.SaveGamesAndMaps, SimulationRelevant = true, Prepared = Prepare,
+              PassiveVersions = critical ? null : new[] { 3 } };
 
         private bool EnsureInitialized(out string reason)
         {
@@ -518,8 +522,10 @@ namespace APIShared.Economy
                 if (GoodsWalletNative.Instance.HasAuthorityContext && !Reconcile(false, out _)) return false;
                 state.Capture(out byte[] ledger, out byte[] stores);
                 if (!ReferenceEquals(world, MissionLifecycleService.NativeWorld) || blocked) return false;
-                // Cargo history requires reader 2; untouched worlds retain byte-identical v1 envelopes.
-                writer.UseVersion(state.StoresSchema, state.StoresSchema);
+                // Cargo history requires reader 2 and the stockpile section reader 4; untouched worlds
+                // retain byte-identical v1 envelopes.
+                if (state.RecordVersion > writer.CurrentVersion) return false;
+                writer.UseVersion(state.RecordVersion, state.RecordVersion);
                 writer.Write("ledger", ledger); writer.Write("stores", stores); return true;
             }
         }

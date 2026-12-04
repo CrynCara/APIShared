@@ -140,7 +140,7 @@ namespace APISharedTests
         }
 
         [TestMethod]
-        public void OrdinaryCaptureWithStockpileDataKeepsTheUnprotectedRecordVersion()
+        public void OrdinaryCaptureWithStockpileDataWritesRecordFourWithReaderFour()
         {
             var sectors = new RecordingSectors();
             sectors.Sectors[5] = PadMarker(5);
@@ -150,10 +150,14 @@ namespace APISharedTests
                 Assert.IsTrue(fixture.CurrentState.HasStockpileClaims);
                 byte[] written = fixture.SaveCurrent();
                 Assert.IsNotNull(written);
-                var decoded = VersionedSaveRecordCodec.Decode(written, 2);
+                Assert.AreEqual(VersionedSaveRecordCodec.DecodeStatus.TooNew, VersionedSaveRecordCodec.Decode(written, 2).Status,
+                    "Reader 2 (develop) reports TooNew.");
+                Assert.AreEqual(VersionedSaveRecordCodec.DecodeStatus.TooNew, VersionedSaveRecordCodec.Decode(written, 3).Status,
+                    "The protected reader 3 reports TooNew.");
+                var decoded = VersionedSaveRecordCodec.Decode(written, 4);
                 Assert.AreEqual(VersionedSaveRecordCodec.DecodeStatus.Valid, decoded.Status);
-                Assert.AreEqual(1, decoded.RecordVersion, "No cargo: stores schema 1, record version 1.");
-                Assert.AreEqual(1, decoded.MinimumReaderVersion);
+                Assert.AreEqual(4, decoded.RecordVersion, "The stockpile section declares record 4.");
+                Assert.AreEqual(4, decoded.MinimumReaderVersion, "Older readers cannot read STK1.");
                 CollectionAssert.AreEqual(new[] { "ledger", "stores" }, new List<string>(decoded.Entries.Names));
                 Assert.IsTrue(decoded.Entries.TryGet("stores", out byte[] stores));
                 Assert.AreEqual(1, BitConverter.ToInt32(stores, 4));
@@ -172,11 +176,83 @@ namespace APISharedTests
                 seedStock: SeedWax(true), configure: InstallWax(sectors)))
             lock (fixture.Gate)
             {
+                // A stockpile record is 4/4: the protected reader 3 reports it TooNew and keeps it passive.
                 Assert.IsFalse(fixture.Runtime.TryGetStock(fixture.Good, 1, out _, out string reason));
-                Assert.AreEqual("Protected native storage cannot carry stockpile-sector data.", reason);
+                Assert.AreEqual("The original storage cohort record must remain passive.", reason);
+                Assert.IsTrue(fixture.Handle.KeepsLoadedRecord, "The bytes are kept.");
                 Assert.IsNull(fixture.BoundWorld);
                 Assert.IsFalse(fixture.Runtime.IsCurrentWorldReady);
                 Assert.AreEqual(0, sectors.Calls.Count);
+            }
+        }
+            // #196 numbering: a stores entry with the STK1 section is record 4/4.
+        private static NativeStorageState StockpileState(int visualCode = StockpileMarker.PadVisualCode)
+        {
+            var state = State(false, out _);
+            Assert.IsTrue(state.TryRegisterStockpile(new CustomGoodId("stockpile.owner", "wax"), 48, visualCode, out string reason), reason);
+            return state;
+        }
+
+        // An older build (develop: ordinary reader 2) reports a stockpile record TooNew and keeps it byte for byte.
+        [TestMethod]
+        public void OlderReaderTwoKeepsAStockpileRecordPassiveAndByteExact()
+        {
+            var state = StockpileState();
+            Assert.AreEqual(4, state.RecordVersion);
+            byte[] original = VersionedSaveRecordCodec.Encode(4, 4, Entries(state));
+            var binding = new Binding(state.GetRegistrations());              // reader 2, as on develop
+            binding.Read(original);
+            Assert.IsTrue(binding.Prepared.Blocked);
+            Assert.IsNull(binding.Prepared.State);
+            Assert.IsTrue(binding.Handle.KeepsLoadedRecord);
+            CollectionAssert.AreEqual(original, binding.SaveCurrent());
+        }
+
+        // The STK1 section under a lower record version or reader floor is refused; the bytes stay.
+        [TestMethod]
+        [DataRow(1, 1)]
+        [DataRow(2, 2)]
+        [DataRow(4, 2)]
+        public void StockpileSectionBelowRecordFourStaysBlockedAndByteExact(int recordVersion, int minimumReader)
+        {
+            var state = StockpileState();
+            byte[] original = VersionedSaveRecordCodec.Encode(recordVersion, minimumReader, Entries(state));
+            var binding = new Binding(state.GetRegistrations(), 4);
+            binding.Read(original);
+            Assert.IsTrue(binding.Prepared.Blocked);
+            StringAssert.Contains(binding.Prepared.Reason, "record version 4 and minimum reader 4");
+            Assert.IsTrue(binding.Handle.KeepsLoadedRecord);
+            CollectionAssert.AreEqual(original, binding.SaveCurrent());
+        }
+
+        // A valid 4/4 record restores; the fill look of the catalog survives byte for byte.
+        [TestMethod]
+        public void RecordFourRestoresAndKeepsTheFillLook()
+        {
+            var state = StockpileState(StockpileMarker.FillLookBase + 4);
+            var entries = Entries(state);
+            var binding = new Binding(state.GetRegistrations(), 4);
+            binding.Read(VersionedSaveRecordCodec.Encode(4, 4, entries));
+            Assert.IsFalse(binding.Prepared.Blocked, binding.Prepared.Reason);
+            Assert.IsTrue(binding.Prepared.State.RestoredStockpileSection);
+            binding.Prepared.State.Capture(out _, out byte[] stores);
+            CollectionAssert.AreEqual(entries["stores"], stores);
+        }
+
+        // The actual ordinary descriptor reads 1..4 but keeps protected3 passive (TooNew), and the
+        // protected descriptor (reader 3) reports a 4/4 stockpile record TooNew.
+        [TestMethod]
+        public void DescriptorsDeclareRecordFourAndKeepProtectedThreePassive()
+        {
+            using (var fixture = new RuntimeBinding(false))
+            {
+                VersionedSaveDataRegistration ordinary = fixture.Runtime.CreateSaveRegistration(false);
+                VersionedSaveDataRegistration critical = fixture.Runtime.CreateSaveRegistration(true);
+                Assert.AreEqual(4, ordinary.CurrentVersion);
+                Assert.AreEqual(1, ordinary.MinimumReaderVersion);
+                CollectionAssert.AreEqual(new[] { 3 }, new List<int>(ordinary.PassiveVersions));
+                Assert.AreEqual(3, critical.CurrentVersion);
+                Assert.IsNull(critical.PassiveVersions);
             }
         }
     }
