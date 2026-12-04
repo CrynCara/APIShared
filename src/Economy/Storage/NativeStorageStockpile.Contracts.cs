@@ -3,8 +3,8 @@ using APIShared.Goods;
 namespace APIShared.Economy
 {
     /// <summary>Registration options of a whole-sector stockpile good.</summary>
-    /// <remarks>Both values are fixed for the process. Every peer of a multiplayer session must
-    /// register the same values: they are part of the simulation-relevant storage record.</remarks>
+    /// <remarks>Both values are fixed for the process. They are part of the simulation-relevant
+    /// storage record.</remarks>
     public sealed class NativeStockpileGoodOptions
     {
         /// <summary>Units one claimed 2x2 goods-yard sector holds, 1 to 1000 (for comparison:
@@ -97,13 +97,14 @@ namespace APIShared.Economy
     /// holds one stockpile good of one owner and never native goods at the same time. The
     /// quantities live in the shared private ledger and storage record; the native sector keeps
     /// all counters at zero and carries a marker that every native intake path treats as full.</summary>
-    /// <remarks>All methods require the caller to hold the real engine monitor and a confirmed
-    /// known world. Mutations additionally need a known offline/editor world or a native-tick or
-    /// authenticated-Chore multiplayer boundary, the same order on every peer and new positive
-    /// owner sequences (the owner sequence stream is shared with pooled goods). Retained identical
-    /// retries return AlreadyApplied; changed intents Conflict. Cargo, typed import, retirement,
-    /// protected saves, ally transfers, AI and HUD are not supported for stockpile goods. Goods in
-    /// a demolished, destroyed or captured stockpile are lost as with native goods.</remarks>
+    /// <remarks>Single player and the map editor only: in a multiplayer world every method except
+    /// <see cref="TryGetLastSequence"/> refuses with a reason, and no sector marker is written.
+    /// All methods require the caller to hold the real engine monitor and a confirmed known
+    /// world. Mutations additionally need new positive owner sequences (the owner sequence stream
+    /// is shared with pooled goods). Retained identical retries return AlreadyApplied; changed
+    /// intents Conflict. Cargo, typed import, retirement, protected saves, ally transfers, AI and
+    /// HUD are not supported for stockpile goods. Goods in a demolished, destroyed or captured
+    /// stockpile are lost as with native goods.</remarks>
     public sealed class NativeStockpileGood
     {
         internal readonly CustomGoodId Key;
@@ -168,13 +169,15 @@ namespace APIShared.Economy
         /// protected-save enrollment, for a duplicate ID (pooled or stockpile) and for invalid options.</summary>
         /// <remarks>Stockpile goods always consume whole sectors; there is no capacity opt-out. A
         /// good that should not use stockpile space belongs in the plain goods ledger instead.
-        /// A world that stores stockpile data is saved as storage record version 4 (stores schema 3):
-        /// older APIShared versions keep that whole storage record passive (TooNew).</remarks>
+        /// Registration also succeeds for a later multiplayer session, but every sector path then
+        /// refuses (single player and editor only). The stockpile data is an optional section of
+        /// the one storage record schema; it adds no record version.</remarks>
         public bool TryRegisterStockpileGood(string goodId, NativeStockpileGoodOptions options,
             out NativeStockpileGood good, out string reason) =>
             NativeStorageRuntime.Instance.TryRegisterStockpile(owner, goodId, options, out good, out reason);
         /// <summary>Observes one exact live goods-yard sector while the caller holds the real engine
-        /// monitor in a confirmed known world. Claims nothing and grants no mutation authority.</summary>
+        /// monitor in a confirmed known single-player or editor world. Claims nothing and grants no
+        /// mutation authority. Refused in a multiplayer world.</summary>
         public bool TryObserveStockpileSector(int buildingId, out NativeStockpileSector sector, out string reason) =>
             NativeStorageRuntime.Instance.TryObserveStockpileSector(buildingId, out sector, out reason);
     }

@@ -65,7 +65,7 @@ See [atomic multi-store exchanges](NATIVE_STORAGE.md#atomic-multi-store-exchange
 
 `NativeStorageClient.TryRegisterStockpileGood` and `TryObserveStockpileSector`
 store custom goods in whole goods-yard sectors (`NativeStockpileGood`), sharing
-the ledger, owner sequences and save record. See
+the ledger, owner sequences and save record (single player and editor only). See
 [stockpile sectors](NATIVE_STORAGE.md#stockpile-sectors).
 
 ## External production cargo
