@@ -943,8 +943,10 @@ APIShared.Economy.NativeStockpileGoodOptions | public .ctor()
 APIShared.Economy.NativeStockpileGoodOptions | public APIShared.Economy.NativeStockpileLook Look { get; set; }
 APIShared.Economy.NativeStockpileGoodOptions | public int StackSize { get; set; }
 APIShared.Economy.NativeStockpileLook | public struct APIShared.Economy.NativeStockpileLook
+APIShared.Economy.NativeStockpileLook | public bool FollowsFill { get; }
 APIShared.Economy.NativeStockpileLook | public bool IsEmptyPad { get; }
 APIShared.Economy.NativeStockpileLook | public static APIShared.Economy.NativeStockpileLook EmptyPad { get; }
+APIShared.Economy.NativeStockpileLook | public static APIShared.Economy.NativeStockpileLook VanillaFill(int nativeGood)
 APIShared.Economy.NativeStockpileLook | public static APIShared.Economy.NativeStockpileLook VanillaPile(int nativeGood)
 APIShared.Economy.NativeStockpileLook | public static APIShared.Economy.NativeStockpileLook VanillaPile(int nativeGood, int level)
 APIShared.Economy.NativeStockpileSector | public struct APIShared.Economy.NativeStockpileSector

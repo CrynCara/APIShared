@@ -33,6 +33,15 @@ namespace APIShared.Economy
         /// size. Unsupported goods or levels return <see cref="EmptyPad"/>.</summary>
         public static NativeStockpileLook VanillaPile(int nativeGood, int level) =>
             StockpileMarker.TryVanillaPileCode(nativeGood, level, out int code) ? new NativeStockpileLook(code) : EmptyPad;
+        /// <summary>A vanilla pile of a native good that follows the claimed quantity: the level is
+        /// quantity / stack size of the stockpile good, rounded up, mapped onto that good's native
+        /// levels (planks 2, hops 3, stone 4, iron 6, pitch 7, wheat 9, ale 14, flour 16). The marker
+        /// is rewritten whenever the level changes. Another good returns <see cref="EmptyPad"/>.</summary>
+        /// <param name="nativeGood">Native eGoods index.</param>
+        public static NativeStockpileLook VanillaFill(int nativeGood) =>
+            StockpileMarker.PileLevels(nativeGood) > 0 ? new NativeStockpileLook(StockpileMarker.FillLookBase + nativeGood) : EmptyPad;
+        /// <summary>Whether the look follows the claimed quantity (<see cref="VanillaFill"/>).</summary>
+        public bool FollowsFill => StockpileMarker.IsFillLook(Code);
         /// <summary>Whether this look shows the empty pad (also true for <c>default</c>).</summary>
         public bool IsEmptyPad => Code == 0 || Code == StockpileMarker.PadVisualCode;
         internal int VisualCode => Code == 0 ? StockpileMarker.PadVisualCode : Code;

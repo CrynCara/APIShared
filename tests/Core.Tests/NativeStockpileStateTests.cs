@@ -979,6 +979,51 @@ namespace Core.Tests
         }
 
         [TestMethod]
+        public void FillLookResolvesToTheVanillaLevelOfTheQuantity()
+        {
+            int stone = StockpileMarker.FillLookBase + 4, flour = StockpileMarker.FillLookBase + 16;
+            Assert.IsFalse(StockpileMarker.IsFillLook(StockpileMarker.FillLookBase + 1));
+            Assert.IsTrue(StockpileMarker.IsLookCode(stone) && StockpileMarker.IsLookCode(HopsFull) && !StockpileMarker.IsLookCode(259));
+            // Stone: 48 levels, codes 67 (full) .. 114 (one unit).
+            Assert.AreEqual(114, StockpileMarker.ResolveLook(stone, 1, 48));
+            Assert.AreEqual(91, StockpileMarker.ResolveLook(stone, 24, 48));
+            Assert.AreEqual(67, StockpileMarker.ResolveLook(stone, 48, 48));
+            Assert.AreEqual(67, StockpileMarker.ResolveLook(stone, 60, 48), "an overfull claim shows the full pile");
+            Assert.AreEqual(114, StockpileMarker.ResolveLook(stone, 0, 48), "an empty claim shows the lowest level");
+            // Flour: 32 levels, codes 227 .. 258; a 64-unit stack rounds up onto them.
+            Assert.AreEqual(258, StockpileMarker.ResolveLook(flour, 1, 32));
+            Assert.AreEqual(243, StockpileMarker.ResolveLook(flour, 16, 32));
+            Assert.AreEqual(258, StockpileMarker.ResolveLook(flour, 2, 64));
+            Assert.AreEqual(257, StockpileMarker.ResolveLook(flour, 3, 64));
+            Assert.AreEqual(HopsFull, StockpileMarker.ResolveLook(HopsFull, 1, 48), "a fixed look ignores the quantity");
+        }
+
+        [TestMethod]
+        public void FillLookRewritesTheMarkerOnlyWhenTheLevelChanges()
+        {
+            var state = new NativeStorageState();
+            var candles = new CustomGoodId(Owner, "candles");
+            int flour = StockpileMarker.FillLookBase + 16;
+            Assert.IsTrue(state.TryRegisterStockpile(candles, 64, flour, out string reason), reason);
+            var write = Apply(state, candles, 1, Empty(3), 2).Single();
+            Assert.AreEqual((StockpileMarkerOperation.Apply, 258, 258, 0), (write.Operation, write.VisualCode, write.MaxStack, write.Reserved));
+            write = Apply(state, candles, 2, Visible(3, 258), 1).Single();
+            Assert.AreEqual((StockpileMarkerOperation.Visual, 257), (write.Operation, write.VisualCode), "3 of 64 reaches level 2");
+            Assert.AreEqual(0, Apply(state, candles, 3, Visible(3, 257), 1).Length, "4 of 64 stays on level 2");
+            write = Apply(state, candles, 4, Visible(3, 257), -3).Single();
+            Assert.AreEqual((StockpileMarkerOperation.Visual, 258), (write.Operation, write.VisualCode));
+            Assert.AreEqual(flour, state.GetRegistrations().Single().VisualCode, "the catalog keeps the fill look");
+            // Load: the saved fill look round-trips and an intact marker of another level adopts the current one.
+            NativeStorageState restored = Restore(state);
+            Assert.AreEqual(258, restored.GetStockpileVisualCode(candles, 1));
+            var plan = Plan(StockpileLoadKind.Restored, restored, World(Visible(3, 227)));
+            write = plan.Writes.Single();
+            Assert.AreEqual((3, StockpileMarkerOperation.Visual, 258), (write.Slot, write.Operation, write.VisualCode));
+            write = Apply(state, candles, 5, Visible(3, 258), -1).Single();
+            Assert.AreEqual(StockpileMarkerOperation.Release, write.Operation, "the last unit releases the sector");
+        }
+
+        [TestMethod]
         public void TickRepairOfAnErasedMarkerUsesTheGoodsLook()
         {
             var state = new NativeStorageState();
