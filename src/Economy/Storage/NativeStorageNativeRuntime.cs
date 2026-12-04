@@ -559,6 +559,10 @@ namespace APIShared.Economy
             }
             internal bool TryAdmitAdd(IntPtr manager, int slot, int global, int good, int amount, ref int capacity)
             {
+                // A claimed stockpile sector refuses every call, whatever amount or capacity: a
+                // capacity of zero clears the selected counter and a successful add recomputes
+                // AGG (C05B0), both of which would erase the marker. The Original is not invoked.
+                if (installation.Ready && NativeStorageRuntime.Instance.IsStockpileClaimed(slot, unchecked((uint)global))) return false;
                 if (!Active || amount <= 0 || capacity <= 0) return true;
                 try
                 {

@@ -65,6 +65,16 @@ namespace APIShared.Economy
         internal bool IsStockpileClaimed(int slot) =>
             slot > 0 && slot < BuildingSlots && stockpile.Index[slot].Quantity != 0;
 
+        // Lock-free hook read of one exact sector (slot and GlobalId). A slot that was reused for a
+        // new building since the claim was published is not claimed; the tick reconciles it.
+        internal bool IsStockpileClaimed(int slot, uint globalId)
+        {
+            if (slot <= 0 || slot >= BuildingSlots || globalId == 0) return false;
+            StockpileTable table = stockpile;
+            StockpileIndexEntry entry = table.Index[slot];
+            return entry.Quantity != 0 && table.Claims[entry.Position].GlobalId == globalId;
+        }
+
         internal bool TryGetStockpileClaim(int slot, out StockpileClaim claim)
         {
             claim = default;

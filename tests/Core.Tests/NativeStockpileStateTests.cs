@@ -809,6 +809,23 @@ namespace Core.Tests
             StockpileProbe.FromCounters(slot, (uint)(slot * 10), player, Counters(), 1, code, 0, 0);
 
         [TestMethod]
+        public void HookReadClaimsOnlyTheExactPublishedSector()
+        {
+            var state = new NativeStorageState();
+            var wax = Register(state);
+            Assert.IsFalse(state.IsStockpileClaimed(4, 40), "nothing is claimed before a deposit");
+            Apply(state, wax, 1, Empty(4), 9);
+            Assert.IsTrue(state.IsStockpileClaimed(4, 40));
+            Assert.IsFalse(state.IsStockpileClaimed(4, 41), "a reused slot with a new GlobalId is not the claimed sector");
+            Assert.IsFalse(state.IsStockpileClaimed(5, 50));
+            Assert.IsFalse(state.IsStockpileClaimed(4, 0));
+            Assert.IsFalse(state.IsStockpileClaimed(0, 40));
+            Assert.IsFalse(state.IsStockpileClaimed(4000, 40));
+            Apply(state, wax, 2, Marked(4), -9);
+            Assert.IsFalse(state.IsStockpileClaimed(4, 40), "a released sector is open to native goods again");
+        }
+
+        [TestMethod]
         public void TickAcceptsAVisibleMarkerWithoutWrites()
         {
             var state = new NativeStorageState();

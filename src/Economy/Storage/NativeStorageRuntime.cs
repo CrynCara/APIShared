@@ -422,6 +422,16 @@ namespace APIShared.Economy
             sequence = state.GetLastSequence(owner); reason = string.Empty; return true;
         }
 
+        // Lock-free read for the native stockpile guards (AddGood admission, BD490 arrival). True
+        // only for an exact published claim of the bound current world; it never binds a world.
+        internal bool IsStockpileClaimed(int slot, uint globalId)
+        {
+            object world = Volatile.Read(ref boundWorld);
+            NativeStorageState current = state;
+            return world != null && current != null && ReferenceEquals(world, MissionLifecycleService.NativeWorld) &&
+                current.IsStockpileClaimed(slot, globalId);
+        }
+
         internal bool TryGetNativeOccupied(NativeStorageProbe probe, out int occupied)
         {
             occupied = 0;
