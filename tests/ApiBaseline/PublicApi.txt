@@ -3682,6 +3682,8 @@ APIShared.Presentation.MapperSelectionCameraPreEventArgs | public bool SuppressC
 APIShared.Presentation.MapperSelectionCameraPreEventArgs | public int Mapper { get; }
 APIShared.Presentation.MapperSelectionCameraPreEventArgs | public long SessionId { get; }
 APIShared.Presentation.MapperSelectionCameraPreEventArgs | public object State { get; set; }
+APIShared.Presentation.MapperStartEvents | public static class APIShared.Presentation.MapperStartEvents
+APIShared.Presentation.MapperStartEvents | public static bool TryRegister(string ownerGuid, string registrationId, System.Action<int> starting, System.Action<int, int> completed, bool initiallyEnabled, out APIShared.Presentation.PresentationRegistration registration, out string reason, int order = 0)
 APIShared.Presentation.MarketSelectionContext | public struct APIShared.Presentation.MarketSelectionContext
 APIShared.Presentation.MarketSelectionContext | public int BuildingId { get; }
 APIShared.Presentation.MarketSelectionContext | public int NativeAnchor { get; }
@@ -3703,7 +3705,6 @@ APIShared.Presentation.MarketSelectionTrade | public APIShared.Presentation.Mark
 APIShared.Presentation.MarketSelectionTrade | public int Quantity { get; }
 APIShared.Presentation.MarketSelections | public static class APIShared.Presentation.MarketSelections
 APIShared.Presentation.MarketSelections | public static bool TryRegister(string ownerGuid, string selectionId, System.Func<APIShared.Presentation.MarketSelectionTrade, bool> submit, out APIShared.Presentation.MarketSelectionRegistration registration, out string reason)
-
 APIShared.Presentation.MissionOverContinuation | public sealed class APIShared.Presentation.MissionOverContinuation
 APIShared.Presentation.MissionOverContinuation | public bool TryInvoke()
 APIShared.Presentation.MissionOverEvents | public static class APIShared.Presentation.MissionOverEvents
