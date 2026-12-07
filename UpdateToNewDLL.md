@@ -112,6 +112,7 @@ function bytes or SHA-256 pins and exact displaced spans are in the definition.
 | Granary free count | `BD470`, 32 bytes | `int(manager,slot,unusedGood,capacity)`; signed free count |
 | Native destination finder | `BF9F0`, 348 bytes | Its Granary branch recomputes native aggregate, checks space and reachability, then tries the next candidate |
 | Native aggregate recomputation | `C05B0`, 127 bytes | `int(manager,slot)`; writes derived native fields and returns the total in EAX |
+| Granary tick | `B23F0`, 1854 bytes | Moves incoming food into the current Granary while the `C05B0` aggregate is below 250 |
 
 `C6EA0` validates Armory type, alive state and owner. It starts at 50 and subtracts
 all 25 native good counters, not just the requested good. Its fifth argument is at
@@ -162,6 +163,65 @@ for the three entries. Production uses NativeX64 Indirect detours with shorter
 displaced spans: `C6EA0+6 -> C6EA6`, `C6FC0+10 -> C6FCA`, and
 `BD470+10 -> BD47A`. Validate the actual backend scheme, trampoline and untouched
 continuation against these production spans, not the longer audit windows.
+
+### Granary tick apertures
+
+The Granary building tick `B23F0` (vtable type `0x13`, 1854 bytes to `B2B2E`,
+SHA-256 `470AC40D86BD0AB55BF9ED10C7A484E119CC482BBF5FA32E1AF667632EBBD6C5`)
+moves queued incoming food into the current Granary. The transfer runs only when
+the tick counter at RVA `3665F58` has its low two bits clear (every fourth tick),
+the global state DWORD at RVA `3665F28` is neither 1 nor 6 (`B2472..B2483`), and
+the owner record's DWORD at `+0x392C` (`[RDI+RSI+0x1324EC]`, `B2490`) is zero;
+otherwise it jumps to `B26F8`. The meanings of that state and owner field were not
+qualified. When the transfer runs, it handles bread, cheese, meat and apples in turn.
+For each type with a positive owner queue, it calls `C05B0` and moves one unit only
+while the returned native aggregate is below 250. Without an
+adjustment, virtual Granary goods would not count and native food could overfill a
+Granary that already holds custom stock.
+
+| Aperture (19 bytes) | Original instructions | Continuation |
+| --- | --- | --- |
+| `[B24B2,B24C5)` | `LEA RCX,[manager]`; `MOV EDX,ESI`; `CALL C05B0`; `CMP EAX,250` | `JGE B2520` |
+| `[B2534,B2547)` | `MOV EDX,ESI`; `LEA RCX,[manager]`; `CALL C05B0`; `CMP EAX,250` | `JGE B25A7` |
+| `[B25BB,B25CE)` | same as above | `JGE B262E` |
+| `[B2642,B2655)` | same as above | `JGE B26B2` |
+
+`ESI` is the current building slot and the RIP-relative LEA target is the building
+manager at RVA `64CCBB0`. Each stub reproduces both arguments and runs the native
+recomputation once. When demand is active, a tick-specific callback adds custom
+occupancy to EAX; it shares its decision with the finder filter. The stub then
+replays `CMP EAX,250` and continues at the unchanged JGE. Custom goods consume
+capacity on every intake path. Like the finder, the tick reports the Granary as
+full (`Int32.MaxValue`) when custom occupancy is unknown. That covers an unavailable
+protected read, a callback fault (logged once) and a ledger refusal. The JGE then
+skips the transfer and the food stays in the owner's queue for a later tick, so a
+failed read can delay intake but never exceed the combined limit. Once the tick stub
+observes demand, a failed current-world recheck also defers the transfer. The
+zero-demand path continues with the native aggregate.
+A Ghidra flow-reference scan of the whole function found no branch into any
+aperture interior; the four JGE targets lie outside the apertures.
+
+The later `CALL C05B0; CMP EAX,230` at `B26D2`/`B26DE` writes zero to the owner
+record's `+0x2AD8` while this Granary's native aggregate is below 230. A full
+operand scan finds no other direct writer. The only readers are the AI build-step
+functions `51790` (at `51C22`) and `52270` (at `532DF`). Each of them skips AIV
+build item `0x50` while that field is zero; the neighbouring field `+0x2ADC` gates
+item `0x51` in the same way. The field therefore steers AI construction only, not
+food buying or delivery. The set path, and whether item `0x50` is a Granary, were
+not qualified. The comparison counts native goods only and stays native, so AI
+Granary expansion ignores virtual Granary goods.
+
+Validation is split. The load snapshot must match the full-function SHA-256,
+every aperture and its two-byte JGE continuation. Before publication, the live
+food-transfer section `[B24AB,B26B7)` must still equal that snapshot. This
+section covers the slot loads into ESI, the four transfer blocks, the JGE
+continuations and their targets. Only that section is registered: the apertures
+as Exclusive, the rest as Observe. A foreign patch elsewhere in `B23F0` (for
+example at its entry or in the pile/stock aggregation after `B26B7`) therefore
+does not disable the cohort. A foreign patch inside the section, or a load image
+with a different `B23F0`, makes the whole NativeStorage native cohort unavailable.
+That cohort includes Armory admission, the finder and the AddGood coordination,
+because the cohort is published as one unit.
 
 ### Shared AddGood invocation
 

@@ -29,9 +29,9 @@ namespace APISharedTests
             internal readonly List<string> Events = new List<string>();
             internal Func<Envelope, bool> Withhold;
             internal long Now = 1000;
-            internal Mesh(bool allEarly = false)
+            internal Mesh(bool allEarly = false, int lateBytes = 0)
             {
-                for (int i = 1; i <= 3; i++) Nodes.Add(new Node(this, i, allEarly));
+                for (int i = 1; i <= 3; i++) Nodes.Add(new Node(this, i, allEarly, lateBytes));
             }
             internal Node Host => Nodes[0];
             internal void Start() { foreach (var node in Nodes) node.Engine(node.Session.OnNativeStart); }
@@ -95,9 +95,10 @@ namespace APISharedTests
             internal readonly List<byte[]> Published = new List<byte[]>();
             private ulong nonce;
             internal ulong Nonce => nonce;
-            internal Node(Mesh mesh, int id, bool allEarly)
+            internal Node(Mesh mesh, int id, bool allEarly, int lateBytes)
             {
                 this.mesh = mesh; Id = id; Steam = (ulong)(1000 + id); nonce = Steam;
+                if (lateBytes > 0) Late = Enumerable.Repeat((byte)29, lateBytes).ToArray();
                 if (id == 3) { Early = 18; Late[Late.Length - 1] = 30; }
                 World = NewWorld(1);
                 var records = new[]
@@ -247,6 +248,124 @@ namespace APISharedTests
             mesh.Pump(); mesh.Run();
             Assert.IsTrue(mesh.ReleaseHost()); mesh.ReleaseClients();
             Assert.IsTrue(mesh.Host.Chunks > Packet.Window);
+        }
+
+        [TestMethod]
+        public void RecordBeyondFormerOneMiBLimitTransfersWithoutTruncation()
+        {
+            var mesh = new Mesh(lateBytes: 1024 * 1024 + Packet.ChunkBytes + 37);
+            mesh.Start(); mesh.PrepareAll();
+            Assert.IsTrue(mesh.ReleaseHost()); mesh.ReleaseClients();
+            foreach(var node in mesh.Nodes)
+            {
+                Assert.IsFalse(node.Faulted);
+                CollectionAssert.AreEqual(mesh.Host.Late,node.Published[1]);
+            }
+            Assert.IsTrue(mesh.Nodes[2].ChunksReceived > 1024 * 1024 / Packet.ChunkBytes);
+        }
+
+        [DataTestMethod]
+        [DataRow(200)]
+        [DataRow(400)]
+        public void SupportedMaxRecordCompletesWhileEveryWindowMakesProgress(int roundTripMilliseconds)
+        {
+            var mesh = new Mesh(lateBytes: Packet.MaxRecordBytes);
+            int acknowledgedWindows = 0;
+            mesh.Withhold = item =>
+            {
+                if (item.Packet.Operation == Packet.Kind.Progress && item.Packet.Index == 1)
+                {
+                    acknowledgedWindows++;
+                    mesh.Now += roundTripMilliseconds;
+                    foreach (var node in mesh.Nodes) node.Engine(node.Session.OnEngineRun);
+                }
+                return false;
+            };
+            mesh.Start(); mesh.PrepareAll();
+            Assert.IsTrue(mesh.ReleaseHost(),
+                $"Stopped at {acknowledgedWindows} windows: {string.Join(" | ", mesh.Nodes.Select(n => n.Fault))}");
+            mesh.ReleaseClients();
+            Assert.AreEqual(Packet.MaxRecordBytes / (Packet.ChunkBytes * Packet.Window), acknowledgedWindows);
+            foreach (var node in mesh.Nodes)
+            {
+                Assert.IsFalse(node.Faulted);
+                CollectionAssert.AreEqual(mesh.Host.Late, node.Published[1]);
+            }
+        }
+
+        [TestMethod]
+        public void StalledPeerExpiresDespiteAnotherPeersValidProgress()
+        {
+            var mesh = new Mesh(lateBytes: Packet.MaxRecordBytes);
+            // Both clients now require the late record. Drop only client 2's payload.
+            mesh.Nodes[1].Late[0] = 77;
+            mesh.Withhold = item =>
+            {
+                if (item.To.Id == 2 && item.Packet.Operation == Packet.Kind.Chunk) return true;
+                if (item.Packet.Operation == Packet.Kind.Progress && item.Packet.Index == 1)
+                {
+                    mesh.Now += 400;
+                    foreach (var node in mesh.Nodes) node.Engine(node.Session.OnEngineRun);
+                }
+                return false;
+            };
+            mesh.Start(); mesh.PrepareAll();
+            Assert.IsTrue(mesh.Host.Faulted);
+            StringAssert.Contains(mesh.Host.Fault, "peer to make progress");
+            Assert.IsFalse(mesh.ReleaseHost());
+            Assert.AreEqual(0, mesh.Nodes.Sum(n => n.Commits));
+        }
+
+        [TestMethod]
+        public void UnchangedControlPacketsCannotExtendStalledHostOrReadyClient()
+        {
+            var mesh = new Mesh();
+            Envelope advance = null, manifest = null, hello = null, ready = null;
+            mesh.Withhold = item =>
+            {
+                if (item.To.Id == 2 && item.Packet.Operation == Packet.Kind.Advance) advance = item;
+                if (item.To.Id == 2 && item.Packet.Operation == Packet.Kind.Manifest) manifest = item;
+                if (item.From.Id == 2 && item.Packet.Operation == Packet.Kind.Hello) hello = item;
+                if (item.From.Id == 2 && item.Packet.Operation == Packet.Kind.Ready) ready = item;
+                return false;
+            };
+            mesh.Start(); mesh.PrepareAll();
+            Assert.IsNotNull(advance); Assert.IsNotNull(manifest);
+            Assert.IsNotNull(hello); Assert.IsNotNull(ready);
+            for (int i = 0; i < 3; i++)
+            {
+                mesh.Now += 30000;
+                foreach (var item in new[] { advance, manifest, hello, ready })
+                    item.To.Session.Receive(item.From.Steam, item.Packet);
+                mesh.Pump();
+            }
+            mesh.Run();
+            Assert.IsTrue(mesh.Host.Faulted);
+            Assert.IsTrue(mesh.Nodes[1].Faulted, "A ready client must still detect a silent host.");
+            Assert.AreEqual(0, mesh.Nodes.Sum(n => n.Commits));
+        }
+
+        [TestMethod]
+        public void MidTransferSilenceAndLateValidWindowCannotReviveExpiredAttempt()
+        {
+            foreach (bool lateWindow in new[] { false, true })
+            {
+                var mesh = new Mesh();
+                var held = new List<Envelope>();
+                mesh.Withhold = item =>
+                {
+                    if (item.Packet.Operation != Packet.Kind.Progress || item.Packet.Index != 1) return false;
+                    held.Add(item); return true;
+                };
+                mesh.Start(); mesh.PrepareAll();
+                Assert.AreEqual(1, held.Count);
+                mesh.Now += 90000;
+                if (lateWindow) mesh.Host.Session.Receive(held[0].From.Steam, held[0].Packet);
+                mesh.Run();
+                Assert.IsTrue(mesh.Host.Faulted);
+                Assert.IsTrue(mesh.Nodes[2].Faulted);
+                Assert.AreEqual(0, mesh.Nodes.Sum(n => n.Commits));
+            }
         }
 
         [TestMethod]

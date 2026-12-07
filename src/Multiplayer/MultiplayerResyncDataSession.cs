@@ -82,7 +82,7 @@ namespace APIShared.Multiplayer
             internal bool RosterVerified, ReadySubmitted, Released, Committed;
             internal string Fault;
             internal int ReceiveIndex = -1, Received;
-            internal int RequestedRecords, TransferredBytes;
+            internal int RequestedRecords, TransferredBytes, Advance;
         }
 
         private sealed class Peer
@@ -91,6 +91,7 @@ namespace APIShared.Multiplayer
             internal readonly bool[] Delivered;
             internal ulong Nonce;
             internal bool Ready;
+            internal long Deadline;
             internal int Index = -1, Sent, Acknowledged;
         }
 
@@ -153,8 +154,7 @@ namespace APIShared.Multiplayer
                     if (services.NativeRepairState() == 0)
                     { Fail(attempt, "Vanilla aborted the repair before shared data committed."); return; }
                     long now = services.Timestamp();
-                    if (attempt.Deadline != 0 && now >= attempt.Deadline)
-                    { Fail(attempt, "Timed out waiting for the resync data transfer."); return; }
+                    if (CheckDeadline(attempt, now)) return;
                     if (attempt.IsHost) return;
                     if (attempt.Deadline == 0 && services.IsClientReady())
                         SetDeadline(attempt, now);
@@ -210,7 +210,9 @@ namespace APIShared.Multiplayer
                     { Fail(attempt, "The native host or repair roster changed."); return false; }
                     if (attempt.Prepared == null)
                     {
-                        SetDeadline(attempt, services.Timestamp());
+                        long now = services.Timestamp();
+                        SetDeadline(attempt, now);
+                        foreach (var peer in attempt.Peers.Values) peer.Deadline = attempt.Deadline;
                         attempt.Records = CaptureRecords(providers, attempt.Records ?? new byte[providers.Count][], earlyOnly: false);
                         attempt.Prepared = Prepare(attempt.Records);
                         if (attempt.Manifest == null)
@@ -303,6 +305,19 @@ namespace APIShared.Multiplayer
                 current = null;
             }
             services.Completed(completed.Repair, providers.Count, completed.RequestedRecords, completed.TransferredBytes);
+        }
+
+        // Run and receive share expiry checks: a delayed dispatcher must not revive
+        // an already expired attempt merely by delivering a valid next packet.
+        private bool CheckDeadline(Attempt attempt, long now)
+        {
+            if (attempt.Deadline != 0 && now >= attempt.Deadline)
+            { Fail(attempt, "Timed out waiting for the resync data transfer."); return true; }
+            if (attempt.IsHost)
+                foreach (var peer in attempt.Peers.Values)
+                    if (!peer.Ready && peer.Deadline != 0 && now >= peer.Deadline)
+                    { Fail(attempt, "Timed out waiting for a resync peer to make progress."); return true; }
+            return false;
         }
 
         private void SetDeadline(Attempt attempt, long now) =>
