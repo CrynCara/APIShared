@@ -707,7 +707,7 @@ losses and markers without a saved claim (orphans) are released.
 
 **Saves.** Stockpile data is an optional section of the one NativeStorage record and
 its stores schema; it adds no schema version. Stockpile catalog entries carry their
-stack size and look inline (including a fill look), and a tagged claim section
+stack size and look inline, and a tagged claim section
 (`STK1`) follows the schema body exactly when the catalog holds a stockpile good.
 Because an older reader cannot read that section, such a record declares **record
 version 4 with minimum reader 4**: an older build (ordinary reader 2, or the protected

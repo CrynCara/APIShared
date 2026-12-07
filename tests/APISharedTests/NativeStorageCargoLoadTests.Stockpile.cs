@@ -225,11 +225,11 @@ namespace APISharedTests
             CollectionAssert.AreEqual(original, binding.SaveCurrent());
         }
 
-        // A valid 4/4 record restores; the fill look of the catalog survives byte for byte.
+        // A valid 4/4 record restores; the stockpile catalog survives byte for byte.
         [TestMethod]
-        public void RecordFourRestoresAndKeepsTheFillLook()
+        public void RecordFourRestoresAndKeepsTheCatalog()
         {
-            var state = StockpileState(StockpileMarker.FillLookBase + 4);
+            var state = StockpileState();
             var entries = Entries(state);
             var binding = new Binding(state.GetRegistrations(), 4);
             binding.Read(VersionedSaveRecordCodec.Encode(4, 4, entries));
