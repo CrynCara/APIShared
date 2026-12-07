@@ -208,7 +208,8 @@ namespace APIShared.Economy
             if (!RetirementContext(out object world, out NativeStorageState current, out _)) return false;
             current.Capture(out byte[] goods, out byte[] stores);
             if (!ReferenceEquals(world, MissionLifecycleService.NativeWorld) || blocked) return false;
-            writer.UseVersion(current.StoresSchema, current.StoresSchema);
+            if (current.RecordVersion > writer.CurrentVersion) return false;
+            writer.UseVersion(current.RecordVersion, current.RecordVersion);
             writer.Write("ledger", goods); writer.Write("stores", stores); return true;
         }
     }
