@@ -682,9 +682,10 @@ Vanilla before context creation and uses a value-type playback sink thereafter.
 Callback-backed tests enter the same dispatch core. Internal target reads use
 the clip reference directly; the public immutable SoundTarget behavior is kept.
 Audio args hold one typed rollback checkpoint while each Pre callback runs and
-release its saved clip on Freeze. The broker allocates owner-State storage only
-when a Pre has a matching Accepted/Post receiver. Static factories receive
-explicit context rather than capturing invocation objects. Public args and
+release its saved clip on Freeze. The broker's invocation is a stack-only view, not
+a heap object; it allocates owner-State storage only when a successful Pre supplies
+non-null State for a matching Accepted/Post receiver. Static factories receive
+explicit context rather than capturing the invocation. Public args and
 results are not pooled and can still be retained by observers.
 
 Permanent native bridges remain installed without audio demand; a dormant call does
@@ -745,17 +746,24 @@ is outside the matrix; the original playback is a static no-op, callbacks only
 multiply by one or observe. Timing is indicative and uses the median of five
 samples; scheduling/GC vary. Allocation assertions
 are strict for dormant paths; timing has no pass/fail threshold or FPS implication.
+Bytes were re-measured on the same host for develop 8e3061f and after the
+shared registry's invocation became a stack-only view (56 bytes less per observed
+call; see [broker measurements](THIRD_PARTY_GUIDE.md#stack-only-invocation)). The
+Pre callbacks set no State, so Pre + Post rows need no owner-State array. The ns
+column is from the original run. Six alternating runs per build of the same matrix
+showed minimums within -5% to +6% of 8e3061f; several medians moved the other way,
+so this shared host resolves no timing difference.
 
-| Registrations / callbacks | Bytes per call | ns per call |
-| --- | ---: | ---: |
-| 0 | 0 | 27.3 |
-| 1 / Pre | 144 | 184.0 |
-| 1 / Post | 232 | 216.1 |
-| 1 / Pre + Post | 264 | 257.6 |
-| 16 / Pre | 144 | 721.0 |
-| 16 / Post | 1552 | 857.4 |
-| 16 / Pre + Post | 1704 | 1447.7 |
-| 16 / all disabled | 0 | 66.2 |
+| Registrations / callbacks | Bytes per call, 8e3061f | Bytes per call | ns per call |
+| --- | ---: | ---: | ---: |
+| 0 | 0 | 0 | 27.3 |
+| 1 / Pre | 144 | 88 | 184.0 |
+| 1 / Post | 232 | 176 | 216.1 |
+| 1 / Pre + Post | 232 | 176 | 257.6 |
+| 16 / Pre | 144 | 88 | 721.0 |
+| 16 / Post | 1552 | 1496 | 857.4 |
+| 16 / Pre + Post | 1552 | 1496 | 1447.7 |
+| 16 / all disabled | 0 | 0 | 66.2 |
 
 The matrix measures the general registry scenarios. Separate tests clone the
 actual compiled IL entry and production guard, replace only Unity's original
