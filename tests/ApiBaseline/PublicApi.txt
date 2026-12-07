@@ -926,6 +926,46 @@ APIShared.Economy.NativeCargoSnapshot | public int Remaining { get; }
 APIShared.Economy.NativeCargoSnapshot | public long CreationSequence { get; }
 APIShared.Economy.NativeCargoSnapshot | public string GoodId { get; }
 APIShared.Economy.NativeCargoSnapshot | public string OwnerGuid { get; }
+APIShared.Economy.NativeStockpileGood | public sealed class APIShared.Economy.NativeStockpileGood
+APIShared.Economy.NativeStockpileGood | public bool TryExchange(APIShared.Economy.NativeStockpileSector sector, long operationSequence, int quantityDelta, int goldDelta, out APIShared.Goods.GoodsTransactionStatus status, out string reason)
+APIShared.Economy.NativeStockpileGood | public bool TryExchangePlayer(int playerId, long operationSequence, int quantityDelta, int goldDelta, out APIShared.Goods.GoodsTransactionStatus status, out string reason)
+APIShared.Economy.NativeStockpileGood | public bool TryFindDepositSector(int playerId, int amount, int? fromTileX, int? fromTileY, out APIShared.Economy.NativeStockpileSector sector, out string reason)
+APIShared.Economy.NativeStockpileGood | public bool TryFindWithdrawSector(int playerId, int amount, int? fromTileX, int? fromTileY, out APIShared.Economy.NativeStockpileSector sector, out string reason)
+APIShared.Economy.NativeStockpileGood | public bool TryGetFreeSpace(int playerId, out int space, out string reason)
+APIShared.Economy.NativeStockpileGood | public bool TryGetLastSequence(out long sequence, out string reason)
+APIShared.Economy.NativeStockpileGood | public bool TryGetQuantity(APIShared.Economy.NativeStockpileSector sector, out int quantity, out string reason)
+APIShared.Economy.NativeStockpileGood | public bool TryGetStock(int playerId, out APIShared.Goods.GoodsBalance balance, out string reason)
+APIShared.Economy.NativeStockpileGood | public int StackSize { get; }
+APIShared.Economy.NativeStockpileGood | public string GoodId { get; }
+APIShared.Economy.NativeStockpileGood | public string OwnerGuid { get; }
+APIShared.Economy.NativeStockpileGoodOptions | public sealed class APIShared.Economy.NativeStockpileGoodOptions
+APIShared.Economy.NativeStockpileGoodOptions | public .ctor()
+APIShared.Economy.NativeStockpileGoodOptions | public APIShared.Economy.NativeStockpileLook Look { get; set; }
+APIShared.Economy.NativeStockpileGoodOptions | public int StackSize { get; set; }
+APIShared.Economy.NativeStockpileLook | public struct APIShared.Economy.NativeStockpileLook
+APIShared.Economy.NativeStockpileLook | public bool IsEmptyPad { get; }
+APIShared.Economy.NativeStockpileLook | public static APIShared.Economy.NativeStockpileLook EmptyPad { get; }
+APIShared.Economy.NativeStockpileLook | public static APIShared.Economy.NativeStockpileLook VanillaPile(int nativeGood)
+APIShared.Economy.NativeStockpileLook | public static APIShared.Economy.NativeStockpileLook VanillaPile(int nativeGood, int level)
+APIShared.Economy.NativeStockpileSector | public struct APIShared.Economy.NativeStockpileSector
+APIShared.Economy.NativeStockpileSector | public APIShared.Economy.NativeStockpileSectorState State { get; }
+APIShared.Economy.NativeStockpileSector | public bool IsClaimedBy(APIShared.Economy.NativeStockpileGood good)
+APIShared.Economy.NativeStockpileSector | public int BuildingId { get; }
+APIShared.Economy.NativeStockpileSector | public int ClaimCapacity { get; }
+APIShared.Economy.NativeStockpileSector | public int ClaimedQuantity { get; }
+APIShared.Economy.NativeStockpileSector | public int GroupId { get; }
+APIShared.Economy.NativeStockpileSector | public int NativeGood { get; }
+APIShared.Economy.NativeStockpileSector | public int NativeQuantity { get; }
+APIShared.Economy.NativeStockpileSector | public int PlayerId { get; }
+APIShared.Economy.NativeStockpileSector | public int TileX { get; }
+APIShared.Economy.NativeStockpileSector | public int TileY { get; }
+APIShared.Economy.NativeStockpileSector | public uint GlobalId { get; }
+APIShared.Economy.NativeStockpileSectorState | public enum APIShared.Economy.NativeStockpileSectorState : int
+APIShared.Economy.NativeStockpileSectorState | Claimed = 3
+APIShared.Economy.NativeStockpileSectorState | Foreign = 4
+APIShared.Economy.NativeStockpileSectorState | NativeEmpty = 1
+APIShared.Economy.NativeStockpileSectorState | NativeGoods = 2
+APIShared.Economy.NativeStockpileSectorState | Unavailable = 0
 APIShared.Economy.NativeStorageArmoryCapacity | public sealed class APIShared.Economy.NativeStorageArmoryCapacity
 APIShared.Economy.NativeStorageArmoryCapacity | public bool TryPrepareArchive<TState>(APIShared.Savegames.VersionedSaveLoad load, byte[] expectedNativeStorageFingerprint, TState state, System.ReadOnlySpan<APIShared.Economy.NativeStorageArmoryClaim> claims, out APIShared.Economy.NativeStorageArmoryWorld<TState> world, out string reason) where TState : class
 APIShared.Economy.NativeStorageArmoryCapacity | public bool TryPrepareEditorCreated<TState>(APIShared.MissionContext context, TState emptyState, out APIShared.Economy.NativeStorageArmoryWorld<TState> world, out string reason) where TState : class
@@ -960,10 +1000,12 @@ APIShared.Economy.NativeStorageClient | public bool TryExchangeBatch(long operat
 APIShared.Economy.NativeStorageClient | public bool TryGetCargo(long creationSequence, out APIShared.Economy.NativeCargoSnapshot cargo, out string reason)
 APIShared.Economy.NativeStorageClient | public bool TryGetLastCargoSequence(out long sequence, out string reason)
 APIShared.Economy.NativeStorageClient | public bool TryObserve(int buildingId, out APIShared.Economy.NativeStorageSnapshot storage, out string reason)
+APIShared.Economy.NativeStorageClient | public bool TryObserveStockpileSector(int buildingId, out APIShared.Economy.NativeStockpileSector sector, out string reason)
 APIShared.Economy.NativeStorageClient | public bool TryPrepareImport(APIShared.Savegames.CriticalSaveParticipant participant, APIShared.Savegames.VersionedSaveLoad load, System.Collections.Generic.IReadOnlyList<APIShared.Economy.NativeStorageImportAllocation> allocations, System.Collections.Generic.IReadOnlyList<APIShared.Economy.NativeStorageImportCargo> cargo, out APIShared.Economy.NativeStorageImportPlan plan, out string reason)
 APIShared.Economy.NativeStorageClient | public bool TryRegisterGood(string goodId, APIShared.Economy.NativeStoragePool pool, out APIShared.Economy.NativeStoredGood good, out string reason)
 APIShared.Economy.NativeStorageClient | public bool TryRegisterPrivateArmoryCapacity(APIShared.Economy.NativeStorageRetirement retirement, APIShared.Savegames.CriticalSaveParticipant participant, out APIShared.Economy.NativeStorageArmoryCapacity capacity, out string reason)
 APIShared.Economy.NativeStorageClient | public bool TryRegisterRetirement(string goodId, out APIShared.Economy.NativeStorageRetirement retirement, out string reason)
+APIShared.Economy.NativeStorageClient | public bool TryRegisterStockpileGood(string goodId, APIShared.Economy.NativeStockpileGoodOptions options, out APIShared.Economy.NativeStockpileGood good, out string reason)
 APIShared.Economy.NativeStorageClient | public static int MaximumImportAccounts { get; }
 APIShared.Economy.NativeStorageClient | public static int MaximumImportAllocations { get; }
 APIShared.Economy.NativeStorageClient | public static int MaximumImportCargo { get; }

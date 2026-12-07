@@ -7,7 +7,7 @@ namespace APIShared.Economy
 {
     internal sealed partial class NativeStorageState
     {
-        internal bool HasPreparedPublication => activePlan != null || activeCargoPlan != null;
+        internal bool HasPreparedPublication => activePlan != null || activeCargoPlan != null || activeStockpilePlan != null;
 
         // Private activation must prove an existing saved identity with no target stock
         // remaining. Both the decoded original and the current owner use this check.
@@ -29,6 +29,8 @@ namespace APIShared.Economy
         {
             if (!ValidGood(good) || !catalog.ContainsKey(good))
             { reason = "The saved storage good is unknown or invalid."; return false; }
+            if (catalog[good].Kind == StoragePool.Stockpile)
+            { reason = "Stockpile-sector goods do not support retirement."; return false; }
             foreach (CargoLot lot in cargo.Lots.Values)
                 if (lot.Good.Equals(good) && lot.Remaining > 0)
                 { reason = "The storage good still has undelivered cargo."; return false; }

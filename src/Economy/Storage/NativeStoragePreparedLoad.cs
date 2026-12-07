@@ -16,6 +16,9 @@ namespace APIShared.Economy
         internal bool Blocked { get; private set; }
         internal bool MayContainCargo { get; private set; }
         internal string Reason { get; private set; }
+        // NoRecord/OutOfScope or an explicit blank world: this world has no saved claims, so
+        // stockpile activation releases every orphan marker it finds.
+        internal bool Absent { get; private set; }
 
         // Decoder-only callers acquire no world ownership. The runtime supplies the current
         // executing attempt explicitly; a ready/global context cannot lend its ID to an archive.
@@ -26,7 +29,7 @@ namespace APIShared.Economy
             long? executingSession)
         {
             MissionSessionId = load?.MissionSessionId ?? 0;
-            State = null; Blocked = false; MayContainCargo = true; Reason = string.Empty;
+            State = null; Blocked = false; MayContainCargo = true; Reason = string.Empty; Absent = false;
             try
             {
                 if (load == null || definitions == null) throw new InvalidDataException("Storage preparation has no load or registered catalogue.");
@@ -38,8 +41,8 @@ namespace APIShared.Economy
                 {
                     var empty = new NativeStorageState();
                     foreach (var entry in definitions)
-                        if (!empty.TryRegister(entry.Good, entry.Kind, out string error)) throw new InvalidDataException(error);
-                    MayContainCargo = false; State = empty; return;
+                        if (!empty.TryRegisterDefinition(entry, out string error)) throw new InvalidDataException(error);
+                    MayContainCargo = false; Absent = true; State = empty; return;
                 }
                 // A readable schema-1 stores header proves this pair has no cargo tail even if
                 // its body is malformed. Unknown/TooNew/corrupt envelopes hide their entries and
@@ -52,6 +55,11 @@ namespace APIShared.Economy
                     throw new InvalidDataException("Invalid native-storage ledger/allocation pair.");
                 if (candidate.HasCargoHistory && (load.RecordVersion < 2 || load.MinimumReaderVersion < 2))
                     throw new InvalidDataException("Cargo history requires record version 2 and minimum reader 2 or later.");
+                // The STK1 section requires record 4/4 so that older readers report TooNew (#196).
+                // A record without the section keeps the existing forward-compatible rules.
+                if (candidate.RestoredStockpileSection && (load.RecordVersion < NativeStorageState.StockpileRecordVersion ||
+                    load.MinimumReaderVersion < NativeStorageState.StockpileRecordVersion))
+                    throw new InvalidDataException("Stockpile data requires record version 4 and minimum reader 4.");
                 State = candidate;
             }
             catch (Exception error)
@@ -66,7 +74,7 @@ namespace APIShared.Economy
         {
             if (state == null || missionSessionId <= 0) throw new ArgumentException("A confirmed blank world is required.");
             return new NativeStoragePreparedLoad { State = state, MissionSessionId = missionSessionId,
-                MayContainCargo = false, Reason = string.Empty };
+                MayContainCargo = false, Absent = true, Reason = string.Empty };
         }
 
         internal void ReleaseState() => State = null;

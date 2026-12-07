@@ -40,7 +40,9 @@ namespace APIShared.Economy
             cargoPublication = state.CargoPublicationIdentity;
             ReaderVersion = state.StoresSchema;
             if (ReaderVersion != 1 && ReaderVersion != 2) throw new InvalidDataException("Unsupported storage checkpoint schema.");
-            containerVersion = protectedCapture ? 3 : ReaderVersion;
+            // The protected cohort refuses stockpile registration; never freeze such data into it.
+            if (protectedCapture && state.HasStockpileData) throw new InvalidDataException("Protected storage cannot carry stockpile-sector data.");
+            containerVersion = protectedCapture ? 3 : state.RecordVersion;
             var frame = protectedCapture ? VersionedSaveFactoryFrame.Current : null;
             if (frame != null && frame.OwnsRegistry(registry))
             {
@@ -68,7 +70,8 @@ namespace APIShared.Economy
         internal void Write(VersionedSaveWriter writer)
         {
             // Container and payload versions are frozen independently. Ordinary captures
-            // retain their exact 1/2 envelope; only an explicit protected cohort uses 3/3.
+            // retain their exact 1/2 envelope (4/4 with the stockpile section); only an
+            // explicit protected cohort uses 3/3.
             // The registry injects its reserved marker after this capture returns.
             writer.UseVersion(containerVersion, containerVersion);
             writer.Write("ledger", goods); writer.Write("stores", stores); Captured = true;
@@ -76,7 +79,7 @@ namespace APIShared.Economy
         internal bool MatchesRecord(byte[] record)
         {
             if (record == null) return false;
-            var decoded = VersionedSaveRecordCodec.Decode(record, 3);
+            var decoded = VersionedSaveRecordCodec.Decode(record, NativeStorageState.StockpileRecordVersion);
             // This verifies the physical pair and exact container floor. The protected
             // registry sink separately verifies the complete frozen record and marker.
             return decoded.Status == VersionedSaveRecordCodec.DecodeStatus.Valid &&

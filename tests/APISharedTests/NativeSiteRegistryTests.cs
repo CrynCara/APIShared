@@ -65,7 +65,8 @@ namespace APISharedTests
                 (0xB24B2, 19, APIShared.Economy.NativeStorageNativeRuntime.SiteName),
                 (0xB2534, 19, APIShared.Economy.NativeStorageNativeRuntime.SiteName),
                 (0xB25BB, 19, APIShared.Economy.NativeStorageNativeRuntime.SiteName),
-                (0xB2642, 19, APIShared.Economy.NativeStorageNativeRuntime.SiteName)
+                (0xB2642, 19, APIShared.Economy.NativeStorageNativeRuntime.SiteName),
+                (0xBD490, 8, APIShared.Economy.NativeStockpileNativeDefinition.SiteName)
             };
             foreach (var expected in expectedWriters)
             {
