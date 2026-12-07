@@ -106,6 +106,9 @@ namespace APISharedTests
             var entries = type.GetField("entries", flags);
             var rng = typeof(DeterministicRandom).GetField("_rng", flags);
             var spoken = (Dictionary<string, string>)type.GetField("spoken", flags).GetValue(null);
+            var spokenByType = (Dictionary<string, Dictionary<AILordMessageType, string>>)type.GetField("spokenByType", flags).GetValue(null);
+            spokenByType.TryGetValue("Lord", out var previousByType);
+            spokenByType.Remove("Lord");
             var selection = typeof(NotificationEnqueueCapture).GetField("capture", flags);
             var previousEntries = entries.GetValue(null); var previousRng = rng.GetValue(null);
             object previousSelection = selection.GetValue(null);
@@ -168,7 +171,109 @@ namespace APISharedTests
                 selection.SetValue(null, previousSelection);
                 entries.SetValue(null, previousEntries); rng.SetValue(null, previousRng); spoken.Clear();
                 foreach (var pair in previousSpeech) spoken.Add(pair.Key, pair.Value);
+                spokenByType.Remove("Lord");
+                if (previousByType != null) spokenByType.Add("Lord", previousByType);
             }
+        }
+
+        [TestMethod]
+        public void PackagedSpeechKeepsDifferentMessageTypesAndClearsOnRefresh()
+        {
+            const BindingFlags flags = BindingFlags.Static | BindingFlags.NonPublic;
+            var type = typeof(PackagedLordPresentation);
+            var entryField = type.GetField("entries", flags);
+            var rng = typeof(DeterministicRandom).GetField("_rng", flags);
+            var spoken = (Dictionary<string, string>)type.GetField("spoken", flags).GetValue(null);
+            var byType = (Dictionary<string, Dictionary<AILordMessageType, string>>)type.GetField("spokenByType", flags).GetValue(null);
+            var previousEntries = entryField.GetValue(null);
+            var previousRng = rng.GetValue(null);
+            var previousSpeech = new Dictionary<string, string>(spoken);
+            var previousByType = byType.ToDictionary(pair => pair.Key, pair => new Dictionary<AILordMessageType, string>(pair.Value));
+            string json = "{\"Messages\":{\"Taunt1\":[{\"LocalizedText\":{\"en-US\":\"First line\"}}]," +
+                "\"Taunt2\":[{\"LocalizedText\":{\"en-US\":\"Second line\"}}]}}";
+            var snapshot = new[] { new PackagedLordPresentationEntry(3, "Packaged", "Authored", json) };
+            const string lord = "PACKAGED";
+            try
+            {
+                entryField.SetValue(null, snapshot);
+                var random = new Random(123);
+                rng.SetValue(null, random);
+                Assert.IsTrue(PackagedLordPresentation.TryResolveMedia("Packaged", AILordMessageType.Taunt1, out _, out _, out _));
+                Assert.IsTrue(PackagedLordPresentation.TryResolveMedia("packaged", AILordMessageType.Taunt2, out _, out _, out _));
+                Assert.AreEqual("First line", GetSubtitle(AILordMessageType.Taunt1));
+                Assert.AreEqual("Second line", GetSubtitle(AILordMessageType.Taunt2));
+                Assert.IsNull(GetSubtitle(AILordMessageType.Taunt3));
+                var legacy = new object[] { null, lord, null };
+                Assert.IsTrue((bool)type.GetMethod("Speech", flags).Invoke(null, legacy));
+                Assert.AreEqual("Second line", legacy[2]);
+                var reference = new Random(123);
+                reference.Next(0, 1);
+                reference.Next(0, 1);
+                Assert.AreEqual(reference.Next(), random.Next());
+
+                PackagedLordPresentation.Refresh();
+                entryField.SetValue(null, new[] { snapshot[0] });
+                Assert.IsNull(GetSubtitle(AILordMessageType.Taunt1));
+                Assert.IsFalse((bool)type.GetMethod("Speech", flags).Invoke(null, legacy));
+            }
+            finally
+            {
+                entryField.SetValue(null, previousEntries);
+                rng.SetValue(null, previousRng);
+                spoken.Clear();
+                byType.Clear();
+                foreach (var pair in previousSpeech) spoken.Add(pair.Key, pair.Value);
+                foreach (var pair in previousByType) byType.Add(pair.Key, pair.Value);
+            }
+
+            string GetSubtitle(AILordMessageType message)
+            {
+                var call = new object[] { null, lord, message, null };
+                if ((bool)type.GetMethod("SpeechByType", flags).Invoke(null, call)) return (string)call[3];
+                Assert.AreEqual(string.Empty, call[3]);
+                return null;
+            }
+        }
+
+        [TestMethod]
+        public void NewSubtitleOverloadResolvesOnlyAgainstAnExactExtenderContract()
+        {
+            var extender = typeof(GameAIManagerAPI);
+            var legacySignature = new[] { typeof(string), typeof(string).MakeByRefType() };
+            Assert.IsNotNull(extender.GetMethod("TryGetCurrentSpeechText", legacySignature));
+            var typedSignature = new[] { typeof(string), typeof(AILordMessageType), typeof(string).MakeByRefType() };
+            var target = PackagedLordPresentation.FindTypedSpeech(extender);
+            Assert.AreEqual(extender.GetMethod("TryGetCurrentSpeechText", typedSignature), target);
+            if (target != null)
+            {
+                Assert.AreEqual(typeof(bool), target.ReturnType);
+                Assert.IsTrue(target.GetParameters()[2].IsOut);
+            }
+        }
+
+        [TestMethod]
+        public void TypedLookupForAnUnclaimedLordUsesTheExtenderTrampoline()
+        {
+            const BindingFlags privateStatic = BindingFlags.Static | BindingFlags.NonPublic;
+            var owner = typeof(PackagedLordPresentation);
+            var hook = owner.GetField("typedSpeech", privateStatic).GetValue(null);
+            var original = hook.GetType().GetProperty("Original", BindingFlags.Instance | BindingFlags.NonPublic);
+            var previous = original.GetValue(hook);
+            try
+            {
+                var callback = typeof(PackagedLordPresentationTests).GetMethod(nameof(UnclaimedSpeech), privateStatic);
+                original.SetValue(hook, Delegate.CreateDelegate(original.PropertyType, callback));
+                object[] call = { null, "UnclaimedTestLord", AILordMessageType.Taunt2, null };
+                Assert.IsTrue((bool)owner.GetMethod("SpeechByType", privateStatic).Invoke(null, call));
+                Assert.AreEqual("UnclaimedTestLord:Taunt2", call[3]);
+            }
+            finally { original.SetValue(hook, previous); }
+        }
+
+        private static bool UnclaimedSpeech(GameAIManagerAPI self, string name, AILordMessageType message, out string text)
+        {
+            text = name + ":" + message;
+            return true;
         }
 
         [TestMethod]

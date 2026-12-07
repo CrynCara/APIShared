@@ -53,9 +53,19 @@ namespace APISharedTests
             Assert.AreEqual(hello.Repair, copy.Repair);
             Assert.AreEqual(hello.Nonce, copy.Nonce);
             Assert.AreEqual(0, copy.Body.Length);
+            var advance = new MultiplayerResyncDataPacket(MultiplayerResyncDataPacket.Kind.Advance,
+                10, 11, 12, 13, 14, -1, 41, Array.Empty<byte>());
+            var advanceCopy = MessagePackSerializer.Deserialize<MultiplayerResyncDataPacket>(MessagePackSerializer.Serialize(advance));
+            Assert.AreEqual(41, advanceCopy.Offset);
+            byte[] oldProtocol = MessagePackSerializer.Serialize(new object[] {
+                MultiplayerResyncDataPacket.Protocol - 1, (int)hello.Operation,
+                10UL, 11L, 12L, 13L, 14UL, -1, 0, Array.Empty<byte>()
+            });
+            Assert.ThrowsExactly<MessagePackSerializationException>(() =>
+                MessagePackSerializer.Deserialize<MultiplayerResyncDataPacket>(oldProtocol));
 
             byte[] RawChunk(int offset, int size) => MessagePackSerializer.Serialize(new object[] {
-                1, (int)MultiplayerResyncDataPacket.Kind.Chunk, 10UL, 11L, 12L, 13L, 14UL, 0, offset, new byte[size]
+                MultiplayerResyncDataPacket.Protocol, (int)MultiplayerResyncDataPacket.Kind.Chunk, 10UL, 11L, 12L, 13L, 14UL, 0, offset, new byte[size]
             });
             int bound = MultiplayerResyncDataPacket.ChunkBytes;
             Assert.ThrowsExactly<MessagePackSerializationException>(() =>
@@ -63,6 +73,10 @@ namespace APISharedTests
             Assert.ThrowsExactly<MessagePackSerializationException>(() =>
                 MessagePackSerializer.Deserialize<MultiplayerResyncDataPacket>(RawChunk(1, bound)));
             Assert.AreEqual(bound, MessagePackSerializer.Deserialize<MultiplayerResyncDataPacket>(RawChunk(bound, bound)).Body.Length);
+            Assert.AreEqual(bound, MessagePackSerializer.Deserialize<MultiplayerResyncDataPacket>(RawChunk(1024 * 1024, bound)).Body.Length,
+                "A declared large record uses the same bounded chunks beyond the old record ceiling.");
+            Assert.ThrowsExactly<MessagePackSerializationException>(() =>
+                MessagePackSerializer.Deserialize<MultiplayerResyncDataPacket>(RawChunk(MultiplayerResyncDataPacket.MaxRecordBytes + bound, bound)));
         }
 
         [TestMethod]
