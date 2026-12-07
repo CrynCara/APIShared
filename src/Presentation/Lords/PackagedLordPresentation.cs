@@ -28,6 +28,7 @@ namespace APIShared.Presentation
         private delegate string ComputerName(int lord, int nickname);
         private delegate bool Supported(GameAIManagerAPI self, string name);
         private delegate bool Text(GameAIManagerAPI self, string name, out string text);
+        private delegate bool TypedSpeech(GameAIManagerAPI self, string name, AILordMessageType type, out string text);
         private delegate bool Title(GameAIManagerAPI self, string name, out string text, int nickname);
         private delegate bool Details(GameAIManagerAPI self, string name, out LordDetails details);
         private delegate bool Face(GameAIManagerAPI self, string name, out ImageSource face);
@@ -37,6 +38,9 @@ namespace APIShared.Presentation
         private static readonly ManagedInterceptionHook<Supported> supported = new ManagedInterceptionHook<Supported>();
         private static readonly ManagedInterceptionHook<Text> display = new ManagedInterceptionHook<Text>(), join = new ManagedInterceptionHook<Text>(), leave = new ManagedInterceptionHook<Text>(), speech = new ManagedInterceptionHook<Text>(), lua = new ManagedInterceptionHook<Text>();
         private static readonly ManagedInterceptionHook<Title> titles = new ManagedInterceptionHook<Title>();
+        private static readonly ManagedInterceptionHook<TypedSpeech> typedSpeech = new ManagedInterceptionHook<TypedSpeech>();
+        private static readonly Type[] typedSpeechParameters =
+            { typeof(string), typeof(AILordMessageType), typeof(string).MakeByRefType() };
         private static readonly ManagedInterceptionHook<Details> details = new ManagedInterceptionHook<Details>();
         private static readonly ManagedInterceptionHook<Face> faces = new ManagedInterceptionHook<Face>();
         private static readonly ManagedInterceptionHook<CustomText> customText = new ManagedInterceptionHook<CustomText>();
@@ -45,6 +49,8 @@ namespace APIShared.Presentation
         private static PackagedLordPresentationEntry[] entries = new PackagedLordPresentationEntry[0];
         private static readonly object speechGate = new object();
         private static readonly Dictionary<string, string> spoken = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        private static readonly Dictionary<string, Dictionary<AILordMessageType, string>> spokenByType =
+            new Dictionary<string, Dictionary<AILordMessageType, string>>(StringComparer.OrdinalIgnoreCase);
         private sealed class PortraitEntry { internal Texture2D Texture; internal ImageSource Image; }
         private static readonly Dictionary<string, PortraitEntry> portraits = new Dictionary<string, PortraitEntry>();
         private static readonly MethodInfo textureLoader = typeof(GameAssetManagerAPI).GetMethod("TryLoadTexture",
@@ -69,13 +75,22 @@ namespace APIShared.Presentation
         }
         internal static void Refresh()
         {
-            Volatile.Write(ref entries, owners.Values.SelectMany(x => x.Entries).ToArray());
-            lock (speechGate) spoken.Clear();
+            var snapshot = owners.Values.SelectMany(x => x.Entries).ToArray();
+            lock (speechGate)
+            {
+                Volatile.Write(ref entries, snapshot);
+                spoken.Clear();
+                spokenByType.Clear();
+            }
         }
-        private static PackagedLordPresentationEntry Find(string name, bool distinguishMetadataPresence = false)
+        private static PackagedLordPresentationEntry Find(string name, bool distinguishMetadataPresence = false) =>
+            Find(Volatile.Read(ref entries), name, distinguishMetadataPresence);
+
+        private static PackagedLordPresentationEntry Find(PackagedLordPresentationEntry[] snapshot, string name,
+            bool distinguishMetadataPresence = false)
         {
             PackagedLordPresentationEntry found = null;
-            foreach (var entry in Volatile.Read(ref entries))
+            foreach (var entry in snapshot)
                 if (string.Equals(entry.InternalName, name, StringComparison.OrdinalIgnoreCase))
                 { if (found != null && !Equivalent(found, entry, distinguishMetadataPresence)) return null; found = entry; }
             return found;
@@ -118,6 +133,7 @@ namespace APIShared.Presentation
             join.Install(ai, "TryGetJoinAudio", typeof(bool), textParams, Join, "packaged-lord-join");
             leave.Install(ai, "TryGetLeaveAudio", typeof(bool), textParams, Leave, "packaged-lord-leave");
             speech.Install(ai, "TryGetCurrentSpeechText", typeof(bool), textParams, Speech, "packaged-lord-subtitle");
+            InstallTypedSpeech(ai);
             lua.Install(ai, "TryGetLuaInitPath", typeof(bool), textParams, LuaPath, "packaged-lord-lua-availability");
             customText.Install(typeof(CustomisationFileManager), "GetCustomLordText", typeof(string), new[] { typeof(string), typeof(int) }, Custom, "packaged-lord-custom-text");
             playerNames.Install(typeof(Platform_Multiplayer), "getPlayerName", typeof(string), new[] { typeof(int), typeof(bool), typeof(bool) }, Player, "packaged-lord-player-name");
@@ -211,12 +227,67 @@ namespace APIShared.Presentation
         }
         private static bool Speech(GameAIManagerAPI self, string name, out string text)
         { if (Find(name) == null) return speech.Original(self, name, out text); lock (speechGate) return spoken.TryGetValue(name, out text); }
+
+        internal static MethodInfo FindTypedSpeech(Type ai) => ai.GetMethod("TryGetCurrentSpeechText",
+            BindingFlags.Instance | BindingFlags.Public, null, typedSpeechParameters, null);
+
+        private static void InstallTypedSpeech(Type ai)
+        {
+            try
+            {
+                var target = FindTypedSpeech(ai);
+                if (target == null) return; // Older Extenders call the legacy overload.
+                if (target.ReturnType != typeof(bool) || target.ContainsGenericParameters || !target.GetParameters()[2].IsOut)
+                    throw new InvalidOperationException("Unexpected signature: " + target);
+                typedSpeech.Install(ai, target.Name, typeof(bool), typedSpeechParameters, SpeechByType, "packaged-lord-subtitle-by-type");
+            }
+            catch (Exception error)
+            {
+                NativeApiLog.Error(ApiSharedRuntime.ProcessInstance.Logger, "Packaged Lord subtitle hook unavailable: " + error);
+            }
+        }
+
+        private static bool SpeechByType(GameAIManagerAPI self, string name, AILordMessageType type, out string text)
+        {
+            lock (speechGate)
+            {
+                if (Find(name) != null)
+                {
+                    if (spokenByType.TryGetValue(name, out var messages) && messages.TryGetValue(type, out text))
+                        return true;
+                    text = string.Empty;
+                    return false;
+                }
+            }
+            return typedSpeech.Original(self, name, type, out text);
+        }
+
+        private static void RememberSpeech(PackagedLordPresentationEntry[] snapshot, string name, AILordMessageType type, string text)
+        {
+            lock (speechGate)
+            {
+                // A clip selected while the package was being replaced belongs to the old registration.
+                if (!ReferenceEquals(snapshot, entries)) return;
+                if (string.IsNullOrEmpty(text))
+                {
+                    spoken.Remove(name);
+                    if (spokenByType.TryGetValue(name, out var messages)) messages.Remove(type);
+                    return;
+                }
+                spoken[name] = text;
+                if (!spokenByType.TryGetValue(name, out var byType))
+                    spokenByType.Add(name, byType = new Dictionary<AILordMessageType, string>());
+                byType[type] = text;
+            }
+        }
+
         // Called by the single owner of SE's TryGetVideoAndAudio hook (LordMediaResolverRuntime) before
         // its own handling. False means the identity is not claimed here and the caller continues.
         internal static bool TryResolveMedia(string name, AILordMessageType type, out bool result, out string video, out string audio)
         {
             video = audio = ""; result = false;
-            var entry = Find(name); if (entry == null) return false;
+            var snapshot = Volatile.Read(ref entries);
+            var entry = Find(snapshot, name); if (entry == null) return false;
             PackagedLordPresentationEntry.Clip[] clips;
             if (!entry.Clips.TryGetValue(type, out clips) || clips.Length == 0)
             {
@@ -227,7 +298,7 @@ namespace APIShared.Presentation
             var selected = clips[DeterministicRandom.Next(0, clips.Length)];
             string text = selected.Text.ResolveText("text", Locale);
             NotificationEnqueueCapture.RecordSelection(text);
-            lock (speechGate) { if (string.IsNullOrEmpty(text)) spoken.Remove(name); else spoken[name] = text; }
+            RememberSpeech(snapshot, name, type, text);
             if (entry.AssetProviderGuid == null && !entry.AllowGlobalMedia) return true;
             video = entry.Asset(selected.Video); audio = entry.Asset(selected.Audio);
             result = true;

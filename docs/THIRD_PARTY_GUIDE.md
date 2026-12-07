@@ -1149,14 +1149,27 @@ These callbacks run on the native caller thread under the engine monitor.
 Keep Unity APIs, nested engine runs, saves and loads out of the callbacks.
 Registration is retained for the process. Use your own mission lifecycle to
 scope state and your own save record for persistence. The service accepts up
-to 32 records, 1 MiB per record and 4 MiB of declared capacity across records.
+to 32 records; APIShared 0.86.0 raises the limits to 16 MiB per record and
+64 MiB of declared capacity across records.
+Declare the consumer's actual bound; increasing the shared ceiling does not allocate
+that capacity eagerly or change the chunk size. Larger snapshots use the same
+versioned, hashed, bounded-window transfer. Peers must admit matching record
+identities, schemas and declared sizes before entering the world.
 
 The host sends record lengths and SHA-256 digests on Steam's reliable
 channel. Clients reuse matching local bytes and request whole changed records
 in bounded windows. The host waits for every admitted human peer to finish
 preparing before it publishes its own replacements and releases Vanilla's
 completion command. Each client publishes just before executing that command.
-A changed roster, an exceeded transfer deadline or a provider failure stops
+APIShared 0.86.0 permits long transfers while they make validated progress.
+The 90-second deadline measures inactivity, separately for each unfinished peer;
+an active peer cannot conceal another peer's stalled transfer. The host notifies
+all clients of accepted progress, including clients already waiting with matching
+data. Repeated handshakes or progress notifications do not renew deadlines.
+There is no absolute duration limit for a steadily advancing transfer. The internal
+wire protocol changes the cohort digest, so older and newer implementations cannot
+admit the same repair cohort; consumer signatures and record schemas are unchanged.
+A changed roster, an exceeded inactivity deadline or a provider failure stops
 the agreed world through the existing terminal boundary. The guarantee
 requires the supported native image and matching gameplay packages.
 
