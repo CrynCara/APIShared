@@ -1845,8 +1845,11 @@ and private owner-State storage only after a successful Pre supplies non-null
 State for its matching Post, Accepted or final validator. Null State needs no
 owner array. Post factories are static and receive an explicit value-type context. Presentation sites
 pass their receiver to an original delegate created once per site, so no caller
-creates a closure or delegate per call. Public args are not pooled; observers may
-retain them.
+creates a closure or delegate per call. The registry's invocation is a stack-only
+view returned by each Begin, not a heap object; a re-entrant original receives its
+own view, and Accepted/Post completion is recorded on the per-call Pre args in the
+byte that held their frozen flag. Public args are not pooled; observers may retain
+them.
 
 Bytes per observed call, measured by `BrokerAllocationTests` on the local 64-bit
 .NET Framework 4.8.1 test host in Release: one registration, no-op callbacks and
@@ -1891,9 +1894,48 @@ Timing is indicative and not asserted; the host also ran unrelated work (21 to 5
 CPU). Unity's Mono runtime and garbage collector and real callbacks are outside
 these measurements; no FPS change is implied.
 
+#### Stack-only invocation
+
+Since the stack-only invocation (#9), the observed paths allocate exactly their
+public args, and `BrokerAllocationTests` asserts that equality. Bytes per observed
+call, same fixture and host as above, develop 8e3061f against the stack-only
+invocation:
+
+| Path, registration | 8e3061f | Stack-only invocation | Public args |
+| --- | ---: | ---: | ---: |
+| GameAction, Post | 176 | 120 | 120 |
+| GameAction, Pre | 152 | 96 | 96 |
+| GameAction, Pre + Post | 240 | 184 | 184 |
+| Market query, Post | 160 | 104 | 104 |
+| Market query, Pre | 136 | 80 | 80 |
+| Market query, Pre + Post | 216 | 160 | 160 |
+| Presentation GuiChecks, Post | 184 | 128 | 128 |
+| Presentation GuiChecks, Pre | 160 | 104 | 104 |
+| Presentation GuiChecks, Pre + Post | 248 | 192 | 192 |
+
+The thread's current notification is held as a single snapshot reference, and the
+notification loops run in registry code; the struct only checks and records the
+phase, and Begin skips the State store when a Pre leaves State null. In development
+probes on this host, a struct-typed thread-local slot cost about 60 ns more per
+observed call and out-of-line struct entry points about 10 ns more, so neither is
+used. Timing of the production GameAction entry
+(`DispatchThrough`), one registration, no-op callbacks, 5000 warm-up calls, minimum
+of 41 samples of 10000 calls, 24 runs per build in six alternating process pairs at
+raised priority, ns per call:
+
+| GameAction registration | 8e3061f min | Stack-only min | 8e3061f median | Stack-only median |
+| --- | ---: | ---: | ---: | ---: |
+| Post | 94.5 | 95.4 | 96.8 | 97.2 |
+| Pre with State | 77.4 | 76.5 | 79.9 | 77.7 |
+| Pre with State + Post + Accepted | 110.1 | 110.7 | 114.6 | 112.6 |
+
+The differences are within the run-to-run spread of this shared host. Collections
+that the .NET Framework triggered inside the timed loops are included; the cost of
+the removed objects under Unity's Mono garbage collector is not measured.
+
 #### Lazy private State storage
 
-The registry retains a fresh invocation and public event arguments. It allocates
+Each Begin returns a stack-only invocation view over the public event arguments. It allocates
 its private owner-State array only when a successful Pre supplies non-null State
 for a paired consumer. Failed Pre changes still roll back; null and non-null
 states remain registration-private through final validation, Accepted and Post.
