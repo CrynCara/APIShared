@@ -149,6 +149,70 @@ public class InterceptionEventTests
     }
 
     [TestMethod]
+    public void ReentrantOriginalGetsIndependentInvocationAndCopiesShareCompletion()
+    {
+        var events = new InterceptionEvent<Input, Output>();
+        int calls = 0, accepted = 0;
+        var posts = new List<object>();
+        events.TryRegister("a", "pair", a => a.State = ++calls, p => posts.Add(p.State), out _, accepted: (_, _) => accepted++);
+        Assert.IsFalse(default(InterceptionEvent<Input, Output>.Invocation).IsActive);
+        var outer = events.Begin(new Input());
+        Assert.IsTrue(outer.IsActive);
+        outer.NotifyAccepted();
+        // An original that re-enters runs outside notification and is observed with its own State.
+        Assert.IsTrue(events.CanNotify);
+        var inner = events.Begin(new Input());
+        var copy = inner;
+        copy.NotifyAccepted(); inner.NotifyAccepted();
+        copy.Complete(copy.Pre, Post);
+        inner.Complete(inner.Pre, Post);
+        outer.Complete(outer.Pre, Post);
+        outer.NotifyAccepted();
+        Assert.AreEqual(2, accepted);
+        CollectionAssert.AreEqual(new object[] { 2, 1 }, posts);
+    }
+
+    private static object sink;
+    private static readonly Output Cached = new(0, false, null);
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
+    private static long Allocated(Action call)
+    {
+        for (int i = 0; i < 2000; i++) call();
+        long best = long.MaxValue;
+        for (int sample = 0; sample < 5; sample++)
+        {
+            long before = GC.GetAllocatedBytesForCurrentThread();
+            for (int i = 0; i < 10000; i++) call();
+            best = Math.Min(best, GC.GetAllocatedBytesForCurrentThread() - before);
+        }
+        return best;
+    }
+
+    [TestMethod]
+    public void ObservedInvocationAllocatesNothingBeyondArgsCheckpointAndPairedState()
+    {
+        foreach (bool pre in new[] { false, true })
+        {
+            var events = new InterceptionEvent<Input, Output>();
+            events.TryRegister("a", "observe", pre ? a => a.State = Cached : null, _ => { }, out _);
+            long broker = Allocated(() => {
+                var invocation = events.Begin(new Input());
+                invocation.NotifyAccepted();
+                if (invocation.HasPostObservers) invocation.Complete(invocation.Pre, (input, state) => Cached);
+            });
+            // The Post factory returns a cached result, so only the per-call args, a Pre
+            // rollback checkpoint and paired State storage are expected. .NET 10 may
+            // stack-allocate a non-escaping checkpoint, hence an upper bound.
+            long payload = Allocated(() => {
+                var input = new Input(); sink = input;
+                if (pre) { sink = input.Capture(); sink = new object[1]; }
+            });
+            Console.WriteLine("BROKER_INVOCATION_ALLOC pre={0} broker={1} payload={2} calls=10000", pre, broker, payload);
+            Assert.IsTrue(broker <= payload, $"pre={pre}: broker {broker} B exceeds payload {payload} B per 10000 calls.");
+        }
+    }
+
+    [TestMethod]
     public void InstallationFailureAllowsRetryAndSuccessfulInstallOccursOnce()
     {
         int installs = 0;

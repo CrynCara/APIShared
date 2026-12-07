@@ -239,6 +239,7 @@ namespace APIShared
             Group(Multiplayer.MultiplayerResyncDataNativeRuntime.SiteName, Multiplayer.MultiplayerResyncDataNativeRuntime.Spans()),
             Group(AllyTransfersNative.SiteName, AllyTransfersNative.Spans()),
             Group(NativeStorageNativeRuntime.SiteName, NativeStorageNativeRuntime.Spans()),
+            Group(NativeStockpileNativeDefinition.SiteName, NativeStockpileNativeDefinition.Spans()),
             Group(AssassinPath, AssassinPathSpans()),
             Group(AssassinAttack, AssassinAttackSpans()),
             Group(AssassinRetarget, AssassinRetargetSpans()),

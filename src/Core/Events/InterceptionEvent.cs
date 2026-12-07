@@ -1,4 +1,5 @@
 using System;
+using System.Runtime.CompilerServices;
 using System.Threading;
 
 namespace APIShared.Events
@@ -6,9 +7,12 @@ namespace APIShared.Events
     /// <summary>Invocation-local mutable input. Setters are valid only during Pre on the publishing thread.</summary>
     public abstract class InterceptionPreEventArgs
     {
-        private bool frozen, skip;
+        private bool skip;
         private readonly int thread = Thread.CurrentThread.ManagedThreadId;
         private object state;
+        // Takes the former frozen flag's byte. Args are created per call and never pooled, so
+        // every copy of the stack-only broker Invocation shares Accepted/Post completion here.
+        internal InterceptionPhase Phase;
         internal InterceptionPreEventArgs() { }
         /// <summary>A veto is sticky across successful callbacks. A failing callback's veto is rolled back.</summary>
         public bool SkipOriginalFunction { get => skip; set { CheckMutable(); skip |= value; } }
@@ -16,10 +20,10 @@ namespace APIShared.Events
         public object State { get => state; set { CheckMutable(); state = value; } }
         internal void CheckMutable()
         {
-            if (frozen || thread != Thread.CurrentThread.ManagedThreadId)
+            if (Phase != InterceptionPhase.Mutable || thread != Thread.CurrentThread.ManagedThreadId)
                 throw new InvalidOperationException("Pre arguments are mutable only inside their synchronous notification.");
         }
-        internal void Freeze() { frozen = true; state = null; ClearCapture(); }
+        internal void Freeze() { Phase = InterceptionPhase.Frozen; state = null; ClearCapture(); }
         internal virtual void ClearCapture() { }
         internal void ResetState() { state = null; }
         internal bool Veto => skip;
@@ -28,6 +32,9 @@ namespace APIShared.Events
         internal abstract void Restore(object snapshot);
         internal void RestoreVeto(bool value) { skip = value; state = null; }
     }
+
+    // Monotonic per call. Begin ends in Frozen, so each Begin starts a fresh Accepted/Post pass.
+    internal enum InterceptionPhase : byte { Mutable, Frozen, AcceptedNotified, Completed }
 
     // One registry per named interception point. Immutable snapshots prevent registration during
     // Pre from receiving a mismatched Post. The original call lives outside callback error handling.
@@ -47,7 +54,10 @@ namespace APIShared.Events
             internal readonly ulong Mask;
             internal readonly Registration[] Result;
         }
-        [ThreadStatic] private static Invocation notification;
+        // Snapshot of the invocation whose callbacks run on this thread; null outside notification.
+        // A single reference: holding the Invocation struct here measured about 60 ns more per
+        // observed call on the .NET Framework test host (docs/THIRD_PARTY_GUIDE.md).
+        [ThreadStatic] private static Registration[] notification;
         // Cached demand is opt-in and requires ownership of every activation transition.
         internal InterceptionEvent(Action install = null, Func<bool> hasDemand = null) { this.install = install; this.hasDemand = hasDemand; }
         internal long CallbackFailures => Interlocked.Read(ref failures);
@@ -62,7 +72,20 @@ namespace APIShared.Events
             }
         }
         internal bool CanNotify => notification == null && HasObservers;
-        internal bool BlocksNestedCall(int key) => notification?.BlocksNestedCall(this, key) == true;
+        // A snapshot holds registrations of one registry only. Only an invocation with a final
+        // validator can block nested calls; scanning here keeps that rare path off the hot one.
+        internal bool BlocksNestedCall(int key)
+        {
+            Registration[] current = notification;
+            if (current == null || current.Length == 0 || current[0].Registry != this) return false;
+            bool hasFinalValidators = false;
+            foreach (var entry in current)
+                if (entry.FinalValidation != null) { hasFinalValidators = true; break; }
+            if (!hasFinalValidators) return false;
+            foreach (var entry in current)
+                if (entry.BlocksNested?.Invoke(key) == true) return true;
+            return false;
+        }
         internal bool TryRegister(string owner, string id, Action<TPre> pre, Action<TPost> post,
             out string reason, int order = 0, Action<TPre, object> accepted = null, Func<bool> isActive = null,
             Func<TPre, object, bool> finalValidation = null, Func<int, bool> blocksNested = null)
@@ -80,7 +103,7 @@ namespace APIShared.Events
                     catch (Exception ex) { reason = "Interception unavailable: " + ex.Message; return false; }
                 }
                 Volatile.Write(ref registrations, OrderedRegistrations.WithAdded(
-                    registrations, new Registration(owner, id, pre, post, order, accepted, isActive,
+                    registrations, new Registration(this, owner, id, pre, post, order, accepted, isActive,
                         finalValidation, blocksNested), Registration.Key));
             }
             reason = string.Empty; return true;
@@ -125,9 +148,9 @@ namespace APIShared.Events
                     }
                 }
             }
-            var invocation = new Invocation(this, snapshot, args);
+            object[] states = Array.Empty<object>();
             var previous = notification;
-            notification = invocation;
+            notification = snapshot;
             try
             {
                 for (int index = 0; index < snapshot.Length; index++)
@@ -144,11 +167,24 @@ namespace APIShared.Events
                         LogFailure(snapshot[index], "Pre", ex);
                         continue;
                     }
-                    invocation.SaveState(index, args.State);
+                    object state = args.State;
+                    if (state != null) states = SaveState(snapshot, states, index, state);
                 }
             }
             finally { notification = previous; args.Freeze(); }
-            return invocation;
+            return new Invocation(this, snapshot, args, states);
+        }
+
+        // Empty storage already means null State to every paired notification. Allocate only
+        // after a successful Pre supplies state that this registration will actually receive.
+        // Keep allocation outside callback isolation: storage failure is not a handler failure.
+        private static object[] SaveState(Registration[] snapshot, object[] states, int index, object state)
+        {
+            Registration entry = snapshot[index];
+            if (entry.Post == null && entry.Accepted == null && entry.FinalValidation == null) return states;
+            if (states.Length == 0) states = new object[snapshot.Length];
+            states[index] = state;
+            return states;
         }
 
         private bool IsActive(Registration entry)
@@ -171,112 +207,120 @@ namespace APIShared.Events
             try { InterceptionDiagnostics.Report(registration.Owner + "/" + registration.Id + " " + phase, error); } catch { }
         }
 
-        internal sealed class Invocation
+        // Notification loops of one Invocation. They run in registry code; the struct entry points
+        // below only check and record the phase and are inlined into callers. Loops inside the
+        // struct and out-of-line entry points each measured slower on the .NET Framework host.
+        private void ValidateFinalInputs(Registration[] snapshot, object[] states, TPre pre)
+        {
+            var previous = notification;
+            notification = snapshot;
+            try
+            {
+                for (int index = 0; index < snapshot.Length; index++)
+                {
+                    var entry = snapshot[index];
+                    if (entry.FinalValidation == null) continue;
+                    try
+                    {
+                        if (entry.FinalValidation(pre, states.Length == 0 ? null : states[index])) continue;
+                    }
+                    catch (Exception ex)
+                    {
+                        Interlocked.Increment(ref failures);
+                        LogFailure(entry, "FinalValidation", ex);
+                    }
+                    pre.RejectAfterPre();
+                    return;
+                }
+            }
+            finally { notification = previous; }
+        }
+        private void NotifyAccepted(Registration[] snapshot, object[] states, TPre pre)
+        {
+            var previous = notification;
+            notification = snapshot;
+            try
+            {
+                for (int index = 0; index < snapshot.Length; index++)
+                {
+                    try { snapshot[index].Accepted?.Invoke(pre, states.Length == 0 ? null : states[index]); }
+                    catch (Exception ex) { Interlocked.Increment(ref failures); LogFailure(snapshot[index], "Accepted", ex); }
+                }
+            }
+            finally { notification = previous; }
+        }
+        private static readonly Func<Func<object, TPost>, object, TPost> LegacyPostFactory = (factory, state) => factory(state);
+        private void Complete<TContext>(Registration[] snapshot, object[] states, TContext context, Func<TContext, object, TPost> createPost)
+        {
+            var previous = notification;
+            notification = snapshot;
+            try
+            {
+                for (int index = 0; index < snapshot.Length; index++)
+                {
+                    if (snapshot[index].Post == null) continue;
+                    try { snapshot[index].Post(createPost(context, states.Length == 0 ? null : states[index])); }
+                    catch (Exception ex)
+                    {
+                        Interlocked.Increment(ref failures);
+                        LogFailure(snapshot[index], "Post", ex);
+                    }
+                }
+            }
+            finally { notification = previous; }
+        }
+
+        // Stack-only view of one call; no broker object is allocated per call. Each Begin returns
+        // its own view, so a re-entrant original gets an independent snapshot and States without
+        // per-thread pooling or release. Every field is fixed when Begin returns; copies share the
+        // States array and the per-call Pre args, whose Phase records Accepted/Post completion.
+        // default(Invocation) has no owner and means "no invocation" (IsActive is false).
+        internal readonly struct Invocation
         {
             private readonly InterceptionEvent<TPre, TPost> owner;
             private readonly Registration[] snapshot;
             private readonly bool hasFinalValidators;
-            private bool completed;
-            private bool acceptedNotified;
-            internal object[] States = Array.Empty<object>();
+            internal readonly object[] States;
             internal readonly TPre Pre;
-            internal bool HasPostObservers { get; }
-            internal Invocation(InterceptionEvent<TPre, TPost> owner, Registration[] snapshot, TPre pre)
+            internal readonly bool HasPostObservers;
+            internal Invocation(InterceptionEvent<TPre, TPost> owner, Registration[] snapshot, TPre pre, object[] states)
             {
-                this.owner = owner; this.snapshot = snapshot; Pre = pre;
+                this.owner = owner; this.snapshot = snapshot; Pre = pre; States = states;
+                bool hasPostObservers = false, hasFinalValidators = false;
                 foreach (Registration entry in snapshot) {
-                    if (entry.Post != null) HasPostObservers = true;
+                    if (entry.Post != null) hasPostObservers = true;
                     if (entry.FinalValidation != null) hasFinalValidators = true;
                 }
+                HasPostObservers = hasPostObservers; this.hasFinalValidators = hasFinalValidators;
             }
-            // Empty storage already means null State to every paired notification. Allocate only
-            // after a successful Pre supplies state that this registration will actually receive.
-            // Keep allocation outside callback isolation: storage failure is not a handler failure.
-            internal void SaveState(int index, object state)
-            {
-                if (state == null) return;
-                Registration entry = snapshot[index];
-                if (entry.Post == null && entry.Accepted == null && entry.FinalValidation == null) return;
-                if (States.Length == 0) States = new object[snapshot.Length];
-                States[index] = state;
-            }
-            internal bool BlocksNestedCall(InterceptionEvent<TPre, TPost> registry, int key)
-            {
-                if (owner != registry || !hasFinalValidators) return false;
-                foreach (var entry in snapshot)
-                    if (entry.BlocksNested?.Invoke(key) == true) return true;
-                return false;
-            }
+            internal bool IsActive => owner != null;
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
             internal void ValidateFinalInputs()
             {
                 if (!hasFinalValidators || Pre.SkipOriginalFunction) return;
-                var previous = notification;
-                notification = this;
-                try
-                {
-                    for (int index = 0; index < snapshot.Length; index++)
-                    {
-                        var entry = snapshot[index];
-                        if (entry.FinalValidation == null) continue;
-                        try
-                        {
-                            if (entry.FinalValidation(Pre, States.Length == 0 ? null : States[index])) continue;
-                        }
-                        catch (Exception ex)
-                        {
-                            Interlocked.Increment(ref owner.failures);
-                            LogFailure(entry, "FinalValidation", ex);
-                        }
-                        Pre.RejectAfterPre();
-                        return;
-                    }
-                }
-                finally { notification = previous; }
+                owner.ValidateFinalInputs(snapshot, States, Pre);
             }
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
             internal void NotifyAccepted()
             {
-                if (acceptedNotified || completed || Pre.SkipOriginalFunction) return;
-                acceptedNotified = true;
-                var previous = notification;
-                notification = this;
-                try
-                {
-                    for (int index = 0; index < snapshot.Length; index++)
-                    {
-                        try { snapshot[index].Accepted?.Invoke(Pre, States.Length == 0 ? null : States[index]); }
-                        catch (Exception ex) { Interlocked.Increment(ref owner.failures); LogFailure(snapshot[index], "Accepted", ex); }
-                    }
-                }
-                finally { notification = previous; }
+                if (Pre.Phase >= InterceptionPhase.AcceptedNotified || Pre.SkipOriginalFunction) return;
+                Pre.Phase = InterceptionPhase.AcceptedNotified;
+                owner.NotifyAccepted(snapshot, States, Pre);
             }
-            private static readonly Func<Func<object, TPost>, object, TPost> LegacyPostFactory = (factory, state) => factory(state);
             internal void Complete(Func<object, TPost> createPost) => Complete(createPost, LegacyPostFactory);
             // Explicit factory context avoids a closure at the caller. Both entrypoints use this loop.
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
             internal void Complete<TContext>(TContext context, Func<TContext, object, TPost> createPost)
             {
-                if (completed) return;
-                completed = true;
-                var previous = notification;
-                notification = this;
-                try
-                {
-                    for (int index = 0; index < snapshot.Length; index++)
-                    {
-                        if (snapshot[index].Post == null) continue;
-                        try { snapshot[index].Post(createPost(context, States.Length == 0 ? null : States[index])); }
-                        catch (Exception ex)
-                        {
-                            Interlocked.Increment(ref owner.failures);
-                            LogFailure(snapshot[index], "Post", ex);
-                        }
-                    }
-                }
-                finally { notification = previous; }
+                if (Pre.Phase == InterceptionPhase.Completed) return;
+                Pre.Phase = InterceptionPhase.Completed;
+                owner.Complete(snapshot, States, context, createPost);
             }
         }
         internal sealed class Registration
         {
             internal long Failures;
+            internal readonly InterceptionEvent<TPre, TPost> Registry;
             internal readonly string Owner, Id;
             internal readonly int Order;
             internal readonly Action<TPre> Pre;
@@ -286,11 +330,11 @@ namespace APIShared.Events
             internal readonly Func<TPre, object, bool> FinalValidation;
             internal readonly Func<int, bool> BlocksNested;
             internal static readonly Func<Registration, RegistrationKey> Key = entry => new RegistrationKey(entry.Owner, entry.Id, entry.Order);
-            internal Registration(string owner, string id, Action<TPre> pre, Action<TPost> post, int order,
-                Action<TPre, object> accepted, Func<bool> isActive, Func<TPre, object, bool> finalValidation,
-                Func<int, bool> blocksNested)
+            internal Registration(InterceptionEvent<TPre, TPost> registry, string owner, string id, Action<TPre> pre,
+                Action<TPost> post, int order, Action<TPre, object> accepted, Func<bool> isActive,
+                Func<TPre, object, bool> finalValidation, Func<int, bool> blocksNested)
             {
-                Owner = owner; Id = id; Pre = pre; Post = post; Order = order; Accepted = accepted;
+                Registry = registry; Owner = owner; Id = id; Pre = pre; Post = post; Order = order; Accepted = accepted;
                 IsActive = isActive; FinalValidation = finalValidation; BlocksNested = blocksNested;
             }
         }

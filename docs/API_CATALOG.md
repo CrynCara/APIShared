@@ -65,6 +65,11 @@ for exact provenance, generation, capacity, retry and consumer-cutover requireme
 rows and one player's gold, with bounded replay and joint pooled-capacity checks.
 See [atomic multi-store exchanges](NATIVE_STORAGE.md#atomic-multi-store-exchanges).
 
+`NativeStorageClient.TryRegisterStockpileGood` and `TryObserveStockpileSector`
+store custom goods in whole goods-yard sectors (`NativeStockpileGood`), sharing
+the ledger, owner sequences and save record (single player and editor only). See
+[stockpile sectors](NATIVE_STORAGE.md#stockpile-sectors).
+
 ## External production cargo
 
 `NativeStorageClient.TryCreateCargo`, `TryGetCargo`, `TryDepositCargo` and
@@ -480,6 +485,7 @@ Member-level documentation is also shipped as `APIShared.xml` beside the DLL.
 |---|---|---|---|
 | Client and readiness | [ModApiClient](../src/Core/ModApiClient.cs), [core contracts](../src/Core/Contracts.cs) | [ApiSharedRuntime](../src/Core/ApiSharedRuntime.cs) | [Plugin](../examples/ThirdPartyMod/ExamplePlugin.cs) |
 | External production cargo | [Cargo snapshots and methods](../src/Economy/Storage/NativeStorageCargo.Contracts.cs) | [Closed cargo engine](../src/Economy/Storage/NativeStorageCargoEngine.cs), [world state](../src/Economy/Storage/NativeStorageState.Cargo.cs), [prepared load](../src/Economy/Storage/NativeStoragePreparedLoad.cs) | [Cargo and custody](../examples/ThirdPartyMod/ExternalCargoExample.cs) |
+| Stockpile sectors | [Stockpile goods, sectors and looks](../src/Economy/Storage/NativeStorageStockpile.Contracts.cs) | [Runtime](../src/Economy/Storage/NativeStorageRuntime.Stockpile.cs), [claim state](../src/Economy/Storage/NativeStorageState.Stockpile.cs), [BD490 cohort](../src/Economy/Storage/NativeStockpileNativeRuntime.cs) | [Stockpile sectors](NATIVE_STORAGE.md#stockpile-sectors) |
 | Saved-good retirement | [Owner handle and immutable plan](../src/Economy/Storage/NativeStorageRetirement.Contracts.cs) | [Retirement owner](../src/Economy/Storage/NativeStorageRuntime.Retirement.cs), [state transform](../src/Economy/Storage/NativeStorageState.Retirement.cs) | [Alternative storage startup](../examples/ThirdPartyMod/NativeStorageExample.cs) |
 | Retired private state | [Prepared restore token](../src/Economy/Storage/NativeStorageRetirement.Contracts.cs) | [Generation-bound publication](../src/Economy/Storage/NativeStorageRuntime.PrivateRestore.cs) | [Protected archive workflow](NATIVE_STORAGE.md#restore-private-ownership-from-a-retired-checkpoint) |
 | Private Armory capacity | [Election and world tokens](../src/Economy/Storage/NativeStorageArmory.Contracts.cs), [rack claim](../src/Economy/Storage/NativeStoragePrivateArmoryOccupancy.cs) | [Native Storage owner](../src/Economy/Storage/NativeStorageRuntime.PrivateArmory.cs) | [Private stock workflow](NATIVE_STORAGE.md#share-capacity-for-private-armory-stock) |

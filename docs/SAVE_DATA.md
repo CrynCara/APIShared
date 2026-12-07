@@ -470,7 +470,11 @@ results do not permanently block a valid in-progress load.
 
 NativeStorage's protected outer record is version 3 with minimum reader 3; its
 `ledger`/`stores` payloads retain stores schema 1 or 2. Reader 2 reports `TooNew`
-and retains the protected bytes. Legacy records remain readable, including a markerless future record version with
+and retains the protected bytes. An ordinary record whose stores entry carries the
+stockpile section (`STK1`) is version 4 with minimum reader 4, so reader 2 and the
+protected reader 3 report it `TooNew` and keep its bytes; ordinary records without
+that section keep version 1/1 or 2/2. The ordinary descriptor reads 1 to 4 and still
+treats protected3 as `TooNew`/passive. Legacy records remain readable, including a markerless future record version with
 an older compatible minimum reader; unknown entries keep their existing retention.
 Only a present marker or a minimum reader at the protection floor requires the
 protected cohort contract. Explicit opt-in changes saving for that process:

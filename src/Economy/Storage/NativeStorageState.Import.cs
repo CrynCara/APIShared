@@ -15,7 +15,7 @@ namespace APIShared.Economy
             NativeStoragePrivateArmoryOccupancy privateOccupancy = null)
         {
             candidate = null; reason = string.Empty;
-            if (activePlan != null || activeCargoPlan != null)
+            if (HasPreparedPublication)
             { reason = "A storage/cargo publication is already prepared."; return false; }
             if (additions == null || cargoAdditions == null || additions.Length > MaximumRows ||
                 cargoAdditions.Length > MaximumCargoRecords)
@@ -142,6 +142,7 @@ namespace APIShared.Economy
 
         private bool ImportGood(string owner, CustomGoodId good, StoragePool kind) =>
             StringComparer.Ordinal.Equals(owner, good.OwnerGuid) && ValidGood(good) &&
+            kind != StoragePool.Stockpile &&
             catalog.TryGetValue(good, out CatalogEntry entry) && entry.Active && entry.Kind == kind;
 
         private static bool ImportUntouched(CargoReceipt receipt)

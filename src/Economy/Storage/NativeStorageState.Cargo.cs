@@ -12,6 +12,7 @@ namespace APIShared.Economy
         private PreparedCargoChange activeCargoPlan;
         internal bool HasCargoHistory => cargo.Used;
         internal object CargoPublicationIdentity => cargo;
+        // Stockpile data adds an optional section to either schema; it never selects a schema.
         internal int StoresSchema => cargo.Used ? 2 : 1;
         internal int CargoRecordCount => cargo.Lots.Count;
 
@@ -76,7 +77,7 @@ namespace APIShared.Economy
         private bool CargoOwnerKnown(string owner)
         { foreach (CustomGoodId good in catalog.Keys) if (StringComparer.Ordinal.Equals(owner, good.OwnerGuid)) return true; return false; }
         private bool CargoCanPrepare(out string reason)
-        { reason = activePlan != null || activeCargoPlan != null ? "A storage/cargo publication is already prepared." : string.Empty; return reason.Length == 0; }
+        { reason = HasPreparedPublication ? "A storage/cargo publication is already prepared." : string.Empty; return reason.Length == 0; }
 
         internal GoodsTransactionStatus PrepareCreateCargo(CustomGoodId good, long sequence, int player, int quantity,
             out PreparedCargoChange prepared, out CargoLot result, out string reason)
@@ -86,6 +87,8 @@ namespace APIShared.Economy
             if (!ValidGood(good) || sequence <= 0 || player < 1 || player > 8 || quantity <= 0)
                 return Reject(GoodsTransactionStatus.InvalidRequest, "A valid good, positive creation sequence/quantity and player 1–8 are required.", out reason);
             if (!CargoGoodActive(good, out StoragePool kind)) return Reject(GoodsTransactionStatus.UnknownGood, "The output good is not currently registered.", out reason);
+            if (kind == StoragePool.Stockpile)
+                return Reject(GoodsTransactionStatus.InvalidRequest, "Stockpile-sector goods do not support production cargo.", out reason);
             var key = new CargoKey(good.OwnerGuid, sequence);
             if (cargo.Lots.TryGetValue(key, out CargoLot prior))
             {

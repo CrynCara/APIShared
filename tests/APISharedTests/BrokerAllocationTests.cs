@@ -48,6 +48,7 @@ namespace APISharedTests
             TestContext.WriteLine("BROKER_ALLOC {0} {1}: bytesPerCall={2:F1}, core={3:F1}, publicArgs={4:F1}",
                 path, shape, bytes, core, payload);
             Assert.AreEqual(core, bytes, path + " " + shape + " allocates beyond the shared registry (closure or delegate).");
+            Assert.AreEqual(payload, core, path + " " + shape + ": the registry allocates beyond the public args (per-call invocation object).");
         }
         private static Action<TPre> Pre<TPre>(bool active) where TPre : InterceptionPreEventArgs
             => active ? a => a.State = Marker : (Action<TPre>)null;
@@ -201,6 +202,17 @@ namespace APISharedTests
                         Assert.IsTrue(type.Resolve().IsValueType || type.FullName == target.Item3,
                             target.Item1 + "." + target.Item2 + " allocates " + type.FullName);
                     }
+                }
+                // The invocation is a stack-only view. Begin may only create the cached filtered
+                // snapshot for mixed active and dormant registrations; owner-State storage is
+                // created in SaveState only for non-null paired State.
+                var registry = module.GetTypes().Single(t => t.FullName == "APIShared.Events.InterceptionEvent`2");
+                Assert.IsTrue(registry.NestedTypes.Single(t => t.Name == "Invocation").IsValueType, "Invocation must stay a value type.");
+                foreach (var instruction in registry.Methods.Single(m => m.Name == "Begin").Body.Instructions)
+                {
+                    if (instruction.OpCode != OpCodes.Newobj) continue;
+                    var type = ((MethodReference)instruction.Operand).DeclaringType.Resolve();
+                    Assert.IsTrue(type.IsValueType || type.Name == "FilteredSnapshot", "Begin allocates " + type.FullName);
                 }
             }
         }
