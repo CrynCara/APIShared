@@ -1,9 +1,7 @@
 using System;
-using System.Reflection;
 using System.Threading;
 using BepInEx.Logging;
 using APIShared.Events;
-using MonoMod.RuntimeDetour;
 using SHCDESE.API.LowLevel;
 
 namespace APIShared.Presentation
@@ -51,7 +49,7 @@ namespace APIShared.Presentation
         public object State { get; }
     }
 
-    /// <summary>Process-lifetime, camera-only observations of EngineInterface.StartMapperItem.</summary>
+    /// <summary>Process-lifetime camera observations on the shared mapper-start publisher.</summary>
     /// <remarks>Register on Unity after APIShared's LibraryLoaded initialization. Ordered by order, ordinal
     /// owner GUID and ID; no replay or deregistration. Pre runs in order, Post in reverse order, outside registry
     /// locks but under the existing engine monitor. Post also runs on Pre/original errors, after native-demand
@@ -63,11 +61,6 @@ namespace APIShared.Presentation
     /// and calls outside a current native world/mission bypass notifications and retain original behavior.</remarks>
     public static class MapperSelectionCameraEvents
     {
-        private delegate int MapperCall(int mapper);
-        private static readonly MapperCall dispatch = Dispatch;
-        private static Hook hook;
-        private static MapperCall original;
-        private static Func<int, int> invokeOriginal;
         private static MapperCameraBroker broker;
         private static bool ready;
         private static Exception failure;
@@ -85,18 +78,13 @@ namespace APIShared.Presentation
         internal static void Initialize(CrusaderLibraryLoadContext context, string hash, ManualLogSource log)
         {
             if (ready) return;
-            if (failure != null || hook != null) throw new InvalidOperationException("Mapper camera publication cannot be retried.", failure);
-            Hook candidate = null; bool attempted = false;
+            if (failure != null) throw new InvalidOperationException("Mapper camera publication cannot be retried.", failure);
             try
             {
                 if (!NativeStartupPatchWindow.IsOpen || !Internal.UnityMainThreadDispatch.IsMainThread)
                     throw new InvalidOperationException("Mapper camera initialization requires the Unity startup patch window.");
                 object engine = Internal.EngineMonitor.Current;
                 if (engine == null) throw new MissingFieldException("EngineInterface", "private static object threadLock");
-                var target = typeof(EngineInterface).GetMethod("StartMapperItem", BindingFlags.Public | BindingFlags.Static,
-                    null, new[] { typeof(int) }, null);
-                if (target == null || target.ReturnType != typeof(int))
-                    throw new MissingMethodException("Public EngineInterface.StartMapperItem(int) : int");
                 MapperCameraNative.Initialize(context, hash, log);
                 broker = new MapperCameraBroker(engine, IsMainThread, ReadSession, ReadWorld,
                     MapperCameraNative.ReadDemand, MapperCameraNative.WriteDemand,
@@ -105,20 +93,15 @@ namespace APIShared.Presentation
                     !lifecycle.TryRegisterObserver("mapper-camera-demand", Reset, Reset,
                         notification => { if (notification.IsBeforeInitialization) Reset(notification); }, out diagnostic))
                     throw new InvalidOperationException("Mapper camera lifecycle unavailable: " + diagnostic?.Reason);
-                candidate = new Hook(target, dispatch, new HookConfig { ManualApply = true, ID = "APIShared.MapperSelectionCamera" });
-                original = candidate.GenerateTrampoline<MapperCall>();
-                invokeOriginal = original.Invoke;
-                hook = candidate; attempted = true;
-                candidate.Apply();
-                if (!candidate.IsApplied || !MapperCameraNative.IsReady)
+                if (!MapperCameraNative.IsReady)
                     throw new InvalidOperationException("Mapper camera publication incomplete.");
+                MapperStartEvents.AttachCamera(broker);
                 Volatile.Write(ref ready, true);
                 NativeApiLog.Info(log, "MAPPER_SELECTION_CAMERA_READY: permanent managed broker and scoped native camera suppression.");
             }
             catch (Exception error)
             {
                 failure = error;
-                if (!attempted) { candidate?.Dispose(); }
                 throw;
             }
         }
@@ -126,11 +109,6 @@ namespace APIShared.Presentation
         private static long ReadSession() => MissionLifecycleService.ActiveContext?.SessionId ?? 0;
         private static long ReadWorld() => MissionLifecycleService.NativeWorld?.Sequence ?? 0;
         private static void Reset(MissionLifecycleNotification notification) => broker?.Reset();
-        private static int Dispatch(int mapper)
-        {
-            if (!Volatile.Read(ref ready)) return original(mapper);
-            return broker.Invoke(mapper, invokeOriginal);
-        }
     }
 
     // The production state/ordering/scoping path is exercised without game objects or installed hooks.

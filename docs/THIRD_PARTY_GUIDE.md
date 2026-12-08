@@ -2947,6 +2947,23 @@ immediate Unity camera change. Missing or stale targets should keep the camera
 stationary; do not clear unrelated camera reports or enqueue stale cross-mission
 camera work. This broker does not select a building or move the camera itself.
 
+### Mapper start lifecycle
+
+`APIShared.Presentation.MapperStartEvents` shares the same managed
+`StartMapperItem(int)` hook with lifecycle observers that are not camera policies,
+for example a mod that arms its own placement state when the player picks a mapper
+item. It also covers editor and missionless starts. `TryRegister(ownerGuid, id,
+starting, completed, initiallyEnabled, out registration, out reason, order)`
+registers on the initialized Unity thread; the handle switches activation.
+
+Per invocation the order is: `starting` observers (ascending order, owner, ID),
+then camera Pre, the original selection once, camera Post, then `completed`
+observers with the original result. `completed` is skipped when the original
+throws, and the exception reaches the caller unchanged. Observers cannot cancel
+the selection or change its result. A start issued from a lifecycle callback runs
+the original and the normal camera path without notifying lifecycle observers
+again. Callback failures are isolated from the original and from other observers.
+
 
 ## Building panel controls and per-building choices
 

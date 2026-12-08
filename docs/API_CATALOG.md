@@ -129,7 +129,8 @@ Local mapper-selection camera policies are available through
 `APIShared.Presentation.MapperSelectionCameraEvents`: ordered owner-bound Pre/Post
 callbacks can suppress only the automatic family-building camera call while the
 original mapper selection still runs once. See the
-[mapper camera contract](THIRD_PARTY_GUIDE.md#mapper-selection-camera).
+[mapper camera contract](THIRD_PARTY_GUIDE.md#mapper-selection-camera). `MapperStartEvents` shares that hook with
+ordered lifecycle observers of every mapper start ([order](THIRD_PARTY_GUIDE.md#mapper-start-lifecycle)).
 
 ## Native simulation ticks
 
