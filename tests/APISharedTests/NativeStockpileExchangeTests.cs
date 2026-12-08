@@ -166,6 +166,9 @@ namespace APISharedTests
             Assert.AreEqual(StockpileMarker.PadVisualCode, default(NativeStockpileLook).VisualCode);
             Assert.AreEqual(147, NativeStockpileLook.VanillaPile(3).VisualCode, "full hops pile");
             Assert.AreEqual(162, NativeStockpileLook.VanillaPile(3, 1).VisualCode, "hops level 1 (LagerSpike: 163 - level)");
+            Assert.AreEqual(StockpileMarker.FillLookBase + 4, NativeStockpileLook.VanillaFill(4).VisualCode, "stone fill look");
+            Assert.IsTrue(NativeStockpileLook.VanillaFill(16).FollowsFill && !NativeStockpileLook.VanillaPile(16).FollowsFill);
+            Assert.IsTrue(NativeStockpileLook.VanillaFill(1).IsEmptyPad, "logs have no stockpile art");
             Assert.IsTrue(NativeStockpileLook.VanillaPile(1).IsEmptyPad, "logs have no own stockpile art");
             Assert.IsTrue(NativeStockpileLook.VanillaPile(3, 17).IsEmptyPad);
             Assert.IsTrue(new NativeStockpileGoodOptions().Look.IsEmptyPad);

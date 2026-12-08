@@ -96,7 +96,7 @@ namespace APIShared.Economy
             visualCode = options.Look.VisualCode;
             if (stackSize < StockpileMarker.MinimumStackSize || stackSize > StockpileMarker.MaximumStackSize)
             { reason = "The stockpile stack size must be 1 to 1000 units per sector."; return false; }
-            if (!StockpileMarker.IsVisualCode(visualCode)) { reason = "The stockpile look is invalid."; return false; }
+            if (!StockpileMarker.IsLookCode(visualCode)) { reason = "The stockpile look is invalid."; return false; }
             reason = string.Empty; return true;
         }
 

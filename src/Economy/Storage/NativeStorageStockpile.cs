@@ -119,6 +119,24 @@ namespace APIShared.Economy
         internal const int PadVisualCode = 2, MaximumVisualCode = 258;
         internal static bool IsVisualCode(long code) => code >= PadVisualCode && code <= MaximumVisualCode;
 
+        // Fill looks: FillLookBase + native good selects that good's vanilla pile at
+        // the level the claimed quantity reaches (quantity / stack size, rounded up). Stored in the
+        // catalog like a visual code; every marker write resolves it to a real code 2..258.
+        internal const int FillLookBase = 0x10000;
+        internal static bool IsFillLook(long code) =>
+            code > FillLookBase && code < FillLookBase + 25 && PileLevels((int)(code - FillLookBase)) > 0;
+        internal static bool IsLookCode(long code) => IsVisualCode(code) || IsFillLook(code);
+
+        // Visual code a claim of `quantity` units (stack size `stackSize`) shows with `look`.
+        internal static int ResolveLook(int look, int quantity, int stackSize)
+        {
+            if (!IsFillLook(look)) return IsVisualCode(look) ? look : PadVisualCode;
+            int good = look - FillLookBase, levels = PileLevels(good), stack = Math.Max(1, stackSize);
+            long q = Math.Max(1, Math.Min((long)quantity, stack));
+            int level = (int)Math.Min(levels, Math.Max(1, (q * levels + stack - 1) / stack));
+            return TryVanillaPileCode(good, level, out int code) ? code : PadVisualCode;
+        }
+
         // Vanilla pile placeholders (research R1 3.1, build 24816905). 0x6E620 draws a native
         // pile of good g holding amount a of stack s as frame base[g] - 1 + sub + (s - a) * 4
         // (base table 0x2D36E0, stack table 0x2E5FA0). The marker draws frame

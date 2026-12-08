@@ -90,7 +90,7 @@ namespace APIShared.Economy
                     if (current.CounterTotal == 0)
                     {
                         kept.Add(claim);
-                        planned.Add(StockpileMarkerWrite.For(current, StockpileMarkerOperation.Apply, GetStockpileVisualCode(claim.Good)));
+                        planned.Add(StockpileMarkerWrite.For(current, StockpileMarkerOperation.Apply, GetStockpileVisualCode(claim.Good, claim.Quantity)));
                         continue;
                     }
                 }
@@ -142,7 +142,7 @@ namespace APIShared.Economy
                             state == StockpileSectorState.NativeEmpty)
                         {
                             kept.Add(claim); bound[claim.Slot] = true;
-                            int code = restored.GetStockpileVisualCode(claim.Good);
+                            int code = restored.GetStockpileVisualCode(claim.Good, claim.Quantity);
                             if (state == StockpileSectorState.NativeEmpty)
                             { writes.Add(StockpileMarkerWrite.For(current, StockpileMarkerOperation.Apply, code)); reapplied++; }
                             // A hidden marker (with or without its reservation) or a visible

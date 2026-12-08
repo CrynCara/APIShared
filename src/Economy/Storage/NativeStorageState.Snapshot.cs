@@ -79,7 +79,7 @@ namespace APIShared.Economy
                         Require(!stockpileKind || (stackSize >= StockpileMarker.MinimumStackSize && stackSize <= StockpileMarker.MaximumStackSize),
                             "Invalid stockpile stack size.");
                         int visualCode = stockpileKind ? reader.ReadInt32() : 0;
-                        Require(!stockpileKind || StockpileMarker.IsVisualCode(visualCode), "Invalid stockpile look.");
+                        Require(!stockpileKind || StockpileMarker.IsLookCode(visualCode), "Invalid stockpile look.");
                         goods[i] = good;
                         Require(next.ledger.ForOwner(good.OwnerGuid).TryRegister(good.LocalId, int.MaxValue, out _, out _), "Invalid ledger registration.");
                         next.catalog.Add(good, new CatalogEntry(kind, false, stackSize, visualCode));

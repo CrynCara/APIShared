@@ -66,8 +66,8 @@ namespace APIShared.Economy
             if (!ValidGood(good)) { reason = "Invalid storage good."; return false; }
             if (stackSize < StockpileMarker.MinimumStackSize || stackSize > StockpileMarker.MaximumStackSize)
             { reason = "The stockpile stack size must be 1 to 1000 units per sector."; return false; }
-            if (!StockpileMarker.IsVisualCode(visualCode))
-            { reason = "The stockpile look must be a visual code of 2 to 258."; return false; }
+            if (!StockpileMarker.IsLookCode(visualCode))
+            { reason = "The stockpile look must be a visual code of 2 to 258 or a fill look."; return false; }
             if (catalog.TryGetValue(good, out CatalogEntry prior))
             {
                 if (prior.Kind != StoragePool.Stockpile) { reason = "The storage pool for this good changed."; return false; }
@@ -86,9 +86,10 @@ namespace APIShared.Economy
         }
 
         // Current (or saved, for a dormant good) visual code; the pad for an unknown good.
-        internal int GetStockpileVisualCode(CustomGoodId good) =>
+        // A fill look resolves to the level of `quantity` (default: a full sector).
+        internal int GetStockpileVisualCode(CustomGoodId good, int quantity = int.MaxValue) =>
             catalog.TryGetValue(good, out CatalogEntry entry) && entry.Kind == StoragePool.Stockpile &&
-            StockpileMarker.IsVisualCode(entry.VisualCode) ? entry.VisualCode : StockpileMarker.PadVisualCode;
+            StockpileMarker.IsLookCode(entry.VisualCode) ? StockpileMarker.ResolveLook(entry.VisualCode, quantity, entry.StackSize) : StockpileMarker.PadVisualCode;
 
         // Committed quantity of this good in the exact sector (slot, GlobalId, owner); zero for
         // an unclaimed sector or another good's claim. False only for an unregistered good.
@@ -279,7 +280,7 @@ namespace APIShared.Economy
 
         // Validates one sector change against the published claim and the live native state and
         // decides the marker write. Applies to exact-sector and distributed player changes.
-        private static GoodsTransactionStatus ResolveSector(CustomGoodId good, int stack, StockpileTable before,
+        private GoodsTransactionStatus ResolveSector(CustomGoodId good, int stack, StockpileTable before,
             ref SectorDelta delta, out string reason)
         {
             StockpileProbe sector = delta.Sector;
@@ -300,7 +301,11 @@ namespace APIShared.Economy
                 // Overfull claims (a smaller stack size than when they were saved) only drain.
                 if (delta.Quantity > 0 && next > stack)
                     return Reject(GoodsTransactionStatus.CapacityExceeded, "The sector's stack size does not hold this deposit.", out reason);
-                delta = delta.Resolved(good, (int)next, next == 0 ? StockpileMarkerOperation.Release : StockpileMarkerOperation.None);
+                // A fill look rewrites MAX when the quantity crosses a level.
+                StockpileMarkerOperation op = next == 0 ? StockpileMarkerOperation.Release :
+                    GetStockpileVisualCode(good, claim.Quantity) != GetStockpileVisualCode(good, (int)next) ? StockpileMarkerOperation.Visual :
+                    StockpileMarkerOperation.None;
+                delta = delta.Resolved(good, (int)next, op);
                 reason = string.Empty; return GoodsTransactionStatus.Applied;
             }
             if (delta.Quantity < 0)
@@ -332,8 +337,8 @@ namespace APIShared.Economy
                     return Reject(GoodsTransactionStatus.InvalidRequest, "A sector appears more than once.", out reason);
                 changed.Add(delta.Sector.Slot, delta);
                 // A new claim carries its good's visible marker; a release clears every form.
-                if (delta.Operation == StockpileMarkerOperation.Apply)
-                    writes.Add(StockpileMarkerWrite.For(delta.Sector, delta.Operation, GetStockpileVisualCode(delta.Good)));
+                if (delta.Operation == StockpileMarkerOperation.Apply || delta.Operation == StockpileMarkerOperation.Visual)
+                    writes.Add(StockpileMarkerWrite.For(delta.Sector, delta.Operation, GetStockpileVisualCode(delta.Good, delta.Next)));
                 else if (delta.Operation != StockpileMarkerOperation.None) writes.Add(StockpileMarkerWrite.For(delta.Sector, delta.Operation));
                 if (delta.Operation == StockpileMarkerOperation.Apply)
                     claims.Add(new StockpileClaim(delta.Good, delta.Sector.Slot, delta.Sector.GlobalId, delta.Sector.PlayerId, delta.Next));
