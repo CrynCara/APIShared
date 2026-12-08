@@ -43,6 +43,10 @@ namespace APIShared.Pathfinding
         private static readonly byte[] DispatchE872 = NativeInlineStub.Hex("E89E3D0500488D3D3705FD0385C00F850E070000");
         private static readonly byte[] DispatchE8EF = NativeInlineStub.Hex("E8213D050085C00F8581060000");
         private static readonly byte[] DispatchF1C4 = NativeInlineStub.Hex("E84C34050085C0488D3DE3FBFC03B8010000000F45D8");
+        // Dispatcher-callee sites. The witness ends at the instruction that turns EAX into the flag.
+        // 195E30 is the direct cursor move stager; its only callers are the four CALLs at 8F7BA, 8FD3C,
+        // 8FDC6 and 8FE54 inside 8C5F0. EDI = (EAX != 0) selects the order's acknowledgment feedback.
+        private static readonly byte[] Callee195F4B = NativeInlineStub.Hex("E8C5C6F4FF33FF488D0DAC24650685C0B8010000000F45F8");
 
         internal static void Initialize(CrusaderLibraryLoadContext context, string hash, ManualLogSource logger)
         {
@@ -105,6 +109,21 @@ namespace APIShared.Pathfinding
             }
         }
 
+        internal static bool IsDispatcherCalleeBoolean(int returnRva) => !DispatcherCalleeWitness(returnRva).IsEmpty;
+
+        internal static ReadOnlySpan<byte> DispatcherCalleeWitness(int returnRva)
+        {
+            // Admit a site only with its CALL, result consumer and invocation context audited
+            // (UpdateToNewDLL.md, path-component reachability broker). Keep these out of DispatcherWitness.
+            switch (returnRva)
+            {
+                case 0x195F4B:
+                    return Callee195F4B;
+                default:
+                    return default;
+            }
+        }
+
         internal static ulong UnpackReturnAddress(ulong playerAndReturnLow, ulong firstAndReturnHigh)
             => (playerAndReturnLow >> 32) | (firstAndReturnHigh & 0xFFFFFFFF00000000UL);
 
@@ -114,6 +133,7 @@ namespace APIShared.Pathfinding
             if (offset >= length) return -1;
             int rva = (int)offset;
             ReadOnlySpan<byte> expected = DispatcherWitness(rva);
+            if (expected.IsEmpty) expected = DispatcherCalleeWitness(rva);
             if (expected.IsEmpty) return rva;
             return MatchesWindow(imageBase, length, offset - 5, expected) ? rva : -1;
         }
