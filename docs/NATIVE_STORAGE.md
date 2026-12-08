@@ -672,8 +672,15 @@ private actor/stock consistency and player authorization.
 sectors (building type 10, one 2x2 sector per building record). A sector holds
 one stockpile good of one owner and never native goods at the same time; its
 capacity is the registered `StackSize` (1 to 1000). `Look` chooses the fixed
-native art of a claimed sector: `EmptyPad` (default) or `VanillaPile(good[, level])`
-as a placeholder. Registration happens during Unity startup before the first
+native art of a claimed sector: `EmptyPad` (default), `VanillaPile(good[, level])`
+as a fixed placeholder, or `VanillaFill(good)`, a vanilla pile that follows the
+claimed quantity. For `VanillaFill` the native level is the claimed quantity divided by
+the registered `StackSize`, rounded up and mapped onto that good's native levels
+(planks 2, hops 3, stone 4, iron 6, pitch 7, wheat 9, ale 14, flour 16; another good
+falls back to `EmptyPad`). An exchange that crosses a level boundary rewrites only the
+marker's MAX field (the native display level); claim and quantity are unchanged. The look is stored in the
+`STK1` catalog, so a world without the mod, and vanilla, shows a pile of matching
+height instead of an empty pad. Registration happens during Unity startup before the first
 world, is refused after protected-save enrollment and installs the separate
 cohort `Economy.NativeStorage.Stockpile` (native `0xBD490`) once.
 

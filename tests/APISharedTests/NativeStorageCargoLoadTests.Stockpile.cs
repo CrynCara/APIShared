@@ -239,6 +239,20 @@ namespace APISharedTests
             CollectionAssert.AreEqual(entries["stores"], stores);
         }
 
+        // A 4/4 record with a VanillaFill look restores and keeps that look byte for byte.
+        [TestMethod]
+        public void RecordFourRestoresAndKeepsTheFillLook()
+        {
+            var state = StockpileState(StockpileMarker.FillLookBase + 4);
+            var entries = Entries(state);
+            var binding = new Binding(state.GetRegistrations(), 4);
+            binding.Read(VersionedSaveRecordCodec.Encode(4, 4, entries));
+            Assert.IsFalse(binding.Prepared.Blocked, binding.Prepared.Reason);
+            Assert.IsTrue(binding.Prepared.State.RestoredStockpileSection);
+            binding.Prepared.State.Capture(out _, out byte[] stores);
+            CollectionAssert.AreEqual(entries["stores"], stores);
+        }
+
         // The actual ordinary descriptor reads 1..4 but keeps protected3 passive (TooNew), and the
         // protected descriptor (reader 3) reports a 4/4 stockpile record TooNew.
         [TestMethod]
