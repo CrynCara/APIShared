@@ -108,7 +108,7 @@ namespace APIShared.Economy
         {
             if (batch == null || sequence <= 0)
                 return Reject(GoodsTransactionStatus.InvalidRequest, "A frozen storage batch and positive owner sequence are required.", out reason);
-            if (activePlan != null || activeCargoPlan != null)
+            if (HasPreparedPublication)
                 return Reject(GoodsTransactionStatus.InvalidRequest, "A storage/cargo publication is already prepared.", out reason);
             for (int i = 0; i < batch.Count; i++)
             {

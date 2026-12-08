@@ -312,14 +312,14 @@ namespace APIShared.Presentation
             pending = registry.Begin(new LordMessageMutation(context));
             return pending.Pre;
         }
-        internal LordMessageMutation AtAudio(int index) => pending != null && group.Audio == index ? pending.Pre : null;
-        internal LordMessageMutation AtVideo(int index) => pending != null && group.Video == index ? pending.Pre : null;
+        internal LordMessageMutation AtAudio(int index) => pending.IsActive && group.Audio == index ? pending.Pre : null;
+        internal LordMessageMutation AtVideo(int index) => pending.IsActive && group.Video == index ? pending.Pre : null;
         internal void Complete()
         {
-            var value = pending; pending = null;
-            if (value != null && value.HasPostObservers) value.Complete(value.Pre, LordMessageEvents.PostFactory);
+            var value = pending; pending = default;
+            if (value.IsActive && value.HasPostObservers) value.Complete(value.Pre, LordMessageEvents.PostFactory);
         }
-        internal void Abandon() { pending = null; group = default; }
+        internal void Abandon() { pending = default; group = default; }
     }
 
     // Slot identity alone is insufficient: Vanilla reuses the same OST for every message.
