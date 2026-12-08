@@ -2656,6 +2656,16 @@ after validating the live MOV and CMOVNE at `0x8F1CD`. Legacy provider queries
 remain unattributed. The adapter leaves the provider's final cursor decision
 after the effective result.
 
+The opt-in DispatcherCalleeBoolean scope admits one return address, `0x195F4B`.
+Its CALL at `0x195F46` is in the direct cursor move stager `0x195E30`. The
+witness runs from that CALL to the CMOVNE at `0x195F5B`, which sets EDI to 1
+for a nonzero result. EDI selects the order's acknowledgment or refusal
+feedback. The audited invocation context: `0x195E30` has exactly four direct
+callers, the CALLs at `0x8F7BA`, `0x8FD3C`, `0x8FDC6` and `0x8FE54` inside
+`0x8C5F0`. No absolute address, RIP-relative LEA or RVA table outside its
+.pdata entry refers to it. After an update, repeat all three checks for each
+admitted site, including the caller search, before rebinding the table.
+
 The warmed .NET Framework 4.8.1 fixture measured median dispatch times of
 3.72 ns for the direct delegate, 6.93 ns through the empty managed dispatcher
 and 37.83 ns with one pass-through transform. Both managed scenarios allocated
