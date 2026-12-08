@@ -253,6 +253,28 @@ namespace APISharedTests
             CollectionAssert.AreEqual(entries["stores"], stores);
         }
 
+        // A 4/4 record whose look code this build does not know (here a fill look for a good without
+        // a vanilla pile) is refused before anything is staged, and the loaded record is kept byte for byte.
+        [TestMethod]
+        public void RecordFourWithAnUnknownLookIsRefusedAndKeptByteExact()
+        {
+            var state = StockpileState(StockpileMarker.FillLookBase + 4);
+            var entries = Entries(state);
+            byte[] known = BitConverter.GetBytes(StockpileMarker.FillLookBase + 4), unknown = BitConverter.GetBytes(StockpileMarker.FillLookBase + 25);
+            byte[] stores = entries["stores"];
+            int at = -1;
+            for (int i = 0; i + 4 <= stores.Length && at < 0; i++)
+                if (stores[i] == known[0] && stores[i + 1] == known[1] && stores[i + 2] == known[2] && stores[i + 3] == known[3]) at = i;
+            Assert.IsTrue(at >= 0, "The catalog carries the look code.");
+            Array.Copy(unknown, 0, stores, at, 4);
+            Assert.IsFalse(StockpileMarker.IsLookCode(StockpileMarker.FillLookBase + 25));
+            byte[] original = VersionedSaveRecordCodec.Encode(4, 4, entries), before = (byte[])original.Clone();
+            var binding = new Binding(state.GetRegistrations(), 4);
+            binding.Read(original);
+            Assert.IsTrue(binding.Prepared.Blocked); Assert.IsNull(binding.Prepared.State);
+            Assert.IsTrue(binding.Handle.KeepsLoadedRecord);
+            CollectionAssert.AreEqual(before, binding.SaveCurrent());
+        }
         // The actual ordinary descriptor reads 1..4 but keeps protected3 passive (TooNew), and the
         // protected descriptor (reader 3) reports a 4/4 stockpile record TooNew.
         [TestMethod]

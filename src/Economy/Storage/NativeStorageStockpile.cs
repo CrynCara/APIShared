@@ -119,7 +119,7 @@ namespace APIShared.Economy
         internal const int PadVisualCode = 2, MaximumVisualCode = 258;
         internal static bool IsVisualCode(long code) => code >= PadVisualCode && code <= MaximumVisualCode;
 
-        // Fill looks (private branch): FillLookBase + native good selects that good's vanilla pile at
+        // Fill looks: FillLookBase + native good selects that good's vanilla pile at
         // the level the claimed quantity reaches (quantity / stack size, rounded up). Stored in the
         // catalog like a visual code; every marker write resolves it to a real code 2..258.
         internal const int FillLookBase = 0x10000;
