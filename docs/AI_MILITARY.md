@@ -82,8 +82,10 @@ native type table would reject them. The lord's AIC still chooses recruitment.
 While the rule is active, a raid entry for a tunneler whose lord has no
 Tunneler's Guild is skipped and the raid recruitment pass continues with the next
 entry. The game would otherwise end the pass there, so the lord's other raid
-units were not recruited. Garrison and siege recruitment, other unit types and
-missions without an active rule keep the game's behavior.
+units were not recruited. Garrison, siege and supplemental moat recruitment,
+other unit types and missions without an active rule keep the game's behavior.
+The recruitment hook returns through the existing Fixes horse-purchasing hook
+when it starts at the adjacent continuation.
 Existing AI military admission recognizes the profile while it is active.
 Several consumers can request the same audited combination. Any enabled
 contribution is sufficient locally, and all peers must have an enabled

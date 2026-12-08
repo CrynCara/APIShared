@@ -56,13 +56,14 @@ internal static unsafe partial class Program
 
         foreach (var scenario in new[]
         {
-            (Name: "raid tunneler without guild", Active: 1, Pass: 1, Type: 5, Building: 0, Branch: 3),
-            (Name: "disabled", Active: 0, Pass: 1, Type: 5, Building: 0, Branch: 4),
-            (Name: "garrison pass", Active: 1, Pass: 0, Type: 5, Building: 0, Branch: 4),
-            (Name: "siege pass", Active: 1, Pass: 2, Type: 5, Building: 0, Branch: 4),
-            (Name: "other type without building", Active: 1, Pass: 1, Type: 26, Building: 0, Branch: 4),
-            (Name: "tunneler with guild", Active: 1, Pass: 1, Type: 5, Building: 7, Branch: 2),
-            (Name: "engineer with building", Active: 1, Pass: 1, Type: 30, Building: 7, Branch: 1),
+            (Name: "raid tunneler without guild", Active: 1, Pass: 1, Type: 5, Building: 0, Moat: 0, Branch: 3),
+            (Name: "moat assignment in raid mode", Active: 1, Pass: 1, Type: 5, Building: 0, Moat: 1, Branch: 4),
+            (Name: "disabled", Active: 0, Pass: 1, Type: 5, Building: 0, Moat: 0, Branch: 4),
+            (Name: "garrison pass", Active: 1, Pass: 0, Type: 5, Building: 0, Moat: 0, Branch: 4),
+            (Name: "siege pass", Active: 1, Pass: 2, Type: 5, Building: 0, Moat: 0, Branch: 4),
+            (Name: "other type without building", Active: 1, Pass: 1, Type: 26, Building: 0, Moat: 0, Branch: 4),
+            (Name: "tunneler with guild", Active: 1, Pass: 1, Type: 5, Building: 7, Moat: 0, Branch: 2),
+            (Name: "engineer with building", Active: 1, Pass: 1, Type: 30, Building: 7, Moat: 0, Branch: 1),
         })
         {
             const int player = 8;
@@ -72,6 +73,7 @@ internal static unsafe partial class Program
             registers[0] = (uint)scenario.Building;
             registers[4] = (uint)(player * RaidFixturePlayerStride);
             registers[5] = (uint)scenario.Type;
+            registers[12] = (uint)scenario.Moat;
             Check(ExecuteRaidFixture(RaidWrapper(M + (uint)rva, registers)) == scenario.Branch,
                 "raid recruitment continuation " + scenario.Name);
             if (scenario.Branch == 1) registers[3] = (uint)scenario.Type;

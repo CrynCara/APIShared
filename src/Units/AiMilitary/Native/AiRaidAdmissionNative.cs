@@ -53,7 +53,7 @@ namespace APIShared.Units.AiMilitary.Native
             module = context.ModuleHandle;
             Preflight(context.Memory, ClassifyRva, ClassifyBytes, ClassifyContinuation, GenerateClassification);
             Preflight(context.Memory, RecoverRva, RecoverBytes, RecoverContinuation, GenerateRecovery);
-            Preflight(context.Memory, RecruitRva, RecruitBytes, RecruitContinuation, GenerateRecruitment);
+            Preflight(context.Memory, RecruitRva, RecruitBytes, RecruitContinuation, GenerateRecruitment, allowAdjacentHook: true);
             var claim = NativeSiteRegistry.Register(APISharedPlugin.PluginGuid, SiteName, Spans());
             if (!claim.Succeeded) throw new InvalidOperationException(claim.Reason);
             try
@@ -101,14 +101,23 @@ namespace APIShared.Units.AiMilitary.Native
                 NativeInlineStub.PaddingMatches(entry, length);
         }
 
-        private static void Preflight(ReadOnlySpan<byte> memory, int rva, byte[] bytes, byte[] continuation, Emit emit)
+        private static void Preflight(ReadOnlySpan<byte> memory, int rva, byte[] bytes, byte[] continuation, Emit emit,
+            bool allowAdjacentHook = false)
         {
             int next = rva + bytes.Length;
             if (!NativeInlineStub.SnapshotMatches(memory, rva, bytes) ||
                 !NativeInlineStub.SnapshotMatches(memory, next, continuation) ||
-                !NativeInlineStub.ReadLive(module, rva, bytes.Length).AsSpan().SequenceEqual(bytes) ||
-                !NativeInlineStub.ReadLive(module, next, continuation.Length).AsSpan().SequenceEqual(continuation))
+                !NativeInlineStub.ReadLive(module, rva, bytes.Length).AsSpan().SequenceEqual(bytes))
                 throw new InvalidOperationException($"AI raid admission reference or live bytes differ at RVA 0x{rva:X}.");
+
+            // Fixes can start its horse-purchasing hook at the verified recruitment continuation.
+            // The stub returns to that boundary, so an adjacent hook stays in the original path.
+            byte[] liveContinuation = NativeInlineStub.ReadLive(module, next, continuation.Length);
+            bool continuationMatches = allowAdjacentHook
+                ? NativeInlineStub.AcceptsLiveBoundary(liveContinuation, continuation)
+                : liveContinuation.AsSpan().SequenceEqual(continuation);
+            if (!continuationMatches)
+                throw new InvalidOperationException($"AI raid admission live continuation differs at RVA 0x{next:X}.");
             if (NativeInlineStub.ProbeDisplacement(Address(rva), bytes.Length) != bytes.Length)
                 throw new InvalidOperationException($"AI raid admission backend displacement differs at RVA 0x{rva:X}.");
             Expected(rva, bytes, emit, Address(0) + NativeInlineStub.PreflightStubOffset, 0x123400000UL);

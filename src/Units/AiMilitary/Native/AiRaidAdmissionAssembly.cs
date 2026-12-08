@@ -71,6 +71,9 @@ namespace APIShared.Units.AiMilitary.Native
             a.jne(found);
             a.cmp(edi, Tunneler);
             a.jne(endPass);
+            // Moat work can use a tunneler even while the player's ordinary pass is Raid.
+            a.test(r12d, r12d);
+            a.jne(endPass);
             a.mov(rax, state);
             a.cmp(__dword_ptr[rax], 0);
             a.mov(eax, 0);
