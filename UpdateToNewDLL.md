@@ -3153,13 +3153,14 @@ without a custom subtitle, and original pass-through when a hook is invalid.
 
 The raid feature is tied to CrusaderDE.dll SHA-256
 `FBCB93195FC7EFCA9BDAC5204852EFDD76F9818F59A6711750D77C9CEF2831E2`.
-The two spans publish together. An unsupported image or foreign patch leaves the
+The three spans publish together. An unsupported image or foreign patch leaves the
 feature unavailable. There is no pattern fallback for the coupled code and layouts.
 
 | Span (half open) | Native contract |
 | --- | --- |
 | `[0x2B813, 0x2B821)` | Instruction lengths 3/6/5. After the type scan, EAX=28 is the miss; R9D is the current type and R10 points to the pending signed word. For a registered tunneler use EBX=184 and resume at 0x2B821. The stock last class uses EBX=185. An unresolved miss resumes at 0x2B8C0. |
 | `[0x199D2A, 0x199D3D)` | Instruction lengths 5/7/7 after the structural-exit predicate. RBX is the native unit row. Skip the two 0x6E setup writes only for a registered raid tunneler whose nonzero group identity matches its owner’s slot 184 and the live group record. Resume at the original epilogue. |
+| `[0x40BF3, 0x40C02)` | Instruction lengths 2/6/3/2/2 in the AI recruitment pass 0x40740. EAX is the recruitment building of the type in EDI (0 = none), RSI the player's byte offset; every type branch enters at 0x40BF3 and no branch targets the interior. The stub relocates both branches: found continues with the `edi == 0x1E` test (0x40C4B or 0x40C02); missing ends the pass at 0x40D69 except for a registered tunneler while the pass selector at player +0x379DEC8 is 1 (raid) and R12D is zero (ordinary raid-list selection, no supplemental moat worker), which continues at the next-entry step 0x40CE4. That step reloads RDX and clears EBX. A Fixes jump may begin at the validated 0x40C02 continuation and remains on the original hiring path. |
 
 Recheck the typed recruitment caller (0x292F0), both classifier operands, table
 length, slot ID/global ranges and stride, group allocator and membership path.

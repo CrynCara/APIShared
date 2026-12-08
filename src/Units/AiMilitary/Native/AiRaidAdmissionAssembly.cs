@@ -12,7 +12,11 @@ namespace APIShared.Units.AiMilitary.Native
         internal const int ClassifyRva = 0x2B813, RecoverRva = 0x199D2A;
         internal static readonly byte[] ClassifyBytes = new byte[] { 0x83, 0xF8, 0x1C, 0x0F, 0x8D, 0xA4, 0, 0, 0, 0xBB, 0xB9, 0, 0, 0 };
         internal static readonly byte[] RecoverBytes = new byte[] { 0xB8, 0x6E, 0, 0, 0, 0xC6, 0x83, 0x86, 0x09, 0, 0, 0, 0x66, 0x89, 0x83, 0x18, 0x09, 0, 0 };
+        internal const int RecruitRva = 0x40BF3;
+        internal static readonly byte[] RecruitBytes = new byte[] { 0x85, 0xC0, 0x0F, 0x84, 0x6E, 0x01, 0, 0, 0x83, 0xFF, 0x1E, 0x75, 0x4B, 0x8B, 0xD7 };
         private const int ClassifyMiss = 0x2B8C0, VanillaTableLength = 28;
+        private const int RecruitOtherType = 0x40C4B, RecruitNextUnit = 0x40CE4, RecruitEndPass = 0x40D69;
+        private const int PlayerRecruitPass = 0x379DEC8, RaidPass = 1;
         private const int MeleeRaidSlot = (int)AITribeStorageRole16.HarassmentCombat4;
         private const int VanillaLastSlot = (int)AITribeStorageRole16.HarassmentCombat5;
         private const int Tunneler = (int)eChimps.CHIMP_TYPE_TUNNELER;
@@ -53,6 +57,42 @@ namespace APIShared.Units.AiMilitary.Native
             a.Label(ref vanillaLast);
             a.mov(ebx, VanillaLastSlot);
             a.AddUnrestrictedJmp(back);
+        }
+
+        internal static void GenerateRecruitment(Assembler a, ReadOnlySpan<Instruction> original, ulong back, ulong image, ulong state)
+        {
+            Label found = a.CreateLabel();
+            Label endPass = a.CreateLabel();
+            Label otherType = a.CreateLabel();
+            // EAX is the recruitment building of the type in EDI, RSI the player's byte
+            // offset. Vanilla ends the whole pass when the building is missing. Flags are
+            // dead on every exit. The span's own branches are relocated by hand.
+            a.test(eax, eax);
+            a.jne(found);
+            a.cmp(edi, Tunneler);
+            a.jne(endPass);
+            // Moat work can use a tunneler even while the player's ordinary pass is Raid.
+            a.test(r12d, r12d);
+            a.jne(endPass);
+            a.mov(rax, state);
+            a.cmp(__dword_ptr[rax], 0);
+            a.mov(eax, 0);
+            a.je(endPass);
+            a.mov(rax, image + PlayerRecruitPass);
+            a.cmp(__dword_ptr[rax + rsi], RaidPass);
+            a.mov(eax, 0);
+            a.jne(endPass);
+            // The loop's own next-entry step; it reloads RDX and clears EBX.
+            a.AddUnrestrictedJmp(image + RecruitNextUnit);
+            a.Label(ref endPass);
+            a.AddUnrestrictedJmp(image + RecruitEndPass);
+            a.Label(ref found);
+            a.cmp(edi, 0x1E);
+            a.jne(otherType);
+            a.mov(edx, edi);
+            a.AddUnrestrictedJmp(back);
+            a.Label(ref otherType);
+            a.AddUnrestrictedJmp(image + RecruitOtherType);
         }
 
         internal static void GenerateRecovery(Assembler a, ReadOnlySpan<Instruction> original, ulong back, ulong image, ulong state)
