@@ -5110,6 +5110,21 @@ APIShared.WorldMutations.IWorldMutationInvocation | public void Complete(APIShar
 APIShared.WorldMutations.IWorldMutationObserver | public interface APIShared.WorldMutations.IWorldMutationObserver
 APIShared.WorldMutations.IWorldMutationObserver | public APIShared.WorldMutations.IWorldMutationInvocation TryBegin(APIShared.WorldMutations.WorldMutationContext context)
 APIShared.WorldMutations.IWorldMutationObserver | public void OnBatchCompleted(APIShared.WorldMutations.WorldMutationBatchCompletion completion)
+APIShared.WorldMutations.TerrainCellEdit | public struct APIShared.WorldMutations.TerrainCellEdit
+APIShared.WorldMutations.TerrainCellEdit | public APIShared.WorldMutations.TerrainCellEditKind Kind { get; }
+APIShared.WorldMutations.TerrainCellEdit | public int TileId { get; }
+APIShared.WorldMutations.TerrainCellEdit | public int X { get; }
+APIShared.WorldMutations.TerrainCellEdit | public int Y { get; }
+APIShared.WorldMutations.TerrainCellEditBroker | public static class APIShared.WorldMutations.TerrainCellEditBroker
+APIShared.WorldMutations.TerrainCellEditBroker | public static bool TryRegister(string ownerGuid, string registrationId, int order, APIShared.WorldMutations.TerrainCellEditHandler beforeWrite, APIShared.WorldMutations.TerrainCellEditHandler afterObservedWrite, out APIShared.WorldMutations.TerrainCellEditRegistration registration, out string reason)
+APIShared.WorldMutations.TerrainCellEditBroker | public static long CallbackFailures { get; }
+APIShared.WorldMutations.TerrainCellEditHandler | public delegate void APIShared.WorldMutations.TerrainCellEditHandler(in APIShared.WorldMutations.TerrainCellEdit edit)
+APIShared.WorldMutations.TerrainCellEditKind | public enum APIShared.WorldMutations.TerrainCellEditKind : int
+APIShared.WorldMutations.TerrainCellEditKind | Clear = 2
+APIShared.WorldMutations.TerrainCellEditKind | Paint = 1
+APIShared.WorldMutations.TerrainCellEditRegistration | public sealed class APIShared.WorldMutations.TerrainCellEditRegistration : System.IDisposable
+APIShared.WorldMutations.TerrainCellEditRegistration | public void Dispose()
+APIShared.WorldMutations.TerrainCellEditRegistration | public void SetEnabled(bool enabled)
 APIShared.WorldMutations.WorldMutationBatchCompletion | public sealed class APIShared.WorldMutations.WorldMutationBatchCompletion
 APIShared.WorldMutations.WorldMutationBatchCompletion | public APIShared.WorldMutations.WorldMutationSource BoundarySource { get; }
 APIShared.WorldMutations.WorldMutationBatchCompletion | public bool ContainsOriginalFailure { get; }

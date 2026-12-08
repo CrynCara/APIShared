@@ -3019,6 +3019,33 @@ owner's final original; do not add competing native entries. AIV keeps the exist
 Run `WorldMutationTests`, `WorldMutationWrapperTests`, `WorldMutationNativeTests`
 and affected existing construction/AIV/native-site tests. A normal return or batch
 end never proves semantic mutation success or universal permission to write state.
+## Terrain cell edits
+
+Owner: `WorldMutations.TerrainCellEditNative` (public `WorldMutations.TerrainCellEditBroker`,
+generator `WorldMutations.TerrainCellEditAssembly`); consumer contract:
+[terrain cell edits](docs/WORLD_MUTATIONS.md#observing-terrain-cell-edits). Same reference hash, no
+pattern fallback. Site group `World.TerrainCellEdit`: Exclusive `0x7082E`/17 and `0x7AFF0`/18;
+Observe `0x7083F`/8 and `0x7B002`/5 (continuations). Installed on the first registration inside
+`NativeInlinePatchWindow`, never unpatched.
+
+- Paint, tile-type brush `0x6FE90`: span `41 81 26 3E FF C5 1F 41 83 FF 02 74 04 41 83 26 F7`
+  (`and dword ptr [r14],1FC5FF3Eh`, `cmp r15d,2`, `je 0x7083F`, `and dword ptr [r14],-9`). The span's
+  only branch targets the span end; the stub redirects it to its after-observed-write phase. EBX and EBP hold the
+  tile ID (`mov ebp,[rsp+0A0h]`, `movsxd rbx,ebp` at `0x700FE`), R12D holds Y. Continuation `0x7083F`
+  `44 88 BC 3B 00 25 9D 00` (terrain byte store).
+- Clear, clear brush `0x7AE50`: span `48 8D 0D 69 26 03 06 44 8B C5 C6 84 3D E0 AF E1 00 00`
+  (`lea rcx,[rip+6032669h]`, `mov r8d,ebp`, clear-byte store). EBP holds the tile ID, EDX holds Y
+  (`mov edx,[rsp+90h]` at `0x7AFE9`). Continuation `0x7B002` `E8 C9 E0 05 00` (tile-refresh call); the
+  stub preserves its RCX, EDX and R8D arguments.
+- No direct branch in either function targets the interior of a span. The RedBird probe must displace
+  exactly 17 and 18 bytes.
+- Each phase tests a private demand DWORD, then saves RFLAGS, volatile GPRs and XMM0-5, aligns the stack
+  with shadow space and calls `(kind, phase, tileId, y)`. Without demand it executes only the push and pop
+  frame around the test, so the displaced instructions see the original registers and flags.
+
+On a native update, re-audit both spans, the tile and Y registers, the absence of interior branch
+targets, and the continuations. Run `TerrainCellEditBrokerTests`.
+
 ## Final native unit-move observations
 
 Owner: `Units.AiMilitary.Orders.AiMilitaryOrderBroker`, shared publicly through
