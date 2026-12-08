@@ -28,6 +28,55 @@ internal static unsafe partial class Program
         RaidClassificationTests(file);
         RaidVanillaResolverTests(file);
         RaidRouteFailureTests(file);
+        RaidRecruitmentTests(file);
+    }
+
+    private static void RaidRecruitmentTests(byte[] file)
+    {
+        int rva = AiRaidAdmissionNative.RecruitRva;
+        byte[] original = AiRaidAdmissionNative.RecruitBytes;
+        Check(ReadRva(file, rva, original.Length).SequenceEqual(original), "canonical raid recruitment span");
+        Marshal.Copy(original, 0, image + rva, original.Length);
+        const int otherTypeRva = 0x40C4B, nextUnitRva = 0x40CE4, endPassRva = 0x40D69;
+        ulong afterSpan = M + (uint)(rva + original.Length);
+        ulong joined = Code(CapturingRaidEndpoint(1));
+        ulong otherType = Code(CapturingRaidEndpoint(2));
+        ulong nextUnit = Code(CapturingRaidEndpoint(3));
+        ulong endPass = Code(CapturingRaidEndpoint(4));
+        WriteCode(afterSpan, a => a.AddUnrestrictedJmp(joined));
+        WriteCode(M + otherTypeRva, a => a.AddUnrestrictedJmp(otherType));
+        WriteCode(M + nextUnitRva, a => a.AddUnrestrictedJmp(nextUnit));
+        WriteCode(M + endPassRva, a => a.AddUnrestrictedJmp(endPass));
+
+        using var hook = new X64InlineHook(M + (uint)rva, original.Length);
+        Check(hook.DisplacedByteCount == original.Length, "raid recruitment actual RedBird span");
+        hook.Generate((assembler, displaced, back) => AiRaidAdmissionNative.GenerateRecruitment(assembler, displaced, back, M, S));
+        hook.Enable();
+        Check(hook.IsInstalled, "raid recruitment actual RedBird installation");
+
+        foreach (var scenario in new[]
+        {
+            (Name: "raid tunneler without guild", Active: 1, Pass: 1, Type: 5, Building: 0, Branch: 3),
+            (Name: "disabled", Active: 0, Pass: 1, Type: 5, Building: 0, Branch: 4),
+            (Name: "garrison pass", Active: 1, Pass: 0, Type: 5, Building: 0, Branch: 4),
+            (Name: "siege pass", Active: 1, Pass: 2, Type: 5, Building: 0, Branch: 4),
+            (Name: "other type without building", Active: 1, Pass: 1, Type: 26, Building: 0, Branch: 4),
+            (Name: "tunneler with guild", Active: 1, Pass: 1, Type: 5, Building: 7, Branch: 2),
+            (Name: "engineer with building", Active: 1, Pass: 1, Type: 30, Building: 7, Branch: 1),
+        })
+        {
+            const int player = 8;
+            Marshal.WriteInt32(state, scenario.Active);
+            Marshal.WriteInt32(image, 0x379DEC8 + player * RaidFixturePlayerStride, scenario.Pass);
+            ulong[] registers = RaidRegisters();
+            registers[0] = (uint)scenario.Building;
+            registers[4] = (uint)(player * RaidFixturePlayerStride);
+            registers[5] = (uint)scenario.Type;
+            Check(ExecuteRaidFixture(RaidWrapper(M + (uint)rva, registers)) == scenario.Branch,
+                "raid recruitment continuation " + scenario.Name);
+            if (scenario.Branch == 1) registers[3] = (uint)scenario.Type;
+            CheckRaidRegisters(registers, scenario.Name);
+        }
     }
 
     private static void RaidClassificationTests(byte[] file)

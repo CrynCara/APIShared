@@ -18,9 +18,11 @@ namespace APIShared.Units.AiMilitary.Native
         internal const string SiteName = "ai-raid-admission";
         private static readonly byte[] ClassifyContinuation = NativeInlineStub.Hex("48896C2438");
         private static readonly byte[] RecoverContinuation = NativeInlineStub.Hex("4883C4205BC3");
+        private static readonly byte[] RecruitContinuation = NativeInlineStub.Hex("458BCE895C2420");
         private static readonly NativeHookPublicationState Publication = new NativeHookPublicationState();
         private static readonly HookHandle<X64InlineHook> Classify = new HookHandle<X64InlineHook>();
         private static readonly HookHandle<X64InlineHook> Recover = new HookHandle<X64InlineHook>();
+        private static readonly HookHandle<X64InlineHook> Recruit = new HookHandle<X64InlineHook>();
         private static IntPtr module, state;
         private static HookTransaction transaction;
 
@@ -28,7 +30,8 @@ namespace APIShared.Units.AiMilitary.Native
         internal static bool IsActive => IsReady && Volatile.Read(ref *(int*)state) != 0;
         internal static bool HasLiveEntries => IsReady &&
             HasLiveEntry(Classify, ClassifyRva, ClassifyBytes.Length) &&
-            HasLiveEntry(Recover, RecoverRva, RecoverBytes.Length);
+            HasLiveEntry(Recover, RecoverRva, RecoverBytes.Length) &&
+            HasLiveEntry(Recruit, RecruitRva, RecruitBytes.Length);
         internal static void SetActive(bool active)
         {
             if (IsReady) Volatile.Write(ref *(int*)state, active ? 1 : 0);
@@ -37,7 +40,8 @@ namespace APIShared.Units.AiMilitary.Native
         internal static NativeSiteSpan[] Spans() => new[]
         {
             new NativeSiteSpan(ClassifyRva, ClassifyBytes.Length, NativeSiteMode.Exclusive),
-            new NativeSiteSpan(RecoverRva, RecoverBytes.Length, NativeSiteMode.Exclusive)
+            new NativeSiteSpan(RecoverRva, RecoverBytes.Length, NativeSiteMode.Exclusive),
+            new NativeSiteSpan(RecruitRva, RecruitBytes.Length, NativeSiteMode.Exclusive)
         };
 
         internal static void Initialize(CrusaderLibraryLoadContext context, string hash, ManualLogSource log)
@@ -49,6 +53,7 @@ namespace APIShared.Units.AiMilitary.Native
             module = context.ModuleHandle;
             Preflight(context.Memory, ClassifyRva, ClassifyBytes, ClassifyContinuation, GenerateClassification);
             Preflight(context.Memory, RecoverRva, RecoverBytes, RecoverContinuation, GenerateRecovery);
+            Preflight(context.Memory, RecruitRva, RecruitBytes, RecruitContinuation, GenerateRecruitment);
             var claim = NativeSiteRegistry.Register(APISharedPlugin.PluginGuid, SiteName, Spans());
             if (!claim.Succeeded) throw new InvalidOperationException(claim.Reason);
             try
@@ -63,11 +68,14 @@ namespace APIShared.Units.AiMilitary.Native
                 transaction.AddInline(Recover, HookTarget.FromAddress(Address(RecoverRva)),
                     (a, original, back) => GenerateRecovery(a, original, back, Address(0), StateAddress),
                     hookSize: RecoverBytes.Length);
+                transaction.AddInline(Recruit, HookTarget.FromAddress(Address(RecruitRva)),
+                    (a, original, back) => GenerateRecruitment(a, original, back, Address(0), StateAddress),
+                    hookSize: RecruitBytes.Length);
                 var result = transaction.Commit();
                 if (!result.IsCompleteSuccess) throw new InvalidOperationException("AI raid hook preparation was incomplete.");
                 Validate(false);
                 NativeHookPublication.Enable(transaction, result, Publication, typeof(AiRaidAdmissionNative), () => Validate(true));
-                NativeApiLog.Info(log, "AI raid admission reference-rva: classification 0x2B813..0x2B821; recovery 0x199D2A..0x199D3D.");
+                NativeApiLog.Info(log, "AI raid admission reference-rva: classification 0x2B813..0x2B821; recovery 0x199D2A..0x199D3D; recruitment 0x40BF3..0x40C02.");
             }
             catch
             {
@@ -115,6 +123,7 @@ namespace APIShared.Units.AiMilitary.Native
         {
             Verify(Classify, ClassifyRva, ClassifyBytes, GenerateClassification, installed);
             Verify(Recover, RecoverRva, RecoverBytes, GenerateRecovery, installed);
+            Verify(Recruit, RecruitRva, RecruitBytes, GenerateRecruitment, installed);
         }
 
         private static void Verify(HookHandle<X64InlineHook> handle, int rva, byte[] bytes, Emit emit, bool installed) =>
