@@ -21,6 +21,7 @@ namespace APISharedTests
     {
         private const int CursorReturn = 0x8F1C4;
         private const int ComponentReturn = 0x196528;
+        private const int MoveStagerReturn = 0x195F4B;
         private static readonly PclReachabilityNative.NativeCall Original = (_, player, first, second, mode) =>
             player + first + second + mode;
         private static readonly PclReachabilityTransform Observe = (in PclReachabilityResult _) => null;
@@ -160,17 +161,92 @@ namespace APISharedTests
             Assert.AreEqual(42, registry.Invoke(IntPtr.Zero, 1, 10, 20, 11, CursorReturn, RunOriginal));
             handle.SetEnabled(true);
 
-            foreach (int site in new[] { -1, ComponentReturn, 0x18E3BE, 0x8F1CD })
+            // A dispatcher-callee site is outside DispatcherBoolean even though the dispatcher is on the stack.
+            foreach (int site in new[] { -1, ComponentReturn, 0x18E3BE, 0x8F1CD, MoveStagerReturn })
                 Assert.AreEqual(42, registry.Invoke(IntPtr.Zero, 1, 10, 20, 11, site, RunOriginal));
             foreach (int site in new[] { 0x8D632, 0x8D71D, 0x8DA4D, 0x8E460, 0x8E549, 0x8E872, 0x8E8EF, CursorReturn })
                 Assert.AreEqual(0, registry.Invoke(IntPtr.Zero, 1, 10, 20, 11, site, RunOriginal));
             Assert.AreEqual(8, observedCalls);
-            Assert.AreEqual(21, originalCalls);
+            Assert.AreEqual(22, originalCalls);
             Assert.AreEqual(42, nested);
             var nativeFailure = new InvalidOperationException("original");
             Assert.AreSame(nativeFailure, Assert.Throws<InvalidOperationException>(() =>
                 registry.Invoke(IntPtr.Zero, 1, 10, 20, 11, CursorReturn, (_, __, ___, ____, _____) => throw nativeFailure)));
             Assert.AreEqual(8, observedCalls);
+        }
+
+        // The callee scope is opt-in: it admits only audited callee sites, never the dispatcher's own
+        // calls, other callers or the published gate cursor, and keeps the zero-or-one contract.
+        [TestMethod]
+        public void DispatcherCalleeScopeIsDisjointFromDispatcherBoolean()
+        {
+            int verifyCalls = 0;
+            var seen = new List<(int Site, bool Dispatcher, bool Callee, string Callback)>();
+            var registry = new PclReachabilityRegistry(() => { }, _ => { }, (_, __) => { }, () =>
+            {
+                verifyCalls++;
+                return true;
+            });
+            PclReachabilityRegistration Add(string owner, int order, PclReachabilityScope scope, int? value)
+            {
+                Assert.IsTrue(registry.TryRegister(owner, "id", order, scope, (in PclReachabilityResult q) =>
+                {
+                    seen.Add((q.NativeReturnRva, q.IsDispatcherBoolean, q.IsDispatcherCalleeBoolean, owner));
+                    return value;
+                }, out var handle, out _));
+                handle.SetEnabled(true);
+                return handle;
+            }
+            Add("dispatcher", 0, PclReachabilityScope.DispatcherBoolean, 0);
+            var callee = Add("callee", 0, PclReachabilityScope.DispatcherCalleeBoolean, 1);
+            Add("invalid", 1, PclReachabilityScope.DispatcherCalleeBoolean, 2);
+            Assert.IsTrue(registry.TryObserve("observer", "id", 0, PclReachabilityScope.DispatcherCalleeBoolean,
+                (in PclReachabilityResult q) => seen.Add((q.CurrentResult, q.IsDispatcherBoolean, q.IsDispatcherCalleeBoolean, "observer")),
+                out var observer, out _));
+            observer.SetEnabled(true);
+            Assert.IsFalse(registry.TryRegister("unknown", "id", 0, (PclReachabilityScope)3, Observe, out _, out _));
+            Assert.IsFalse(registry.HasRegisteredForeignUnrestrictedTransform("other"));
+
+            Assert.AreEqual(1, registry.Invoke(IntPtr.Zero, 1, 10, 20, 11, MoveStagerReturn, Original));
+            CollectionAssert.AreEqual(new[] {
+                (MoveStagerReturn, false, true, "callee"), (MoveStagerReturn, false, true, "invalid"), (1, false, true, "observer")
+            }, seen);
+            Assert.AreEqual(1L, registry.CallbackFailures);
+            seen.Clear();
+            Assert.AreEqual(0, registry.Invoke(IntPtr.Zero, 1, 10, 20, 11, CursorReturn, Original));
+            CollectionAssert.AreEqual(new[] { (CursorReturn, true, false, "dispatcher") }, seen);
+            seen.Clear();
+            foreach (int site in new[] { -1, ComponentReturn, 0x195F46, 0x8F7BF })
+                Assert.AreEqual(42, registry.Invoke(IntPtr.Zero, 1, 10, 20, 11, site, Original));
+            Assert.AreEqual(0, registry.Invoke(IntPtr.Zero, 1, 10, 20, 11, -1, Original, publishedGateCursor: true));
+            Assert.AreEqual(1, verifyCalls);
+            CollectionAssert.AreEqual(new[] { (-1, true, false, "dispatcher") }, seen);
+            seen.Clear();
+            callee.Dispose();
+            Assert.AreEqual(42, registry.Invoke(IntPtr.Zero, 1, 10, 20, 11, MoveStagerReturn, Original));
+            Assert.AreEqual(2, seen.Count);
+            Assert.AreEqual(2L, registry.CallbackFailures);
+        }
+
+        [TestMethod]
+        public unsafe void ChangedCalleeBytesLoseBooleanProvenance()
+        {
+            byte[] witness = PclReachabilityNative.DispatcherCalleeWitness(MoveStagerReturn).ToArray();
+            Assert.IsTrue(witness.Length > 6);
+            Assert.IsTrue(PclReachabilityNative.DispatcherWitness(MoveStagerReturn).IsEmpty);
+            fixed (byte* start = witness)
+            {
+                ulong image = (ulong)start - (MoveStagerReturn - 5);
+                ulong address = image + MoveStagerReturn;
+                uint length = (uint)(MoveStagerReturn + witness.Length - 5);
+                Assert.AreEqual(MoveStagerReturn, PclReachabilityNative.ClassifyReturnAddress(image, length, address));
+                Assert.AreEqual(-1, PclReachabilityNative.ClassifyReturnAddress(image, length - 1, address));
+                witness[witness.Length - 1] ^= 1; // The CMOVNE that turns EAX into the feedback flag.
+                Assert.AreEqual(-1, PclReachabilityNative.ClassifyReturnAddress(image, length, address));
+                witness[witness.Length - 1] ^= 1;
+                witness[1] ^= 1; // A replaced CALL no longer proves the query came from this site.
+                Assert.AreEqual(-1, PclReachabilityNative.ClassifyReturnAddress(image, length, address));
+            }
         }
 
         [TestMethod]
