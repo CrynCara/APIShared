@@ -1,0 +1,260 @@
+using System;
+using System.Collections.Generic;
+using SHCDESE.Interop;
+
+namespace APIShared.Buildings.Variants
+{
+    /// <summary>What caused a variant mark.</summary>
+    public enum BuildingVariantOrigin
+    {
+        /// <summary>The building owner's own placement or authenticated request.</summary>
+        Player,
+        /// <summary>An AI castle plan assignment resolved inside its own native build step.</summary>
+        AivPlan,
+        /// <summary>A consumer's deterministic simulation code.</summary>
+        Simulation,
+        /// <summary>A saved mark applied after a load, or a mark received by a multiplayer repair.</summary>
+        Restored
+    }
+
+    /// <summary>Facts about one live building which is about to be marked.</summary>
+    public readonly struct BuildingVariantCandidate
+    {
+        internal BuildingVariantCandidate(int id, uint globalId, eStructs type, int owner, int x, int y, BuildingVariantOrigin origin)
+        { BuildingId = id; GlobalId = globalId; BuildingType = type; OwnerPlayerId = owner; TileX = x; TileY = y; Origin = origin; }
+        /// <summary>One-based building ID.</summary>
+        public int BuildingId { get; }
+        /// <summary>The building's identity on that ID.</summary>
+        public uint GlobalId { get; }
+        /// <summary>Live native type; always the variant's type.</summary>
+        public eStructs BuildingType { get; }
+        /// <summary>Live owner, zero when neutral.</summary>
+        public int OwnerPlayerId { get; }
+        /// <summary>X of the building's first tile.</summary>
+        public int TileX { get; }
+        /// <summary>Y of the building's first tile.</summary>
+        public int TileY { get; }
+        /// <summary>Cause of the mark.</summary>
+        public BuildingVariantOrigin Origin { get; }
+    }
+
+    /// <summary>Decides in the simulation whether a building may become the variant.</summary>
+    /// <remarks>Must give the same result on every peer and must not change marks. False leaves the building unmarked;
+    /// reason is for diagnostics only.</remarks>
+    public delegate bool BuildingVariantAcceptance(BuildingVariantCandidate candidate, out string reason);
+
+    /// <summary>Describes a building variant for <see cref="BuildingVariants.TryRegister"/>.</summary>
+    /// <remarks>The variant is known by owner GUID and variant ID only. Native mapper numbers and registration order
+    /// have no part in its identity, and any number of variants may share one native type.</remarks>
+    public sealed class BuildingVariantRegistration
+    {
+        /// <summary>Creates a registration.</summary>
+        /// <param name="ownerGuid">The registering plugin's GUID; at most 128 characters.</param>
+        /// <param name="variantId">Stable owner-local ID, saved with every mark; at most 128 characters.</param>
+        /// <param name="buildingType">Native template type. A variant has exactly one.</param>
+        public BuildingVariantRegistration(string ownerGuid, string variantId, eStructs buildingType)
+        { OwnerGuid = ownerGuid; VariantId = variantId; BuildingType = buildingType; }
+        /// <summary>The registering plugin's GUID.</summary>
+        public string OwnerGuid { get; }
+        /// <summary>Stable owner-local ID.</summary>
+        public string VariantId { get; }
+        /// <summary>Native template type.</summary>
+        public eStructs BuildingType { get; }
+        /// <summary>Optional logical activation for new marks; null means always. It must be equal on every peer, cheap and
+        /// free of side effects. Existing marks are kept while it is false. An exception counts as false.</summary>
+        public Func<bool> IsEnabled { get; set; }
+        /// <summary>Optional check of each building before a new mark. Saved marks are restored without it.</summary>
+        public BuildingVariantAcceptance Accepts { get; set; }
+    }
+
+    /// <summary>A registered variant. Process lifetime; compare by reference, or by owner GUID and ID.</summary>
+    public sealed class BuildingVariant
+    {
+        private readonly Func<bool> enabled;
+        private readonly BuildingVariantAcceptance accepts;
+        internal BuildingVariant(BuildingVariantRegistration registration)
+        {
+            Identity = new BuildingVariantKey(registration.OwnerGuid, registration.VariantId);
+            BuildingType = registration.BuildingType;
+            enabled = registration.IsEnabled;
+            accepts = registration.Accepts;
+        }
+        internal BuildingVariantKey Identity { get; }
+        /// <summary>The registering plugin's GUID.</summary>
+        public string OwnerGuid => Identity.Owner;
+        /// <summary>Stable owner-local ID.</summary>
+        public string VariantId => Identity.Id;
+        /// <summary>Native template type.</summary>
+        public eStructs BuildingType { get; }
+        /// <summary>Owner GUID and variant ID as one diagnostic text.</summary>
+        public override string ToString() => Identity.ToString();
+
+        internal bool IsEnabled()
+        {
+            try { return enabled == null || enabled(); }
+            catch (Exception error) { BuildingVariants.Report(Identity + " activation predicate failed", error); return false; }
+        }
+        internal bool Accepts(BuildingVariantCandidate candidate, out string reason)
+        {
+            reason = "";
+            try { return accepts == null || accepts(candidate, out reason); }
+            catch (Exception error)
+            {
+                BuildingVariants.Report(Identity + " acceptance check failed", error);
+                reason = "The acceptance check failed.";
+                return false;
+            }
+        }
+    }
+
+    /// <summary>One marked building.</summary>
+    public readonly struct BuildingVariantMark
+    {
+        internal BuildingVariantMark(BuildingVariant variant, int id, uint globalId, uint value)
+        { Variant = variant; BuildingId = id; GlobalId = globalId; Value = value; }
+        /// <summary>The building's only variant.</summary>
+        public BuildingVariant Variant { get; }
+        /// <summary>One-based building ID.</summary>
+        public int BuildingId { get; }
+        /// <summary>The building's identity on that ID.</summary>
+        public uint GlobalId { get; }
+        /// <summary>The owner mod's optional saved value, zero until it is set. Only that mod gives it a meaning.</summary>
+        public uint Value { get; }
+    }
+
+    /// <summary>Outcome of a mark attempt.</summary>
+    public enum BuildingVariantMarkStatus
+    {
+        /// <summary>The building is now marked.</summary>
+        Marked,
+        /// <summary>The building already carried this variant; nothing changed.</summary>
+        AlreadyMarked,
+        /// <summary>Another variant holds this building. Its mark was kept and the conflict was reported.</summary>
+        Conflict,
+        /// <summary>The caller does not run in the synchronized simulation.</summary>
+        NotSimulation,
+        /// <summary>No living building has this ID and GlobalId.</summary>
+        NotFound,
+        /// <summary>The building is not of the variant's native type.</summary>
+        WrongType,
+        /// <summary>The variant's IsEnabled is false.</summary>
+        Disabled,
+        /// <summary>The variant's acceptance check refused the building.</summary>
+        Refused
+    }
+
+    /// <summary>Result of <see cref="BuildingVariants.TryMark"/>.</summary>
+    public readonly struct BuildingVariantMarkResult
+    {
+        private readonly string detail;
+        internal BuildingVariantMarkResult(BuildingVariantMarkStatus status, string detail = "") { Status = status; this.detail = detail; }
+        /// <summary>Outcome.</summary>
+        public BuildingVariantMarkStatus Status { get; }
+        /// <summary>The holding variant for a conflict, or the refusal reason; otherwise empty.</summary>
+        public string Detail => detail ?? "";
+        /// <summary>Whether the building carries the requested variant now.</summary>
+        public bool IsMarked => Status == BuildingVariantMarkStatus.Marked || Status == BuildingVariantMarkStatus.AlreadyMarked;
+        /// <summary>Diagnostic text.</summary>
+        public override string ToString() => Detail.Length == 0 ? Status.ToString() : Status + ": " + Detail;
+    }
+
+    /// <summary>Kind of a <see cref="BuildingVariantChange"/>.</summary>
+    public enum BuildingVariantChangeKind
+    {
+        /// <summary>A building was marked during play.</summary>
+        Marked,
+        /// <summary>A saved or repaired mark was applied.</summary>
+        Restored,
+        /// <summary>The mark's value changed.</summary>
+        ValueChanged,
+        /// <summary>The mark ended: building removed or replaced, or unmarked by its owner.</summary>
+        Ended,
+        /// <summary>All marks were dropped, at a mission boundary or before restored marks; Mark is default.</summary>
+        Cleared
+    }
+
+    /// <summary>One change of the marked buildings.</summary>
+    public sealed class BuildingVariantChange
+    {
+        internal BuildingVariantChange(BuildingVariantChangeKind kind, BuildingVariantMark mark = default,
+            BuildingVariantOrigin origin = BuildingVariantOrigin.Simulation)
+        { Kind = kind; Mark = mark; Origin = origin; }
+        /// <summary>What happened.</summary>
+        public BuildingVariantChangeKind Kind { get; }
+        /// <summary>The mark concerned; default for Cleared.</summary>
+        public BuildingVariantMark Mark { get; }
+        /// <summary>Cause of a Marked or Restored change.</summary>
+        public BuildingVariantOrigin Origin { get; }
+    }
+
+    /// <summary>Immutable view of all marked buildings. Any thread; a newer view replaces it after each change.</summary>
+    public sealed class BuildingVariantView
+    {
+        internal static readonly BuildingVariantView Empty = new BuildingVariantView(new List<BuildingVariantMark>());
+        private readonly int[] slots;               // one-based index into marks by building ID; zero: unmarked
+        private readonly BuildingVariantMark[] marks;
+
+        internal BuildingVariantView(List<BuildingVariantMark> ascending)
+        {
+            marks = ascending.ToArray();
+            slots = new int[marks.Length == 0 ? 0 : marks[marks.Length - 1].BuildingId + 1];
+            for (int i = 0; i < marks.Length; i++) slots[marks[i].BuildingId] = i + 1;
+            Marks = Array.AsReadOnly(marks);
+        }
+
+        /// <summary>All marks, ascending by building ID.</summary>
+        public IReadOnlyList<BuildingVariantMark> Marks { get; }
+
+        /// <summary>Reads the mark of one building identity: two array reads, no lock and no allocation.</summary>
+        /// <remarks>Pass the building's live GlobalId, so a reused building ID is never reported.</remarks>
+        public bool TryGet(int buildingId, uint globalId, out BuildingVariantMark mark)
+        {
+            int[] index = slots;
+            int at = (uint)buildingId < (uint)index.Length ? index[buildingId] : 0;
+            if (at != 0 && marks[at - 1].GlobalId == globalId) { mark = marks[at - 1]; return true; }
+            mark = default;
+            return false;
+        }
+    }
+
+    /// <summary>Assigns variants to the steps of one imported AI castle plan.</summary>
+    /// <remarks>Runs before every native mission start, once per imported plan, on the loading thread. The result must
+    /// depend only on the plan and on settings which are equal on every peer.</remarks>
+    public delegate void BuildingVariantPlanner(BuildingVariantPlan plan);
+
+    /// <summary>One imported castle plan offered to a <see cref="BuildingVariantPlanner"/>. Valid only during the callback.</summary>
+    public sealed class BuildingVariantPlan
+    {
+        private readonly BuildingVariantPlanData data;
+        private readonly BuildingVariantPlanAssignments assignments;
+        private bool open = true;
+        internal BuildingVariantPlan(int player, int layout, BuildingVariantPlanData data, BuildingVariantPlanAssignments assignments)
+        { PlayerId = player; LayoutIndex = layout; this.data = data; this.assignments = assignments; }
+        internal void Close() => open = false;
+        /// <summary>One-based AI player whose plan this is.</summary>
+        public int PlayerId { get; }
+        /// <summary>Zero-based index of the plan among the player's castles.</summary>
+        public int LayoutIndex { get; }
+        /// <summary>Number of build steps. Valid steps are 1 through StepCount and equal the native AIV frame index.</summary>
+        public int StepCount => data.StepCount;
+        /// <summary>The mapper number in the plan for a step. It may be a number the game does not build. Zero for an
+        /// invalid step or after the callback.</summary>
+        public int GetMapper(int step) => open ? data.GetMapper(step) : 0;
+
+        /// <summary>Intends a variant for a building which this step creates.</summary>
+        /// <param name="step">One-based step.</param>
+        /// <param name="variant">The registered variant.</param>
+        /// <param name="nativeMapper">The mapper the game builds for this step. If the plan holds another number, the game
+        /// works with this mapper instead for the whole mission, including cost, size and rebuilding.</param>
+        /// <param name="reason">Why the assignment was refused.</param>
+        /// <param name="anywhere">False: the building starts on the step's own tile. True: a further building of a
+        /// compound step, such as a barracks' parade ground, wherever the game puts it.</param>
+        /// <remarks>All assignments of a step must name the same native mapper, and each native type can be assigned once.
+        /// Planners run in ordinal owner GUID and ID order; the earlier assignment is kept.</remarks>
+        public bool TryAssign(int step, BuildingVariant variant, eMappers nativeMapper, out string reason, bool anywhere = false)
+        {
+            if (!open) { reason = "The plan is only valid during its callback."; return false; }
+            return assignments.TryAdd(data, step, variant, (int)nativeMapper, anywhere, out reason);
+        }
+    }
+}

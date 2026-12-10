@@ -34,4 +34,13 @@ Diese Fälle erst mit einem Kandidaten prüfen, der sowohl die APIShared-Raid-Zu
 - [ ] **Mehrspieler-Neustart und Save/Load.** Die aktive Partie nach einem nachgewiesenen Nahkampfangriff regulär neu starten und die Aufnahme eines frischen Rekruten auf beiden PCs erneut nachweisen. Separat speichern, während eine bestätigte Raid-Gruppe mit lebenden Tunnelgräbern existiert. Beim Verlassen zuerst den Host, dann den Client aus der Partie gehen lassen. Nach dem Laden dieselbe Gruppenmitgliedschaft auf beiden Seiten und die Aufnahme mindestens eines neuen Rekruten bestätigen. Die vorhandenen Einheiten dürfen durch Laden oder weitere Rekrutierung keine zweite Gruppenzuordnung erhalten.
 - [ ] **Fehlende Freigabe auf einem Peer.** Wenn sich der optionale Abgleich mit einem Testmod gezielt prüfen lässt, auf beiden PCs dieselben Pakete und dieselbe APIShared-Version verwenden. Nur auf einem Peer den lokalen Beitrag zu dieser Raid-Freigabe fehlen lassen. Vor dem Start prüfen, dass der Beitrag tatsächlich nur auf einem Peer fehlt. Die Partie startet, und trotz bestätigter Rekrutierung bleibt die zusätzliche Raid-Zuordnung auf beiden PCs aus. Ein absichtlich gemischter Versionsstand ist dafür ungeeignet, weil schon der allgemeine Lobby-Abgleich den Start verweigern kann.
 
+## Gebäude-Varianten (gemeinsame Registry)
+
+Zwei Menschen und eine KI, deren Burgplan Schritte mit Varianten enthält, zum Beispiel mit xCara Core, Honey & Candles und Sheep & Cloth. Beide PCs verwenden dieselben Pakete. Bisher nur im Einzelspieler und mit Unit-Tests geprüft.
+
+- [ ] **Spieler-Bau.** Host und Client bauen je eine Variante und ein gewöhnliches Gebäude derselben Vorlage. Beide PCs zeigen dieselben markierten Gebäude, auch wenn der Client direkt nach dem Klick den Bau abbricht.
+- [ ] **KI-Burg und Wiederaufbau.** Beide PCs markieren dieselben KI-Gebäude. Eines abreißen lassen; der Neubau ist auf beiden PCs wieder markiert.
+- [ ] **Speichern und Laden.** Den gemeinsamen Spielstand speichern und laden; die Markierungen sind auf beiden PCs gleich. Ein Spielstand mit abweichendem Eintrag `APIShared.BuildingVariants` auf einem PC wird vor dem Laden abgelehnt.
+- [ ] **Resync.** Nach einem Resync stimmen die Markierungen beider PCs überein.
+
 Stand 30.11.2026. Trail-Maker-Speichern und -Export sowie die Steam-Besitzprüfung wurden bereits im Spiel bestätigt. Die RandomEvents-Stärkegrenzen sind in den automatisierten Regressionstests abgedeckt.

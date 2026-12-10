@@ -98,11 +98,15 @@ barracks, registers a replacement of Vanilla's recruitment area for exactly that
     var options = new BuildingPanelRecruitmentAreaOptions(MyGuid, "imperial-garrison",
         new[] { eStructs.STRUCT_BARRACKS_STONE }, CreateRecruitmentControl)
     {
-        Selects = context => garrisons.Contains(context.GlobalId),
+        Selects = context => BuildingVariants.IsMarked(garrison, context.BuildingId, context.GlobalId),
         Opened = args => ShowRecruitsFor(args.Context.BuildingId, args.Context.GlobalId),
         Closed = args => StopWaitingForRequests()
     };
     if (!BuildingPanelSections.TryRegisterRecruitmentArea(options, out var area, out string reason)) Log(reason);
+
+`BuildingVariants.IsMarked` reads the exact identity from the shared
+[building variant registry](BUILDING_VARIANTS.md) without a lock and independent of registration order;
+any other cheap selector works too.
 
 - **Showing.** The factory works like a section factory; its control sits in the same host and
   positions itself where Vanilla's recruitment area is. While it is shown, Vanilla's recruitment

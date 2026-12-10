@@ -530,6 +530,7 @@ Member-level documentation is also shipped as `APIShared.xml` beside the DLL.
 | Building panel sections | [Contracts](../src/Presentation/BuildingPanel/BuildingPanelContracts.cs), [registration](../src/Presentation/BuildingPanel/BuildingPanelSections.cs), [recruitment areas](../src/Presentation/BuildingPanel/BuildingPanelRecruitmentAreaContracts.cs) | [Registry and detection](../src/Presentation/BuildingPanel/BuildingPanelSectionRegistry.cs), [replacement rules](../src/Presentation/BuildingPanel/BuildingPanelRecruitmentAreas.cs) | [Guide](BUILDING_PANELS.md) |
 | Building actions and panel presenters | [Contracts](../src/Buildings/Actions/BuildingActionContracts.cs), [BuildingActions](../src/Buildings/Actions/BuildingActions.cs), [presenters](../src/Presentation/BuildingPanel/BuildingPanelSections.cs) | [Action registry](../src/Buildings/Actions/BuildingActionRegistry.cs) | [Guide](BUILDING_PANELS.md#presenters-and-building-actions), since 0.73.0 |
 | Per-building state | [Contracts](../src/Buildings/State/BuildingStateContracts.cs), [registration](../src/Buildings/State/BuildingStates.cs) | [Native table](../src/Buildings/State/BuildingStateMemory.cs), [request Chore](../src/Buildings/State/BuildingStatePacket.cs) | [Guide](BUILDING_STATE.md) |
+| Building variants | [Contracts](../src/Buildings/Variants/BuildingVariantContracts.cs), [registry](../src/Buildings/Variants/BuildingVariants.cs), [placement and AI castle plans](../src/Buildings/Variants/BuildingVariants.Runtime.cs) | [Marks and record](../src/Buildings/Variants/BuildingVariantLedger.cs), [castle plan translation](../src/Buildings/Variants/BuildingVariantPlans.cs) | [Guide](BUILDING_VARIANTS.md), [example](../examples/ThirdPartyMod/BuildingVariantExample.cs) |
 | Host repair of private gameplay state | [Per-building state](BUILDING_STATE.md#usage), [butchered Hunter prey](HUNTING.md#missions-and-multiplayer) | [Resync contract](THIRD_PARTY_GUIDE.md#host-authoritative-mod-data-during-repair) | Optional, since 0.69.0 |
 | Build-menu availability | [Rules](../src/Buildings/BuildMenu/BuildMenuAvailability.cs) | [Native wrapper owner](../src/Buildings/BuildMenu/BuildMenuAvailabilityRuntime.cs) | [Guide](BUILD_MENU.md) |
 | Effective placement validation | [PlacementValidation](../src/Buildings/PlacementValidation/PlacementValidation.cs) | Final Pre values scoped to the current Extender call | [Guide](THIRD_PARTY_GUIDE.md#reading-effective-placement-arguments) |
@@ -1430,6 +1431,12 @@ GlobalId). Owners change values through one tick-synchronous authenticated Chore
 peer, including optional requests for all the sender's buildings of the selected type. Simulation
 values are written only by the owning mod. Each table has its own versioned save
 record and a fixed native layout readable by native code. See [building state](BUILDING_STATE.md).
+
+`APIShared.Buildings.Variants.BuildingVariants` is the shared registry of building variants: which live
+buildings are a mod's own kind of a native building, named by owner GUID and variant ID. It marks a
+player's confirmed placement and the buildings of AI castle plan steps, keeps the first valid claim of
+competing mods, saves the marks (also those of mods that are not installed) and publishes an immutable
+view for paint and panels. See [building variants](BUILDING_VARIANTS.md).
 
 ## Build-menu availability
 

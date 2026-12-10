@@ -220,6 +220,16 @@ namespace APIShared
             int restrictedMode,
             byte freeOrForced)
         {
+            if (!publication.IsReady || !Buildings.Variants.BuildingVariants.WantsCastleStep(playerId, frameIndex))
+                return ExecuteAnyBuildStep(aivStateAddress, playerId, frameIndex, restrictedMode, freeOrForced);
+            // Building variants follow only the steps they assigned, outside every other observer of this step.
+            Buildings.Variants.BuildingVariants.CastleStep variants = Buildings.Variants.BuildingVariants.BeginCastleStep(playerId, frameIndex);
+            try { return ExecuteAnyBuildStep(aivStateAddress, playerId, frameIndex, restrictedMode, freeOrForced); }
+            finally { variants?.Complete(); }
+        }
+
+        private int ExecuteAnyBuildStep(ulong aivStateAddress, int playerId, int frameIndex, int restrictedMode, byte freeOrForced)
+        {
             // Published hooks stay installed. An unused observer must not allocate per native call.
             Registration[] snapshot = Volatile.Read(ref registrations);
             if (!publication.IsReady || snapshot.Length == 0 && !WorldMutations.WorldMutationRuntime.HasDemand(WorldMutations.WorldMutationSource.All))

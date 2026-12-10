@@ -678,6 +678,84 @@ APIShared.Buildings.QuarryPilePlacement | public static bool RelocationAvailable
 APIShared.Buildings.QuarryPilePlacement | public static bool TryFindInitialCandidate(int playerId, int quarryX, int quarryY, System.Func<int, int, bool> permits, out int pileX, out int pileY)
 APIShared.Buildings.QuarryPilePlacement | public static bool TryGetRelocationCandidate(int quarryX, int quarryY, int perimeterIndex, int placementTry, out int pileX, out int pileY)
 APIShared.Buildings.QuarryPilePlacement | public static bool TryWithInitialCandidateFilter(int playerId, int pileX, int pileY, System.Func<bool> placeQuarry)
+APIShared.Buildings.Variants.BuildingVariant | public sealed class APIShared.Buildings.Variants.BuildingVariant
+APIShared.Buildings.Variants.BuildingVariant | public SHCDESE.Interop.eStructs BuildingType { get; }
+APIShared.Buildings.Variants.BuildingVariant | public override string ToString()
+APIShared.Buildings.Variants.BuildingVariant | public string OwnerGuid { get; }
+APIShared.Buildings.Variants.BuildingVariant | public string VariantId { get; }
+APIShared.Buildings.Variants.BuildingVariantAcceptance | public delegate bool APIShared.Buildings.Variants.BuildingVariantAcceptance(APIShared.Buildings.Variants.BuildingVariantCandidate candidate, out string reason)
+APIShared.Buildings.Variants.BuildingVariantCandidate | public struct APIShared.Buildings.Variants.BuildingVariantCandidate
+APIShared.Buildings.Variants.BuildingVariantCandidate | public APIShared.Buildings.Variants.BuildingVariantOrigin Origin { get; }
+APIShared.Buildings.Variants.BuildingVariantCandidate | public SHCDESE.Interop.eStructs BuildingType { get; }
+APIShared.Buildings.Variants.BuildingVariantCandidate | public int BuildingId { get; }
+APIShared.Buildings.Variants.BuildingVariantCandidate | public int OwnerPlayerId { get; }
+APIShared.Buildings.Variants.BuildingVariantCandidate | public int TileX { get; }
+APIShared.Buildings.Variants.BuildingVariantCandidate | public int TileY { get; }
+APIShared.Buildings.Variants.BuildingVariantCandidate | public uint GlobalId { get; }
+APIShared.Buildings.Variants.BuildingVariantChange | public sealed class APIShared.Buildings.Variants.BuildingVariantChange
+APIShared.Buildings.Variants.BuildingVariantChange | public APIShared.Buildings.Variants.BuildingVariantChangeKind Kind { get; }
+APIShared.Buildings.Variants.BuildingVariantChange | public APIShared.Buildings.Variants.BuildingVariantMark Mark { get; }
+APIShared.Buildings.Variants.BuildingVariantChange | public APIShared.Buildings.Variants.BuildingVariantOrigin Origin { get; }
+APIShared.Buildings.Variants.BuildingVariantChangeKind | public enum APIShared.Buildings.Variants.BuildingVariantChangeKind : int
+APIShared.Buildings.Variants.BuildingVariantChangeKind | Cleared = 4
+APIShared.Buildings.Variants.BuildingVariantChangeKind | Ended = 3
+APIShared.Buildings.Variants.BuildingVariantChangeKind | Marked = 0
+APIShared.Buildings.Variants.BuildingVariantChangeKind | Restored = 1
+APIShared.Buildings.Variants.BuildingVariantChangeKind | ValueChanged = 2
+APIShared.Buildings.Variants.BuildingVariantMark | public struct APIShared.Buildings.Variants.BuildingVariantMark
+APIShared.Buildings.Variants.BuildingVariantMark | public APIShared.Buildings.Variants.BuildingVariant Variant { get; }
+APIShared.Buildings.Variants.BuildingVariantMark | public int BuildingId { get; }
+APIShared.Buildings.Variants.BuildingVariantMark | public uint GlobalId { get; }
+APIShared.Buildings.Variants.BuildingVariantMark | public uint Value { get; }
+APIShared.Buildings.Variants.BuildingVariantMarkResult | public struct APIShared.Buildings.Variants.BuildingVariantMarkResult
+APIShared.Buildings.Variants.BuildingVariantMarkResult | public APIShared.Buildings.Variants.BuildingVariantMarkStatus Status { get; }
+APIShared.Buildings.Variants.BuildingVariantMarkResult | public bool IsMarked { get; }
+APIShared.Buildings.Variants.BuildingVariantMarkResult | public override string ToString()
+APIShared.Buildings.Variants.BuildingVariantMarkResult | public string Detail { get; }
+APIShared.Buildings.Variants.BuildingVariantMarkStatus | public enum APIShared.Buildings.Variants.BuildingVariantMarkStatus : int
+APIShared.Buildings.Variants.BuildingVariantMarkStatus | AlreadyMarked = 1
+APIShared.Buildings.Variants.BuildingVariantMarkStatus | Conflict = 2
+APIShared.Buildings.Variants.BuildingVariantMarkStatus | Disabled = 6
+APIShared.Buildings.Variants.BuildingVariantMarkStatus | Marked = 0
+APIShared.Buildings.Variants.BuildingVariantMarkStatus | NotFound = 4
+APIShared.Buildings.Variants.BuildingVariantMarkStatus | NotSimulation = 3
+APIShared.Buildings.Variants.BuildingVariantMarkStatus | Refused = 7
+APIShared.Buildings.Variants.BuildingVariantMarkStatus | WrongType = 5
+APIShared.Buildings.Variants.BuildingVariantOrigin | public enum APIShared.Buildings.Variants.BuildingVariantOrigin : int
+APIShared.Buildings.Variants.BuildingVariantOrigin | AivPlan = 1
+APIShared.Buildings.Variants.BuildingVariantOrigin | Player = 0
+APIShared.Buildings.Variants.BuildingVariantOrigin | Restored = 3
+APIShared.Buildings.Variants.BuildingVariantOrigin | Simulation = 2
+APIShared.Buildings.Variants.BuildingVariantPlan | public sealed class APIShared.Buildings.Variants.BuildingVariantPlan
+APIShared.Buildings.Variants.BuildingVariantPlan | public bool TryAssign(int step, APIShared.Buildings.Variants.BuildingVariant variant, SHCDESE.Interop.eMappers nativeMapper, out string reason, bool anywhere = false)
+APIShared.Buildings.Variants.BuildingVariantPlan | public int GetMapper(int step)
+APIShared.Buildings.Variants.BuildingVariantPlan | public int LayoutIndex { get; }
+APIShared.Buildings.Variants.BuildingVariantPlan | public int PlayerId { get; }
+APIShared.Buildings.Variants.BuildingVariantPlan | public int StepCount { get; }
+APIShared.Buildings.Variants.BuildingVariantPlanner | public delegate void APIShared.Buildings.Variants.BuildingVariantPlanner(APIShared.Buildings.Variants.BuildingVariantPlan plan)
+APIShared.Buildings.Variants.BuildingVariantRegistration | public sealed class APIShared.Buildings.Variants.BuildingVariantRegistration
+APIShared.Buildings.Variants.BuildingVariantRegistration | public .ctor(string ownerGuid, string variantId, SHCDESE.Interop.eStructs buildingType)
+APIShared.Buildings.Variants.BuildingVariantRegistration | public APIShared.Buildings.Variants.BuildingVariantAcceptance Accepts { get; set; }
+APIShared.Buildings.Variants.BuildingVariantRegistration | public SHCDESE.Interop.eStructs BuildingType { get; }
+APIShared.Buildings.Variants.BuildingVariantRegistration | public System.Func<bool> IsEnabled { get; set; }
+APIShared.Buildings.Variants.BuildingVariantRegistration | public string OwnerGuid { get; }
+APIShared.Buildings.Variants.BuildingVariantRegistration | public string VariantId { get; }
+APIShared.Buildings.Variants.BuildingVariantView | public sealed class APIShared.Buildings.Variants.BuildingVariantView
+APIShared.Buildings.Variants.BuildingVariantView | public System.Collections.Generic.IReadOnlyList<APIShared.Buildings.Variants.BuildingVariantMark> Marks { get; }
+APIShared.Buildings.Variants.BuildingVariantView | public bool TryGet(int buildingId, uint globalId, out APIShared.Buildings.Variants.BuildingVariantMark mark)
+APIShared.Buildings.Variants.BuildingVariants | public static class APIShared.Buildings.Variants.BuildingVariants
+APIShared.Buildings.Variants.BuildingVariants | public static APIShared.Buildings.Variants.BuildingVariantMarkResult TryMark(APIShared.Buildings.Variants.BuildingVariant variant, int buildingId, uint globalId)
+APIShared.Buildings.Variants.BuildingVariants | public static APIShared.Buildings.Variants.BuildingVariantView Current { get; }
+APIShared.Buildings.Variants.BuildingVariants | public static APIShared.Networking.NetworkSendResult RequestMark(APIShared.Buildings.Variants.BuildingVariant variant, int buildingId, uint globalId)
+APIShared.Buildings.Variants.BuildingVariants | public static bool IsMarked(APIShared.Buildings.Variants.BuildingVariant variant, int buildingId, uint globalId)
+APIShared.Buildings.Variants.BuildingVariants | public static bool TryFind(string ownerGuid, string variantId, out APIShared.Buildings.Variants.BuildingVariant variant)
+APIShared.Buildings.Variants.BuildingVariants | public static bool TryRegister(APIShared.Buildings.Variants.BuildingVariantRegistration registration, out APIShared.Buildings.Variants.BuildingVariant variant, out string reason)
+APIShared.Buildings.Variants.BuildingVariants | public static bool TryRegisterObserver(string ownerGuid, string registrationId, System.Action<APIShared.Buildings.Variants.BuildingVariantChange> callback, out string reason)
+APIShared.Buildings.Variants.BuildingVariants | public static bool TryRegisterPlanner(string ownerGuid, string registrationId, APIShared.Buildings.Variants.BuildingVariantPlanner planner, out string reason)
+APIShared.Buildings.Variants.BuildingVariants | public static bool TrySetLocalPlacement(APIShared.Buildings.Variants.BuildingVariant variant, out string reason)
+APIShared.Buildings.Variants.BuildingVariants | public static bool TrySetValue(APIShared.Buildings.Variants.BuildingVariant variant, int buildingId, uint globalId, uint value)
+APIShared.Buildings.Variants.BuildingVariants | public static bool TryUnmark(APIShared.Buildings.Variants.BuildingVariant variant, int buildingId, uint globalId)
+APIShared.Buildings.Variants.BuildingVariants | public static void ClearLocalPlacement(APIShared.Buildings.Variants.BuildingVariant variant)
 APIShared.Commands.GameActionAcceptedEventArgs | public sealed class APIShared.Commands.GameActionAcceptedEventArgs
 APIShared.Commands.GameActionAcceptedEventArgs | public Enums.GameActionCommand Command { get; }
 APIShared.Commands.GameActionAcceptedEventArgs | public int ActionState { get; }

@@ -225,6 +225,11 @@ namespace APIShared
                 new NativeInitializationStep("lobby preset sharing", () => ModSettings.PresetShareService.Initialize(RuntimeLogger)),
                 new NativeInitializationStep("multiplayer resync data channel", () => Multiplayer.MultiplayerResyncDataRuntime.Initialize(RuntimeLogger)),
                 new NativeInitializationStep("effective world-mutation observations", () => WorldMutations.WorldMutationRuntime.Initialize(context, hash, RuntimeLogger)),
+                new NativeInitializationStep("building variants", () =>
+                {
+                    Buildings.Variants.BuildingVariants.Initialize();
+                    Buildings.Variants.BuildingVariants.EnsureRuntime();
+                }),
                 new NativeInitializationStep("effective unit-move observations", () => Units.UnitMoveRuntime.Initialize(context, hash, RuntimeLogger)),
                 new NativeInitializationStep("shared unit relocation metadata", () => Units.UnitRelocationRuntime.Initialize(context, hash, RuntimeLogger)),
                 // One summary of registrations and refusals after this frame's startup handlers.
