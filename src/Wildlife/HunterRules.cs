@@ -66,9 +66,12 @@ namespace APIShared.Wildlife
     /// <summary>The base meat of one Hunter yield, changeable by handlers.</summary>
     public sealed class HunterMeatYield
     {
-        internal HunterMeatYield(int hunterUnitId, int preyType, int vanillaBaseAmount, int baseAmount)
+        internal HunterMeatYield(int hunterUnitId, uint hunterGlobalId, uint corpseGlobalId, int preyType,
+            int vanillaBaseAmount, int baseAmount)
         {
             HunterUnitId = hunterUnitId;
+            HunterGlobalId = hunterGlobalId;
+            CorpseGlobalId = corpseGlobalId;
             PreyType = preyType;
             VanillaBaseAmount = vanillaBaseAmount;
             BaseAmount = baseAmount;
@@ -76,6 +79,11 @@ namespace APIShared.Wildlife
 
         /// <summary>One-based id of the Hunter taking the meat from his hut.</summary>
         public int HunterUnitId { get; }
+        /// <summary>GlobalId of that Hunter.</summary>
+        public uint HunterGlobalId { get; }
+        /// <summary>GlobalId of the animal he butchered for this meat. Every butchered animal yields once, so this
+        /// identifies the yield. The animal itself is usually gone by now: do not resolve it to a unit.</summary>
+        public uint CorpseGlobalId { get; }
         /// <summary>Raw native type of the animal he butchered for this meat.</summary>
         public int PreyType { get; }
         /// <summary>The base Vanilla passes for every prey (6).</summary>

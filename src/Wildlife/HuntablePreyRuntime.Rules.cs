@@ -123,7 +123,7 @@ namespace APIShared.Wildlife
             var handlers = Volatile.Read(ref meatHandlers);
             if (handlers.Length != 0)
             {
-                var yield = new HunterMeatYield(args.UnitId, preyType, vanilla, amount);
+                var yield = new HunterMeatYield(args.UnitId, hunterGlobal, corpseGlobal, preyType, vanilla, amount);
                 foreach (var item in handlers)
                 {
                     int before = yield.BaseAmount;

@@ -4979,6 +4979,8 @@ APIShared.Wildlife.HunterMeatYield | public int BaseAmount { get; set; }
 APIShared.Wildlife.HunterMeatYield | public int HunterUnitId { get; }
 APIShared.Wildlife.HunterMeatYield | public int PreyType { get; }
 APIShared.Wildlife.HunterMeatYield | public int VanillaBaseAmount { get; }
+APIShared.Wildlife.HunterMeatYield | public uint CorpseGlobalId { get; }
+APIShared.Wildlife.HunterMeatYield | public uint HunterGlobalId { get; }
 APIShared.Wildlife.HunterMeatYieldEvents | public static class APIShared.Wildlife.HunterMeatYieldEvents
 APIShared.Wildlife.HunterMeatYieldEvents | public static bool TryEnableMultiplayerResync(out string reason)
 APIShared.Wildlife.HunterMeatYieldEvents | public static bool TryRegister(string ownerGuid, string registrationId, System.Action<APIShared.Wildlife.HunterMeatYield> handler, out string reason, int order = 0)
