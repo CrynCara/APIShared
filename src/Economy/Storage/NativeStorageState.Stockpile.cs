@@ -26,6 +26,10 @@ namespace APIShared.Economy
         // Record version that marks a stores entry carrying the STK1 section. Older readers
         // (reader 2 and the protected reader 3) then report TooNew and keep the bytes.
         internal const int StockpileRecordVersion = 4;
+        // The protected writer's container: 3/3 without the stockpile section, 5/5 with it. Both
+        // the ordinary reader (4) and an older protected reader (3) report 5 TooNew and keep it.
+        internal const int ProtectedRecordVersion = 3, ProtectedStockpileRecordVersion = 5;
+        internal int ProtectedContainerVersion => HasStockpileCatalog ? ProtectedStockpileRecordVersion : ProtectedRecordVersion;
         // Version/minimum reader this state needs: 4/4 with the stockpile section, else the stores schema.
         internal int RecordVersion => HasStockpileCatalog ? StockpileRecordVersion : StoresSchema;
         // Whether the restored stores bytes carried the STK1 section (before current registrations).

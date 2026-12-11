@@ -204,6 +204,10 @@ namespace APIShared.Economy
                     !ReferenceEquals(preparedLoad, prepared) ||
                     !ReferenceEquals(publication, before.PublicationIdentity) || !ReferenceEquals(cargoPublication, before.CargoPublicationIdentity))
                 { reason = "The import's final source/world/publication changed."; return false; }
+                // A legacy import binds its world here, past the stockpile activation that
+                // re-applies sector markers. Its source cannot hold claims; never publish any.
+                if (candidate.HasStockpileClaims)
+                { reason = "A legacy storage import cannot publish stockpile-sector claims."; return false; }
                 // Allocate the entire receipt table before the first shared-state effect.
                 next = completedBefore != null
                     ? new Dictionary<CriticalSaveParticipant, NativeStorageImportPlan>(completedBefore)

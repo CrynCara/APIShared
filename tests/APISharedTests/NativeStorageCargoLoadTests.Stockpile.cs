@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Reflection;
 using APIShared.Economy;
 using APIShared.Goods;
+using APIShared;
 using APIShared.Savegames;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 
@@ -165,10 +166,10 @@ namespace APISharedTests
             }
         }
 
-        // The protected cohort (reader 3) may only activate its own kind of world: an ordinary
+        // The protected cohort may only activate its own kind of world: an ordinary
         // record that carries stockpile data stays inactive there, without any marker activity.
         [TestMethod]
-        public void ProtectedCohortRefusesARecordWithStockpileData()
+        public void ProtectedCohortKeepsAnOrdinaryStockpileRecordPassive()
         {
             var sectors = new RecordingSectors();
             sectors.Sectors[5] = PadMarker(5);
@@ -176,7 +177,7 @@ namespace APISharedTests
                 seedStock: SeedWax(true), configure: InstallWax(sectors)))
             lock (fixture.Gate)
             {
-                // A stockpile record is 4/4: the protected reader 3 reports it TooNew and keeps it passive.
+                // An ordinary stockpile record is 4/4: the protected reader reports it TooNew and keeps it passive.
                 Assert.IsFalse(fixture.Runtime.TryGetStock(fixture.Good, 1, out _, out string reason));
                 Assert.AreEqual("The original storage cohort record must remain passive.", reason);
                 Assert.IsTrue(fixture.Handle.KeepsLoadedRecord, "The bytes are kept.");
@@ -185,6 +186,50 @@ namespace APISharedTests
                 Assert.AreEqual(0, sectors.Calls.Count);
             }
         }
+        // A protected cohort activates stockpile sectors together with its world: the planned marker
+        // writes run once, inside the publication lease, and the stock is usable afterward.
+        [TestMethod]
+        public void ProtectedCohortActivatesStockpileSectorsWithItsWorld()
+        {
+            var sectors = new RecordingSectors();
+            sectors.Sectors[9] = PadMarker(9);                       // an orphan marker
+            NativeStockpileGood wax = null;
+            using (var fixture = new RuntimeBinding(false, cargo: false, protectedStorage: true, activate: false,
+                seedStock: SeedWax(false), configure: InstallWax(sectors, good => wax = good)))
+            lock (fixture.Gate)
+            {
+                Assert.AreEqual(0, sectors.Calls.Count);
+                fixture.Begin(MissionStartKind.LoadedSave);
+                fixture.Read(null, fixture.Session);                 // an existing world without a storage record
+                Assert.IsTrue(fixture.Runtime.TryGetStockpileStock(wax, 1, out var balance, out string reason), reason);
+                Assert.AreEqual(0, balance.Quantity);
+                CollectionAssert.AreEqual(new[] { "validate:1", "store:1", "refresh:1" }, sectors.Calls);
+                Assert.IsTrue(fixture.Runtime.IsCurrentWorldReady);
+                Assert.IsNotNull(fixture.BoundWorld);
+                fixture.Ready();
+            }
+        }
+
+        // The lease is refused (retained origin revoked): no marker is stored.
+        [TestMethod]
+        public void ProtectedCohortStoresNoMarkerWhenItsPublicationIsRefused()
+        {
+            var sectors = new RecordingSectors();
+            sectors.Sectors[9] = PadMarker(9);
+            using (var fixture = new RuntimeBinding(false, cargo: false, protectedStorage: true, activate: false,
+                seedStock: SeedWax(false), configure: InstallWax(sectors)))
+            lock (fixture.Gate)
+            {
+                fixture.Begin(MissionStartKind.LoadedSave);
+                fixture.Read(null, fixture.Session);
+                fixture.Registry.Unload();
+                Assert.IsFalse(fixture.Runtime.TryGetStock(fixture.Good, 1, out _, out _));
+                Assert.IsFalse(sectors.Calls.Contains("store:1"));
+                Assert.IsNull(fixture.BoundWorld);
+                fixture.Ready();
+            }
+        }
+
             // #196 numbering: a stores entry with the STK1 section is record 4/4.
         private static NativeStorageState StockpileState(int visualCode = StockpileMarker.PadVisualCode)
         {
@@ -276,7 +321,7 @@ namespace APISharedTests
             CollectionAssert.AreEqual(before, binding.SaveCurrent());
         }
         // The actual ordinary descriptor reads 1..4 but keeps protected3 passive (TooNew), and the
-        // protected descriptor (reader 3) reports a 4/4 stockpile record TooNew.
+        // protected descriptor (reader 5: protected with stockpile) keeps an ordinary 4/4 record passive.
         [TestMethod]
         public void DescriptorsDeclareRecordFourAndKeepProtectedThreePassive()
         {
@@ -287,8 +332,8 @@ namespace APISharedTests
                 Assert.AreEqual(4, ordinary.CurrentVersion);
                 Assert.AreEqual(1, ordinary.MinimumReaderVersion);
                 CollectionAssert.AreEqual(new[] { 3 }, new List<int>(ordinary.PassiveVersions));
-                Assert.AreEqual(3, critical.CurrentVersion);
-                Assert.IsNull(critical.PassiveVersions);
+                Assert.AreEqual(5, critical.CurrentVersion);
+                CollectionAssert.AreEqual(new[] { 4 }, new List<int>(critical.PassiveVersions));
             }
         }
     }
