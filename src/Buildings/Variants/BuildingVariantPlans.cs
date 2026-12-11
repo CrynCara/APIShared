@@ -51,15 +51,15 @@ namespace APIShared.Buildings.Variants
     {
         internal readonly struct Item
         {
-            internal Item(int step, BuildingVariant variant, int mapper, bool anywhere)
-            { Step = step; Variant = variant; Mapper = mapper; Anywhere = anywhere; }
+            internal Item(int step, BuildingVariant variant, int mapper, BuildingVariantPlanAnchor anchor)
+            { Step = step; Variant = variant; Mapper = mapper; Anchor = anchor; }
             internal readonly int Step, Mapper;
-            internal readonly bool Anywhere;
+            internal readonly BuildingVariantPlanAnchor Anchor;
             internal readonly BuildingVariant Variant;
         }
         internal readonly List<Item> Items = new List<Item>();
 
-        internal bool TryAdd(BuildingVariantPlanData data, int step, BuildingVariant variant, int mapper, bool anywhere, out string reason)
+        internal bool TryAdd(BuildingVariantPlanData data, int step, BuildingVariant variant, int mapper, BuildingVariantPlanAnchor anchor, out string reason)
         {
             if (variant == null || step < 1 || step > data.StepCount || mapper <= 0 || mapper > short.MaxValue)
             { reason = "A registered variant, an existing step and a native mapper are required."; return false; }
@@ -69,15 +69,18 @@ namespace APIShared.Buildings.Variants
             foreach (Item item in Items)
             {
                 if (item.Step != step) continue;
-                if (item.Mapper == mapper && item.Variant.BuildingType != variant.BuildingType) continue;
-                if (item.Mapper == mapper && ReferenceEquals(item.Variant, variant)) { reason = ""; return true; }
-                reason = "Step " + step + " is already assigned to " + item.Variant + ".";
+                if (item.Mapper != mapper)
+                { reason = "Step " + step + " is already assigned with native mapper " + item.Mapper + " to " + item.Variant + "."; return false; }
+                if (item.Variant.BuildingType != variant.BuildingType) continue;
+                if (ReferenceEquals(item.Variant, variant) && item.Anchor.Equals(anchor)) { reason = ""; return true; }
+                if (!item.Anchor.IsAnywhere && !anchor.IsAnywhere && !item.Anchor.Equals(anchor)) continue;
+                reason = "Step " + step + " already assigns " + item.Variant + " (" + item.Anchor + ") to this building type.";
                 if (!ReferenceEquals(item.Variant, variant))
                     Internal.ConflictReport.Record("Building variants", "AI castle plan step", item.Variant.ToString(),
                         variant.ToString(), "the first assignment is kept");
                 return false;
             }
-            Items.Add(new Item(step, variant, mapper, anywhere));
+            Items.Add(new Item(step, variant, mapper, anchor));
             reason = "";
             return true;
         }
@@ -171,14 +174,14 @@ namespace APIShared.Buildings.Variants
         }
 
         // Index into built, or -1 when no building fits or more than one does.
-        internal static int Find(BuildingVariantPlanEntry entry, int anchorX, int anchorY, IReadOnlyList<Built> built)
+        internal static int Find(BuildingVariantPlanEntry entry, int stepX, int stepY, IReadOnlyList<Built> built)
         {
             int found = -1;
             for (int i = 0; i < built.Count; i++)
             {
                 BuildingVariantLive building = built[i].Building;
                 if (building.Type != entry.Type || building.Owner != entry.Player ||
-                    !entry.Anywhere && (building.X != anchorX || building.Y != anchorY)) continue;
+                    !entry.Anchor.Selects(stepX, stepY, building.X, building.Y)) continue;
                 if (found >= 0) return -1;
                 found = i;
             }

@@ -727,11 +727,25 @@ APIShared.Buildings.Variants.BuildingVariantOrigin | Player = 0
 APIShared.Buildings.Variants.BuildingVariantOrigin | Restored = 3
 APIShared.Buildings.Variants.BuildingVariantOrigin | Simulation = 2
 APIShared.Buildings.Variants.BuildingVariantPlan | public sealed class APIShared.Buildings.Variants.BuildingVariantPlan
-APIShared.Buildings.Variants.BuildingVariantPlan | public bool TryAssign(int step, APIShared.Buildings.Variants.BuildingVariant variant, SHCDESE.Interop.eMappers nativeMapper, out string reason, bool anywhere = false)
+APIShared.Buildings.Variants.BuildingVariantPlan | public bool TryAssign(int step, APIShared.Buildings.Variants.BuildingVariant variant, SHCDESE.Interop.eMappers nativeMapper, APIShared.Buildings.Variants.BuildingVariantPlanAnchor anchor, out string reason)
+APIShared.Buildings.Variants.BuildingVariantPlan | public bool TryAssign(int step, APIShared.Buildings.Variants.BuildingVariant variant, SHCDESE.Interop.eMappers nativeMapper, out string reason)
 APIShared.Buildings.Variants.BuildingVariantPlan | public int GetMapper(int step)
 APIShared.Buildings.Variants.BuildingVariantPlan | public int LayoutIndex { get; }
 APIShared.Buildings.Variants.BuildingVariantPlan | public int PlayerId { get; }
 APIShared.Buildings.Variants.BuildingVariantPlan | public int StepCount { get; }
+APIShared.Buildings.Variants.BuildingVariantPlanAnchor | public struct APIShared.Buildings.Variants.BuildingVariantPlanAnchor : System.IComparable<APIShared.Buildings.Variants.BuildingVariantPlanAnchor>, System.IEquatable<APIShared.Buildings.Variants.BuildingVariantPlanAnchor>
+APIShared.Buildings.Variants.BuildingVariantPlanAnchor | public bool Equals(APIShared.Buildings.Variants.BuildingVariantPlanAnchor other)
+APIShared.Buildings.Variants.BuildingVariantPlanAnchor | public bool IsAnywhere { get; }
+APIShared.Buildings.Variants.BuildingVariantPlanAnchor | public const int MaximumOffset = 64
+APIShared.Buildings.Variants.BuildingVariantPlanAnchor | public int CompareTo(APIShared.Buildings.Variants.BuildingVariantPlanAnchor other)
+APIShared.Buildings.Variants.BuildingVariantPlanAnchor | public int OffsetX { get; }
+APIShared.Buildings.Variants.BuildingVariantPlanAnchor | public int OffsetY { get; }
+APIShared.Buildings.Variants.BuildingVariantPlanAnchor | public override bool Equals(object value)
+APIShared.Buildings.Variants.BuildingVariantPlanAnchor | public override int GetHashCode()
+APIShared.Buildings.Variants.BuildingVariantPlanAnchor | public override string ToString()
+APIShared.Buildings.Variants.BuildingVariantPlanAnchor | public static APIShared.Buildings.Variants.BuildingVariantPlanAnchor Anywhere { get; }
+APIShared.Buildings.Variants.BuildingVariantPlanAnchor | public static APIShared.Buildings.Variants.BuildingVariantPlanAnchor Offset(int x, int y)
+APIShared.Buildings.Variants.BuildingVariantPlanAnchor | public static APIShared.Buildings.Variants.BuildingVariantPlanAnchor StepTile { get; }
 APIShared.Buildings.Variants.BuildingVariantPlanner | public delegate void APIShared.Buildings.Variants.BuildingVariantPlanner(APIShared.Buildings.Variants.BuildingVariantPlan plan)
 APIShared.Buildings.Variants.BuildingVariantRegistration | public sealed class APIShared.Buildings.Variants.BuildingVariantRegistration
 APIShared.Buildings.Variants.BuildingVariantRegistration | public .ctor(string ownerGuid, string variantId, SHCDESE.Interop.eStructs buildingType)

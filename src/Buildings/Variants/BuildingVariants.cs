@@ -35,8 +35,10 @@ namespace APIShared.Buildings.Variants
         private static int variantCount, markCount, restoredByRepair;
         private static string initializationFailure = "APIShared has not initialized the building variants yet.";
 
-        // A loaded record waits here for its native world.
+        // A loaded record waits here for its native world; a map's record joins the started mission instead of replacing it.
         private static BuildingVariantLedger.Record pendingRecord;
+        private static bool pendingFromMap;
+        private static VersionedSaveLoadSource pendingSource;
 
         private sealed class ObserverRegistration
         {
@@ -274,8 +276,9 @@ namespace APIShared.Buildings.Variants
                 !missions.TryRegisterObserver("building-variants", OnMissionStart, OnMissionEnd, OnMissionInitialization, out diagnostic))
             { initializationFailure = "The mission lifecycle is unavailable: " + diagnostic?.Reason; throw new InvalidOperationException(initializationFailure); }
             // Registered even without any variant, so that saving keeps the marks of variants which are not installed.
+            // Maps too: a variant placed in the map editor keeps its identity in the map file.
             var save = new VersionedSaveDataRegistration(APISharedPlugin.PluginGuid, SaveIdentifier, 1, 1,
-                new[] { MarksEntry, PlansEntry }, Capture, OnLoaded) { SimulationRelevant = true };
+                new[] { MarksEntry, PlansEntry }, Capture, OnLoaded) { SimulationRelevant = true, Scope = VersionedSaveScope.SaveGamesAndMaps };
             if (!VersionedSaveData.TryRegister(save, out _, out string reason))
             { initializationFailure = "The save record is unavailable: " + reason; throw new InvalidOperationException(initializationFailure); }
             initialized = true;
@@ -298,6 +301,8 @@ namespace APIShared.Buildings.Variants
             { pendingRecord = null; return; }
             load.Entries.TryGetValue(MarksEntry, out byte[] marks);
             load.Entries.TryGetValue(PlansEntry, out byte[] plans);
+            pendingSource = load.Source;
+            pendingFromMap = load.Source == VersionedSaveLoadSource.MapToPlay;
             if (BuildingVariantLedger.TryDecode(marks, plans, out BuildingVariantLedger.Record record)) pendingRecord = record;
             else
             {
@@ -312,14 +317,16 @@ namespace APIShared.Buildings.Variants
             if (record == null) return;
             pendingRecord = null;
             int dropped;
+            bool merged = pendingFromMap;
             lock (Gate)
             {
-                dropped = ledger.Restore(record);
+                dropped = merged ? ledger.Merge(record) : ledger.Restore(record);
                 Publish();
             }
             if (record.Marks.Count != 0 || record.Plans.Count != 0)
-                NativeApiLog.Info(Log, $"Building variants: {record.Marks.Count - dropped} saved marks restored ({Current.Marks.Count} of installed mods), " +
-                    $"{dropped} without their building, {record.Plans.Count} AI castle plan assignments.");
+                NativeApiLog.Info(Log, $"Building variants: {record.Marks.Count - dropped} saved marks restored ({pendingSource}) " +
+                    $"({Current.Marks.Count} of installed mods), {dropped} without their building, " +
+                    $"{(merged ? 0 : record.Plans.Count)} AI castle plan assignments.");
             NotifyReplaced();
         }
 

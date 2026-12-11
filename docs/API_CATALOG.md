@@ -1435,8 +1435,8 @@ record and a fixed native layout readable by native code. See [building state](B
 `APIShared.Buildings.Variants.BuildingVariants` is the shared registry of building variants: which live
 buildings are a mod's own kind of a native building, named by owner GUID and variant ID. It marks a
 player's confirmed placement and the buildings of AI castle plan steps, keeps the first valid claim of
-competing mods, saves the marks (also those of mods that are not installed) and publishes an immutable
-view for paint and panels. See [building variants](BUILDING_VARIANTS.md).
+competing mods, saves the marks in games and editor maps (also those of mods that are not installed)
+and publishes an immutable view for paint and panels. See [building variants](BUILDING_VARIANTS.md).
 
 ## Build-menu availability
 

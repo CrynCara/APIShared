@@ -56,8 +56,9 @@ When a registration is refused, leave the building Vanilla.
 ends it. The mod's control starts the ordinary Vanilla placement of the native building next to it.
 Each placement click is bound to the variant, its tile and the player. When the native build whose
 final arguments cover that tile runs and creates one building of the variant's type for this player,
-that building is marked: in the same simulation step in single player, through `RequestMark` in real
-multiplayer. A rejected placement marks nothing. Ending the mode right after a click does not lose
+that building is marked: in the same simulation step in single player and in the map editor, through
+`RequestMark` in real multiplayer. A rejected placement marks nothing. In the editor the building
+belongs to the editor's active player, and the [map file](#saving) keeps its mark. Ending the mode right after a click does not lose
 the click. Cost, availability and placement rules stay with Vanilla and the existing brokers.
 
 In multiplayer the mark arrives some ticks after the building. A variant that must not behave like
@@ -81,11 +82,23 @@ mapper instead. No mapper number is reserved per variant, and no mod needs to pa
 mapper, size or cost tables.
 
 After a native build step with assignments, each assignment looks for exactly one building which this
-step created, of the variant's type, of this player, with its first tile on the planned tile. For a
-further building of a compound step, such as a parade ground beside the stone barracks, pass
-`anywhere: true`: its side depends on the castle's rotation. Nothing or several matches leave that
+step created, of the variant's type, of this player, at the assignment's `BuildingVariantPlanAnchor`:
+
+- `StepTile` (the default): the building starts on the step's tile, the first tile of its main building.
+- `Offset(x, y)`: the building starts that many tiles away. A stockpile step creates four goods yards
+  at fixed offsets from its tile, so two variants can each take one yard:
+
+      plan.TryAssign(step, northYard, eMappers.MAPPER_STORES, BuildingVariantPlanAnchor.Offset(3, 0), out _);
+      plan.TryAssign(step, southYard, eMappers.MAPPER_STORES, BuildingVariantPlanAnchor.Offset(0, 3), out _);
+
+- `Anywhere`: the step's only building of that type, wherever the game puts it. Use it for a parade
+  ground beside a barracks or guild, whose side depends on the castle's rotation. It stands alone for
+  its type in a step; where the step creates several buildings of the type, it stays unmarked.
+
+Assignments of one type in a step need different exact anchors. Nothing or several matches leave that
 assignment unmarked; other assignments of the step are unaffected. A step the AI builds again after a
-loss marks again. The resolved assignments are saved with the game.
+loss marks again, also when only one of its buildings is rebuilt. The resolved assignments and their
+anchors are saved with the game.
 
 Buildings the AI places outside its castle plan, such as farms, are not covered; a mod can mark those
 from its own simulation code.
@@ -93,9 +106,17 @@ from its own simulation code.
 ## Saving
 
 APIShared owns one [versioned record](SAVE_DATA.md) `APIShared.BuildingVariants` (version 1,
-gameplay saves, simulation-relevant). Entry `marks` holds, ascending by building ID, the building's
-ID, GlobalId, native type, value and variant key; entry `plans` holds the castle plan assignments.
-Equal state gives equal bytes on every peer.
+scope `SaveGamesAndMaps`, simulation-relevant). Entry `marks` holds the distinct variant keys once,
+then, ascending by building ID, the building's ID, GlobalId, native type, value and key index; entry
+`plans` holds the castle plan assignments in the same way. Equal state gives equal bytes on every peer.
+
+- **Maps.** A map saved in the editor keeps its marks. Reopening it in the editor restores them;
+  playing it adds them to the marks of the new mission, after the AI castles of its start. A building
+  which the start has already marked keeps that mark, and plans are never taken from a map.
+- **Limits.** At most 8192 marks and 8192 castle plan assignments, each with at most 1024 different
+  variant keys. With keys of the full 128 characters a worst-case entry stays below the 1 MiB entry
+  limit, so every state the registry accepts can be saved. A mark beyond a limit is `Refused`; a plan
+  assignment beyond it stays unmarked and is reported.
 
 - A load restores a mark only if its building still has the saved GlobalId and type.
 - Marks of a mod that is not installed stay dormant: they are not shown to anyone, still hold their
@@ -112,8 +133,8 @@ There is no per-tick divergence check.
 
 ## Limits
 
-- At most 8192 marked buildings, building IDs up to 65535.
-- Marks are not stored in map files from the editor.
+- At most 8192 marked buildings with 1024 different variants, building IDs up to 65535.
+- Anchor offsets range from -64 to 64 tiles.
 - Wall, moat and pitch steps of a castle plan place no building and cannot be assigned.
 - Not yet tested with two players; see [TODOMPTests](../TODOMPTests.md).
 

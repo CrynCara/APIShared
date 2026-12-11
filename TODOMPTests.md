@@ -42,5 +42,6 @@ Zwei Menschen und eine KI, deren Burgplan Schritte mit Varianten enthält, zum B
 - [ ] **KI-Burg und Wiederaufbau.** Beide PCs markieren dieselben KI-Gebäude. Eines abreißen lassen; der Neubau ist auf beiden PCs wieder markiert.
 - [ ] **Speichern und Laden.** Den gemeinsamen Spielstand speichern und laden; die Markierungen sind auf beiden PCs gleich. Ein Spielstand mit abweichendem Eintrag `APIShared.BuildingVariants` auf einem PC wird vor dem Laden abgelehnt.
 - [ ] **Resync.** Nach einem Resync stimmen die Markierungen beider PCs überein.
+- [ ] **Karte aus dem Editor.** Eine Karte mit einer im Editor gesetzten Variante gemeinsam spielen; das Gebäude ist auf beiden PCs markiert.
 
 Stand 30.11.2026. Trail-Maker-Speichern und -Export sowie die Steam-Besitzprüfung wurden bereits im Spiel bestätigt. Die RandomEvents-Stärkegrenzen sind in den automatisierten Regressionstests abgedeckt.

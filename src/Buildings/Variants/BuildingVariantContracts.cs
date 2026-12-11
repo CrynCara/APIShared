@@ -217,6 +217,57 @@ namespace APIShared.Buildings.Variants
         }
     }
 
+    /// <summary>Where a building of an AI castle step starts, relative to the step's tile.</summary>
+    /// <remarks>A step's tile is the first tile of its main building. Most steps create one building there. Some create
+    /// further buildings: a stockpile step four goods yards at fixed offsets, a barracks or guild step its parade grounds
+    /// on a side that depends on the castle's rotation. An anchor selects one of them. Equal anchors are equal values.</remarks>
+    public readonly struct BuildingVariantPlanAnchor : IEquatable<BuildingVariantPlanAnchor>, IComparable<BuildingVariantPlanAnchor>
+    {
+        /// <summary>Largest offset in either direction.</summary>
+        public const int MaximumOffset = 64;
+        private BuildingVariantPlanAnchor(bool anywhere, int x, int y) { IsAnywhere = anywhere; OffsetX = x; OffsetY = y; }
+        /// <summary>The building starts on the step's tile. The default.</summary>
+        public static BuildingVariantPlanAnchor StepTile => default;
+        /// <summary>The step's only building of the variant's type, wherever the game puts it. Several such buildings
+        /// leave the assignment unmarked, so it cannot be combined with another assignment of the same type in the step.</summary>
+        public static BuildingVariantPlanAnchor Anywhere => new BuildingVariantPlanAnchor(true, 0, 0);
+        /// <summary>The building starts this many tiles from the step's tile, as the game places it on the map.</summary>
+        /// <exception cref="ArgumentOutOfRangeException">An offset exceeds <see cref="MaximumOffset"/>.</exception>
+        public static BuildingVariantPlanAnchor Offset(int x, int y)
+        {
+            if (!TryCreate(false, x, y, out BuildingVariantPlanAnchor anchor)) throw new ArgumentOutOfRangeException(x < -MaximumOffset || x > MaximumOffset ? nameof(x) : nameof(y));
+            return anchor;
+        }
+        internal static bool TryCreate(bool anywhere, int x, int y, out BuildingVariantPlanAnchor anchor)
+        {
+            anchor = new BuildingVariantPlanAnchor(anywhere, x, y);
+            return anywhere ? x == 0 && y == 0 : x >= -MaximumOffset && x <= MaximumOffset && y >= -MaximumOffset && y <= MaximumOffset;
+        }
+        /// <summary>Whether any building of the type counts.</summary>
+        public bool IsAnywhere { get; }
+        /// <summary>Tiles in X from the step's tile; zero for Anywhere.</summary>
+        public int OffsetX { get; }
+        /// <summary>Tiles in Y from the step's tile; zero for Anywhere.</summary>
+        public int OffsetY { get; }
+        /// <summary>Whether a building starting on tile x, y of a step on tile stepX, stepY is meant.</summary>
+        internal bool Selects(int stepX, int stepY, int x, int y) => IsAnywhere || x == stepX + OffsetX && y == stepY + OffsetY;
+        /// <inheritdoc/>
+        public bool Equals(BuildingVariantPlanAnchor other) => IsAnywhere == other.IsAnywhere && OffsetX == other.OffsetX && OffsetY == other.OffsetY;
+        /// <inheritdoc/>
+        public override bool Equals(object value) => value is BuildingVariantPlanAnchor other && Equals(other);
+        /// <inheritdoc/>
+        public override int GetHashCode() => IsAnywhere ? -1 : (OffsetX * 397) ^ OffsetY;
+        /// <inheritdoc/>
+        public int CompareTo(BuildingVariantPlanAnchor other)
+        {
+            int order = IsAnywhere.CompareTo(other.IsAnywhere);
+            if (order == 0) order = OffsetX.CompareTo(other.OffsetX);
+            return order != 0 ? order : OffsetY.CompareTo(other.OffsetY);
+        }
+        /// <summary>Diagnostic text.</summary>
+        public override string ToString() => IsAnywhere ? "anywhere" : OffsetX == 0 && OffsetY == 0 ? "step tile" : "offset " + OffsetX + "," + OffsetY;
+    }
+
     /// <summary>Assigns variants to the steps of one imported AI castle plan.</summary>
     /// <remarks>Runs before every native mission start, once per imported plan, on the loading thread. The result must
     /// depend only on the plan and on settings which are equal on every peer.</remarks>
@@ -241,20 +292,25 @@ namespace APIShared.Buildings.Variants
         /// invalid step or after the callback.</summary>
         public int GetMapper(int step) => open ? data.GetMapper(step) : 0;
 
-        /// <summary>Intends a variant for a building which this step creates.</summary>
+        /// <summary>Intends a variant for the building which this step creates on its own tile.</summary>
+        /// <remarks>See <see cref="TryAssign(int, BuildingVariant, eMappers, BuildingVariantPlanAnchor, out string)"/>.</remarks>
+        public bool TryAssign(int step, BuildingVariant variant, eMappers nativeMapper, out string reason) =>
+            TryAssign(step, variant, nativeMapper, BuildingVariantPlanAnchor.StepTile, out reason);
+
+        /// <summary>Intends a variant for one building which this step creates.</summary>
         /// <param name="step">One-based step.</param>
         /// <param name="variant">The registered variant.</param>
         /// <param name="nativeMapper">The mapper the game builds for this step. If the plan holds another number, the game
         /// works with this mapper instead for the whole mission, including cost, size and rebuilding.</param>
+        /// <param name="anchor">Which of the step's buildings of the variant's type is meant.</param>
         /// <param name="reason">Why the assignment was refused.</param>
-        /// <param name="anywhere">False: the building starts on the step's own tile. True: a further building of a
-        /// compound step, such as a barracks' parade ground, wherever the game puts it.</param>
-        /// <remarks>All assignments of a step must name the same native mapper, and each native type can be assigned once.
+        /// <remarks>All assignments of a step must name the same native mapper. Assignments of one native type in a step
+        /// need different exact anchors; <see cref="BuildingVariantPlanAnchor.Anywhere"/> stands alone for its type.
         /// Planners run in ordinal owner GUID and ID order; the earlier assignment is kept.</remarks>
-        public bool TryAssign(int step, BuildingVariant variant, eMappers nativeMapper, out string reason, bool anywhere = false)
+        public bool TryAssign(int step, BuildingVariant variant, eMappers nativeMapper, BuildingVariantPlanAnchor anchor, out string reason)
         {
             if (!open) { reason = "The plan is only valid during its callback."; return false; }
-            return assignments.TryAdd(data, step, variant, (int)nativeMapper, anywhere, out reason);
+            return assignments.TryAdd(data, step, variant, (int)nativeMapper, anchor, out reason);
         }
     }
 }

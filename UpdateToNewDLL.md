@@ -3039,6 +3039,10 @@ data. On a native or Extender update, re-audit:
   "already built" comparison with the live building type, which also drives rebuilding.
 - The Extender's `AivVillageState` fields `OwnerPlayerId`, `SelectedVariantIndex` and
   `MaximumBuildStep`, and `GetTileVectorFromId`.
+- Which buildings one step creates, for anchors: in `0x51790` the stockpile mapper `0x34` places with
+  rotation `0xF` (fixed offsets of its goods yards), whereas the barracks and guild mappers `0x56`-`0x59`,
+  `0x4F` and `0xB4` pass the village rotation (`+0xC`) and place their extra buildings from the
+  per-rotation tables at `0x2D2E90` and `0x2D2EF0`.
 
 Run `BuildingVariantTests`, then start a skirmish with an AI castle that contains an assigned step.
 

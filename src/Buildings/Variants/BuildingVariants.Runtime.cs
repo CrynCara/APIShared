@@ -108,7 +108,8 @@ namespace APIShared.Buildings.Variants
         /// <remarks>Each placement click is bound to the variant together with its tile and player. The mark follows only
         /// when the native build over that tile has created exactly one fitting building. Cost, availability and placement rules stay
         /// Vanilla's. In real multiplayer the result is sent as <see cref="RequestMark"/>, otherwise it is marked in the
-        /// same simulation step. The consumer's own control starts the Vanilla placement and ends this mode.</remarks>
+        /// same simulation step. In the map editor it marks the building of the editor's active player, and the map file
+        /// keeps the mark. The consumer's own control starts the Vanilla placement and ends this mode.</remarks>
         public static bool TrySetLocalPlacement(BuildingVariant variant, out string reason)
         {
             if (variant == null) throw new ArgumentNullException(nameof(variant));
@@ -135,7 +136,7 @@ namespace APIShared.Buildings.Variants
         private static void OnPlaceMapperItem(int item, int x, int y, int size, int player, bool inGameNotEditor, bool constructingOnly, int mouseState)
         {
             BuildingVariant variant = Volatile.Read(ref localPlacement);
-            if (variant != null && inGameNotEditor && !constructingOnly)
+            if (variant != null && !constructingOnly)
                 lock (Gate)
                 {
                     DropOldClicks();
@@ -281,8 +282,9 @@ namespace APIShared.Buildings.Variants
             {
                 ledger.ClearPlans(player);
                 foreach (BuildingVariantPlanAssignments.Item item in plan.Items)
-                    if (castles.TryGetBuildStep(slot, item.Step, out AivBuildStep* step) && (int)step->BuildingType == item.Mapper)
-                        ledger.AddPlan(new BuildingVariantPlanEntry(player, item.Step, item.Variant.Identity, (int)item.Variant.BuildingType, item.Anywhere));
+                    if (castles.TryGetBuildStep(slot, item.Step, out AivBuildStep* step) && (int)step->BuildingType == item.Mapper &&
+                        !ledger.AddPlan(new BuildingVariantPlanEntry(player, item.Step, item.Variant.Identity, (int)item.Variant.BuildingType, item.Anchor)))
+                        Report("castle plan assignments exceed the saved limits; further ones stay unmarked", null);
                 Volatile.Write(ref planSteps, ledger.PlanStepCount);
             }
         }
