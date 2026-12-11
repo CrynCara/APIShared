@@ -161,6 +161,9 @@ foliage material and are not supported.
 A package can supply one masked atlas per GM file, because the file's frames must share the same
 team-colour mask.
 
+Package atlases and masks are uploaded to the graphics card only and are not CPU-readable, so
+they do not hold a second RGBA copy in RAM. Code that needs their pixels must read them on the GPU.
+
 ### Warnings
 
 Registration reports these once per package (and file where relevant) without refusing the

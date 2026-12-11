@@ -72,7 +72,8 @@ namespace APIShared.Presentation
             bool loaded = false;
             try
             {
-                loaded = ImageConversion.LoadImage(texture, bytes);
+                // Package atlases and masks are only drawn: keeping no CPU copy saves their full RGBA size in RAM.
+                loaded = ImageConversion.LoadImage(texture, bytes, markNonReadable: true);
                 return loaded ? texture : null;
             }
             finally
