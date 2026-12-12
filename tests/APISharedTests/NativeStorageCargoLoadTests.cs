@@ -265,11 +265,11 @@ namespace APISharedTests
                         if (id == "causal-storage") { Save = save; load = read; }
                         return true;
                     }, _ => { }, _ => { });
-                    var registration = new VersionedSaveDataRegistration("causal.storage", "causal-storage", protectedStorage ? 3 : 4, 1,
+                    var registration = new VersionedSaveDataRegistration("causal.storage", "causal-storage", protectedStorage ? 5 : 4, 1,
                         protectedStorage ? new[] { "ledger", "stores", NativeStorageProductionSave.CriticalMarkerEntry } : new[] { "ledger", "stores" },
                         writer => { Captures++; return capture(writer); }, loaded)
                         { Scope = VersionedSaveScope.SaveGamesAndMaps, SimulationRelevant = protectedStorage || retirementOnly, Prepared = prepared,
-                          PassiveVersions = protectedStorage ? null : new[] { 3 } };   // as the actual descriptor (#196)
+                          PassiveVersions = new[] { protectedStorage ? 4 : 3 } };   // as the actual descriptor (#196)
                     Assert.IsTrue(Registry.TryRegister(registration, out Handle, out string reason), reason);
                     typeof(NativeStorageRuntime).GetField("saveHandle", Fields).SetValue(Runtime, Handle);
                     if (protectedStorage)
@@ -708,8 +708,8 @@ namespace APISharedTests
                 var registration = fixture.Runtime.CreateSaveRegistration(critical);
                 Assert.AreEqual(APISharedPlugin.PluginGuid, registration.OwnerGuid);
                 Assert.AreEqual(NativeStorageProductionSave.RecordIdentifier, registration.SaveDataIdentifier);
-                // #196: the stockpile section is record 4/4; the protected descriptor stays 3.
-                Assert.AreEqual(critical ? 3 : 4, registration.CurrentVersion);
+                // #196: the stockpile section is record 4/4, with protection 5/5.
+                Assert.AreEqual(critical ? 5 : 4, registration.CurrentVersion);
                 Assert.AreEqual(1, registration.MinimumReaderVersion);
                 CollectionAssert.AreEquivalent(critical ? new[] { "ledger", "stores", NativeStorageProductionSave.CriticalMarkerEntry } :
                     new[] { "ledger", "stores" }, new List<string>(registration.KnownEntries));

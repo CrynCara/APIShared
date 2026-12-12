@@ -344,7 +344,11 @@ cohort. An explicit owner-bound `client.CriticalSaves.TryEnroll` with
 requests the process-lifetime protected cohort. A false enrollment leaves the
 ordinary default unchanged; accepted enrollment is permanent. Missing or failed
 shared-source startup blocks the required cohort, with no unprotected fallback. Its protected container is version 3/minimum reader 3, with a framework-reserved
-`critical-cohort` entry; the stores bytes remain schema 1 or 2. Older reader 2
+`critical-cohort` entry; the stores bytes remain schema 1 or 2. With a stockpile
+good in the catalog the protected container is version 5/minimum reader 5 instead.
+An ordinary 4/4 stockpile record carries no cohort marker and stays `TooNew`/passive
+in a protected process, and 5/5 stays `TooNew`/passive everywhere else: a world with
+stockpile goods cannot move between a protected and an ordinary process. Older reader 2
 reports `TooNew`, keeps the original bytes and cannot certify or save that cohort.
 Legacy 1/2 records remain readable; cargo history still requires a container and
 minimum reader of at least 2. A missing participant or mismatched protected marker
@@ -722,7 +726,7 @@ reader 3) reports `TooNew`, stays passive and writes the original bytes back unc
 Worlds without a stockpile good keep their byte-identical 1/1 or 2/2 record. A record
 that carries the section under a lower version or reader floor is refused (blocked,
 bytes kept). The ordinary reader reads versions 1 to 4 but keeps a protected (version
-3) record `TooNew`/passive as before, and the protected cohort refuses stockpile data.
+3) record `TooNew`/passive as before, and the protected cohort writes stockpile data as record 5/5.
 
 **Vanilla and missing mods** (measured in game, SE 2.14.1). Loaded with APIShared but
 without the registering mod, the claims stay dormant with their quantities, and the
