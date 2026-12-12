@@ -28,12 +28,14 @@ namespace APIShared.Presentation
     /// <summary>
     /// Package folder discovery (files only, testable without Unity) and atlas loading (Unity main thread).
     /// Layout: <c>&lt;package&gt;/package.json</c> and
-    /// <c>&lt;package&gt;/&lt;group&gt;/atlas.png + atlas.json [+ atlas_m.png]</c>.
+    /// <c>&lt;package&gt;/&lt;group&gt;/atlas.png + atlas.json [+ atlas_m.png]</c>; atlas.dds and atlas_m.dds take the place of the PNGs when present.
     /// </summary>
     internal static class LordVariantPackageFolder
     {
         internal const string Manifest = "package.json", LegacyManifest = "gebaeude.json";
         internal const string Atlas = "atlas.png", AtlasManifest = "atlas.json", TeamMask = "atlas_m.png";
+        // Block-compressed alternatives (BC1, BC3 or BC7, see LordVariantAtlas.LoadTexture); used instead of the PNG when present.
+        internal const string AtlasDds = "atlas.dds", TeamMaskDds = "atlas_m.dds";
         internal const string UnitGroupPrefix = "body_";
 
         /// <summary>Finds the packages of <paramref name="folder"/> in ordinal folder order. Unknown groups, groups with
@@ -98,11 +100,11 @@ namespace APIShared.Presentation
                     string group = Path.GetFileName(groupFolder);
                     if (groupFiles == null || !groupFiles.TryGetValue(group, out int file))
                     { note("[" + name + "] unknown graphics group \"" + group + "\" skipped."); continue; }
-                    string png = Path.Combine(groupFolder, Atlas), atlas = Path.Combine(groupFolder, AtlasManifest);
+                    string png = Prefer(groupFolder, AtlasDds, Atlas), atlas = Path.Combine(groupFolder, AtlasManifest);
                     if (!File.Exists(png) || !File.Exists(atlas))
                     { note("[" + name + "] " + group + ": " + Atlas + " or " + AtlasManifest + " missing, skipped."); continue; }
                     bool unit = group.StartsWith(UnitGroupPrefix, StringComparison.OrdinalIgnoreCase);
-                    string mask = Path.Combine(groupFolder, TeamMask);
+                    string mask = Prefer(groupFolder, TeamMaskDds, TeamMask);
                     bool hasMask = File.Exists(mask);
                     if (unit && !hasMask)
                     { note("[" + name + "] " + group + ": unit group without team-colour mask " + TeamMask + " skipped."); continue; }
@@ -124,6 +126,12 @@ namespace APIShared.Presentation
                 plans.Add(plan);
             }
             return plans;
+        }
+
+        private static string Prefer(string folder, string dds, string png)
+        {
+            string path = Path.Combine(folder, dds);
+            return File.Exists(path) ? path : Path.Combine(folder, png);
         }
 
         private static string NameOf(string folder) =>

@@ -193,6 +193,48 @@ namespace APISharedTests
         }
 
         [TestMethod]
+        public void FolderPlanPrefersBlockCompressedDdsOverPng()
+        {
+            string root = Path.Combine(Path.GetTempPath(), "LordVariantDds_" + Guid.NewGuid().ToString("N"));
+            try
+            {
+                string package = Path.Combine(root, "Abbot");
+                foreach (string group in new[] { "body_archer", "body_swordsman", "tile_churches" })
+                {
+                    Directory.CreateDirectory(Path.Combine(package, group));
+                    File.WriteAllText(Path.Combine(package, group, "atlas.json"), "{}");
+                }
+                // body_archer: both formats, the DDS files win. body_swordsman: DDS only. tile_churches: PNG only.
+                foreach (string file in new[] { "atlas.png", "atlas_m.png", "atlas.dds", "atlas_m.dds" })
+                    File.WriteAllText(Path.Combine(package, "body_archer", file), "fixture");
+                File.WriteAllText(Path.Combine(package, "body_swordsman", "atlas.dds"), "fixture");
+                File.WriteAllText(Path.Combine(package, "body_swordsman", "atlas_m.dds"), "fixture");
+                File.WriteAllText(Path.Combine(package, "tile_churches", "atlas.png"), "fixture");
+                File.WriteAllText(Path.Combine(package, "package.json"), @"{ ""aiLords"": ""SK_ABBOT"" }");
+                var groups = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase)
+                {
+                    ["tile_churches"] = 8,
+                    ["body_swordsman"] = 30,
+                    ["body_archer"] = 31
+                };
+                var notes = new List<string>();
+
+                List<LordVariantPackagePlan> plans = LordVariantPackageFolder.Plan(root, groups, notes.Add);
+
+                Assert.AreEqual(1, plans.Count, string.Join(" | ", notes));
+                LordVariantGroupPlan[] planned = plans[0].Groups.ToArray();
+                CollectionAssert.AreEqual(new[] { "body_archer", "body_swordsman", "tile_churches" }, planned.Select(g => g.Name).ToArray());
+                Assert.AreEqual("atlas.dds", Path.GetFileName(planned[0].AtlasPng));
+                Assert.AreEqual("atlas_m.dds", Path.GetFileName(planned[0].Mask));
+                Assert.AreEqual("atlas.dds", Path.GetFileName(planned[1].AtlasPng));
+                Assert.AreEqual("atlas_m.dds", Path.GetFileName(planned[1].Mask));
+                Assert.AreEqual("atlas.png", Path.GetFileName(planned[2].AtlasPng));
+                Assert.AreEqual(0, notes.Count, string.Join(" | ", notes));
+            }
+            finally { Directory.Delete(root, true); }
+        }
+
+        [TestMethod]
         public void FolderWithOnlyLegacyManifestsExplainsTheMigration()
         {
             string root = Path.Combine(Path.GetTempPath(), "LordVariantLegacy_" + Guid.NewGuid().ToString("N"));
