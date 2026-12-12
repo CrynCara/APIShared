@@ -127,6 +127,8 @@ HunterMeatYieldEvents.TryRegister(pluginGuid, "meat", yield =>
 - The base ranges from 0 through 1000; Vanilla's bonus is added to it afterwards.
 - Handlers run in order on the simulation thread when the Hunter takes the meat from his hut.
   They must decide identically on every multiplayer peer.
+- `HunterGlobalId` and `CorpseGlobalId` identify the Hunter and the butchered animal. Every animal yields
+  once, so a mod can key its own by-product to `CorpseGlobalId`. The animal is usually gone by then.
 - APIShared remembers which animal each Hunter butchered and keeps that record in saves. A
   yield whose animal is unknown, for example in a save written before this record existed,
   keeps Vanilla's base and raises no event.

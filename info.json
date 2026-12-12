@@ -16,6 +16,7 @@
         "Keep the matching subtitles for Custom Lords embedded in Trails when different messages are queued with Script Extender 2.15.1 or later.",
         "Count custom foods toward Granary capacity when the game processes worker deliveries.",
         "Add an opt-in reachability scope for audited boolean checks in functions called only by the input dispatcher, starting with the move order acknowledgment.",
+        "Tell mods which Hunter and which butchered animal (GlobalIds) a Hunter meat yield belongs to.",
         "Add a terrain cell edit broker so several mods can observe the cells the map editor's tile-type and clear brushes write, each before and after the write."
       ]
     },
