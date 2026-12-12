@@ -33,6 +33,7 @@
 - [Hunter owner gates](#hunter-owner-gates)
 - [Line of sight](#line-of-sight)
 - [AI castle plan variants](#ai-castle-plan-variants)
+- [Building variant placement orders](#building-variant-placement-orders)
 
 ## Vanilla AutoTrade option
 
@@ -3045,6 +3046,26 @@ data. On a native or Extender update, re-audit:
   per-rotation tables at `0x2D2E90` and `0x2D2EF0`.
 
 Run `BuildingVariantTests`, then start a skirmish with an AI castle that contains an assigned step.
+
+## Building variant placement orders
+
+Owner: `Buildings.Variants.BuildingVariantChoreQueue` and the placement hook in
+`BuildingVariants.Runtime`; consumer contract:
+[player placement](docs/BUILDING_VARIANTS.md#player-placement). Same reference hash. No native hook;
+the managed hook on `EngineInterface.PlaceMapperItem` only reads native memory. Re-audit:
+
+- `EngineInterface.PlaceMapperItem` takes `EngineInterface.threadLock` around `DLL_MapAction`
+  (`0x85BD0`, which calls `0x8AAF0`), so a click handler and a simulation tick never overlap.
+- The queue function `0x23990` (manager, opcode): it writes, in the entry at manager `+ 0xB0BF8` plus
+  slot times `0x500`, the issuer from manager `+ 0x36FA50` at `+4`, the opcode at `+8`, state 1 at `+9`
+  and the command ID issuer times 100,000,000 plus manager `+ 0xDA0` at `+12`, then increments
+  `+ 0xDA0`. The manager is `0x8574320` (`NativeChoreContext.ManagerRva`).
+- Opcode 28 (build structure) is queued at exactly one site, `0x9215E`, after the native placement
+  checks; a refused placement does not reach it.
+- During the build which an order carries out, `NativeChoreContext.TryCaptureRaw(28)` returns that
+  order's sender and command ID.
+
+Run `BuildingVariantTests`, then place a variant with and without enough goods in a skirmish.
 
 ## Terrain cell edits
 

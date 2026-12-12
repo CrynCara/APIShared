@@ -61,9 +61,15 @@ namespace APIShared.Buildings.Variants
         /// <summary>Native template type.</summary>
         public eStructs BuildingType { get; }
         /// <summary>Optional logical activation for new marks; null means always. It must be equal on every peer, cheap and
-        /// free of side effects. Existing marks are kept while it is false. An exception counts as false.</summary>
+        /// free of side effects. Existing marks are kept while it is false. An exception counts as false. Called without
+        /// any lock of the registry.</summary>
+        /// <remarks>It does not stop a <see cref="BuildingVariantPlanner"/>: a planner that translates its castle
+        /// placeholder into a native mapper still does so, and the AI then builds an ordinary building. A mod that wants the
+        /// whole feature off checks the same condition inside its planner as well.</remarks>
         public Func<bool> IsEnabled { get; set; }
         /// <summary>Optional check of each building before a new mark. Saved marks are restored without it.</summary>
+        /// <remarks>Called without any lock of the registry, so it may wait for the mod's own locks. The registry checks
+        /// the building and existing marks again before it commits the mark.</remarks>
         public BuildingVariantAcceptance Accepts { get; set; }
     }
 
@@ -269,8 +275,11 @@ namespace APIShared.Buildings.Variants
     }
 
     /// <summary>Assigns variants to the steps of one imported AI castle plan.</summary>
-    /// <remarks>Runs before every native mission start, once per imported plan, on the loading thread. The result must
-    /// depend only on the plan and on settings which are equal on every peer.</remarks>
+    /// <remarks>Runs before every native mission start, once per imported plan of every installed castle set, on the
+    /// loading thread. The result must depend only on the plan and on settings which are equal on every peer. A placeholder
+    /// mapper is not proof that a plan is the mod's own: select plans by <see cref="BuildingVariantPlan.Fingerprint"/>.
+    /// A mod whose feature is switched off assigns nothing. If the planner throws, its assignments to this plan are
+    /// discarded and the other planners' are kept.</remarks>
     public delegate void BuildingVariantPlanner(BuildingVariantPlan plan);
 
     /// <summary>One imported castle plan offered to a <see cref="BuildingVariantPlanner"/>. Valid only during the callback.</summary>
@@ -286,6 +295,11 @@ namespace APIShared.Buildings.Variants
         public int PlayerId { get; }
         /// <summary>Zero-based index of the plan among the player's castles.</summary>
         public int LayoutIndex { get; }
+        /// <summary>Lowercase hexadecimal SHA-256 of the plan exactly as the game imported it, before any assignment.</summary>
+        /// <remarks>Equal on every peer and in every session for the same castle file, and different for castles that
+        /// differ in any step, tile or pause. A mod lists the fingerprints of its own castle files and assigns only to those
+        /// plans; see the guide for how to read them. Empty after the callback if it was not read during it.</remarks>
+        public string Fingerprint => open ? data.Fingerprint : data.CachedFingerprint;
         /// <summary>Number of build steps. Valid steps are 1 through StepCount and equal the native AIV frame index.</summary>
         public int StepCount => data.StepCount;
         /// <summary>The mapper number in the plan for a step. It may be a number the game does not build. Zero for an

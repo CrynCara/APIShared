@@ -58,7 +58,7 @@ namespace APIShared.Buildings.Variants
     // All marks and resolved plan entries of one mission, one mark per building ID. A mark whose owner is not installed is
     // dormant: it has no registered variant, is not in the view, but still holds its building and is saved again. The game
     // is read only through readLive, so the same code runs in tests. Callers serialize access; consumer code runs only
-    // from a checked TryMark.
+    // in Admit, which the registry calls outside its lock.
     //
     // Saved entries name each variant key once and refer to it by index. The limits on entries and distinct keys keep every
     // state the ledger accepts within one save entry: see WorstCaseMarkBytes and WorstCasePlanBytes.
@@ -132,14 +132,61 @@ namespace APIShared.Buildings.Variants
         private static bool IsCurrent(Entry entry, BuildingVariantLive? live) =>
             live.HasValue && live.Value.GlobalId == entry.GlobalId && live.Value.Type == entry.Type;
 
-        // Marks one building. Any other outcome changes nothing, except that the mark of an earlier building on this ID ends.
+        // Marks one building in three steps, so that no consumer code runs while the caller's lock is held: BeginMark and
+        // CompleteMark under the lock, Admit between them without it. Any outcome other than Marked changes nothing, except
+        // that the mark of an earlier building on this ID ends. This composition is for callers without a lock.
         internal BuildingVariantMarkResult TryMark(BuildingVariant variant, int id, uint globalId, BuildingVariantOrigin origin,
             out BuildingVariantMark? ended)
         {
+            if (!BeginMark(variant, id, globalId, origin, out BuildingVariantMarkResult result, out BuildingVariantCandidate candidate, out ended)) return result;
+            result = Admit(variant, candidate);
+            if (result.Status != BuildingVariantMarkStatus.Marked) return result;
+            result = CompleteMark(variant, candidate, out BuildingVariantMark? alsoEnded);
+            ended = ended ?? alsoEnded;
+            return result;
+        }
+
+        // True when the building may become the variant if the consumer agrees; otherwise result holds the outcome.
+        internal bool BeginMark(BuildingVariant variant, int id, uint globalId, BuildingVariantOrigin origin,
+            out BuildingVariantMarkResult result, out BuildingVariantCandidate candidate, out BuildingVariantMark? ended)
+        {
+            candidate = default;
+            result = Check(variant, id, globalId, out BuildingVariantLive building, out ended);
+            if (result.Status != BuildingVariantMarkStatus.Marked) return false;
+            candidate = new BuildingVariantCandidate(id, globalId, variant.BuildingType, building.Owner, building.X, building.Y, origin);
+            return true;
+        }
+
+        // The consumer's predicates. Called without any lock of the registry.
+        internal static BuildingVariantMarkResult Admit(BuildingVariant variant, BuildingVariantCandidate candidate)
+        {
+            if (!variant.IsEnabled()) return new BuildingVariantMarkResult(BuildingVariantMarkStatus.Disabled);
+            if (!variant.Accepts(candidate, out string reason)) return new BuildingVariantMarkResult(BuildingVariantMarkStatus.Refused, reason);
+            return new BuildingVariantMarkResult(BuildingVariantMarkStatus.Marked);
+        }
+
+        // Commits an admitted candidate after checking again that the same building still lives on the ID and that no
+        // valid mark has appeared on it meanwhile.
+        internal BuildingVariantMarkResult CompleteMark(BuildingVariant variant, BuildingVariantCandidate candidate, out BuildingVariantMark? ended)
+        {
+            BuildingVariantMarkResult result = Check(variant, candidate.BuildingId, candidate.GlobalId, out BuildingVariantLive building, out ended);
+            if (result.Status != BuildingVariantMarkStatus.Marked) return result;
+            if (marks.Count >= MaximumEntries)
+                return new BuildingVariantMarkResult(BuildingVariantMarkStatus.Refused, "Too many marked buildings.");
+            if (markKeys.Count >= MaximumKeys && !markKeys.ContainsKey(variant.Identity))
+                return new BuildingVariantMarkResult(BuildingVariantMarkStatus.Refused, "Too many different variants are marked.");
+            Put(candidate.BuildingId, new Entry { Key = variant.Identity, Type = building.Type, GlobalId = candidate.GlobalId });
+            return result;
+        }
+
+        // Marked means: nothing in the ledger stands against a new mark of this living building.
+        private BuildingVariantMarkResult Check(BuildingVariant variant, int id, uint globalId, out BuildingVariantLive building, out BuildingVariantMark? ended)
+        {
             ended = null;
+            building = default;
             BuildingVariantLive? live = id > 0 && id <= MaximumBuildingId && globalId != 0 ? readLive(id) : null;
             if (!live.HasValue || live.Value.GlobalId != globalId) return new BuildingVariantMarkResult(BuildingVariantMarkStatus.NotFound);
-            BuildingVariantLive building = live.Value;
+            building = live.Value;
             if (building.Type != (int)variant.BuildingType) return new BuildingVariantMarkResult(BuildingVariantMarkStatus.WrongType);
             if (marks.TryGetValue(id, out Entry held))
             {
@@ -149,14 +196,6 @@ namespace APIShared.Buildings.Variants
                         : new BuildingVariantMarkResult(BuildingVariantMarkStatus.Conflict, held.Key.ToString());
                 ended = Remove(id, held);
             }
-            if (!variant.IsEnabled()) return new BuildingVariantMarkResult(BuildingVariantMarkStatus.Disabled);
-            var candidate = new BuildingVariantCandidate(id, globalId, variant.BuildingType, building.Owner, building.X, building.Y, origin);
-            if (!variant.Accepts(candidate, out string reason)) return new BuildingVariantMarkResult(BuildingVariantMarkStatus.Refused, reason);
-            if (marks.Count >= MaximumEntries)
-                return new BuildingVariantMarkResult(BuildingVariantMarkStatus.Refused, "Too many marked buildings.");
-            if (markKeys.Count >= MaximumKeys && !markKeys.ContainsKey(variant.Identity))
-                return new BuildingVariantMarkResult(BuildingVariantMarkStatus.Refused, "Too many different variants are marked.");
-            Put(id, new Entry { Key = variant.Identity, Type = building.Type, GlobalId = globalId });
             return new BuildingVariantMarkResult(BuildingVariantMarkStatus.Marked);
         }
 

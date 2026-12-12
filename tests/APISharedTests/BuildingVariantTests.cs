@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Runtime.InteropServices;
+using System.Threading;
 using APIShared.Buildings.Variants;
 using APIShared.Savegames;
 using MessagePack;
@@ -571,6 +572,252 @@ namespace APISharedTests
             Assert.IsFalse(ledger.TryGetPlan(2, 4, out _));
             ledger.Clear();
             Assert.AreEqual(0, ledger.PlanStepCount);
+        }
+
+        [TestMethod]
+        public void PlansAreSelectedByFingerprintEvenWithTheSamePlaceholder()
+        {
+            // Two mods use the placeholder 173 in their own castles; the castles differ only in the build tile.
+            const int placeholder = 173;
+            BuildingVariant bazaar = Register(ledger, "mod.a", "bazaar", Inn), market = Register(ledger, "mod.b", "market", Inn);
+            short[] castleA = { 100, 0, 2, placeholder, 500, InnMapper, 600 }, castleB = { 100, 0, 2, placeholder, 501, InnMapper, 600 };
+            using (var memory = new PlanMemory())
+            {
+                short* a = memory.Add(0, 0, castleA), b = memory.Add(1, 0, castleB);
+                Assert.IsTrue(BuildingVariantPlanData.TryRead(a, out BuildingVariantPlanData dataA));
+                Assert.IsTrue(BuildingVariantPlanData.TryRead(b, out BuildingVariantPlanData dataB));
+                string fingerprintA = dataA.Fingerprint, fingerprintB = dataB.Fingerprint;
+                Assert.AreEqual(64, fingerprintA.Length);
+                Assert.AreNotEqual(fingerprintA, fingerprintB, "a different build tile is a different castle");
+                Assert.IsTrue(BuildingVariantPlanData.TryRead(memory.Add(2, 0, castleA), out BuildingVariantPlanData copy));
+                Assert.AreEqual(fingerprintA, copy.Fingerprint, "the same castle file gives the same fingerprint");
+
+                BuildingVariantPlanner For(BuildingVariant variant, string own) => plan =>
+                {
+                    if (plan.Fingerprint != own) return;
+                    for (int step = 1; step <= plan.StepCount; step++)
+                        if (plan.GetMapper(step) == placeholder) Assert.IsTrue(plan.TryAssign(step, variant, (eMappers)InnMapper, out _));
+                };
+                var translation = new BuildingVariantPlanTranslation();
+                translation.Open(memory.Pointers, new[] { For(bazaar, fingerprintA), For(market, fingerprintB) }, (text, error) => Assert.Fail(text));
+                Assert.IsTrue(translation.TryGet(1, 0, out BuildingVariantPlanAssignments first));
+                Assert.IsTrue(translation.TryGet(2, 0, out BuildingVariantPlanAssignments second));
+                Assert.IsTrue(translation.TryGet(3, 0, out BuildingVariantPlanAssignments third));
+                Assert.AreEqual("bazaar", string.Join(",", first.Items.Select(i => i.Variant.VariantId)));
+                Assert.AreEqual("market", string.Join(",", second.Items.Select(i => i.Variant.VariantId)), "the first planner leaves the other mod's castle alone");
+                Assert.AreEqual("bazaar", string.Join(",", third.Items.Select(i => i.Variant.VariantId)));
+                translation.Close(memory.Pointers);
+                Assert.AreEqual(placeholder, a[3]);
+                Assert.AreEqual(placeholder, b[3]);
+            }
+        }
+
+        [TestMethod]
+        public void PlannerThatThrowsLeavesNoAssignment()
+        {
+            BuildingVariant broken = Register(ledger, "mod.a", "broken", Brewery), valid = Register(ledger, "mod.b", "valid", Inn);
+            using (var memory = new PlanMemory())
+            {
+                short* plan = memory.Add(0, 0, Plan);
+                BuildingVariantPlanner failing = offered =>
+                {
+                    Assert.IsTrue(offered.TryAssign(2, broken, (eMappers)BrewerMapper, out _));
+                    throw new InvalidOperationException("half done");
+                };
+                BuildingVariantPlanner later = offered => Assert.IsTrue(offered.TryAssign(2, valid, (eMappers)InnMapper, out string reason), reason);
+                int failures = 0;
+                var translation = new BuildingVariantPlanTranslation();
+                translation.Open(memory.Pointers, new[] { failing, later }, (text, error) => failures++);
+                Assert.AreEqual(1, failures);
+                Assert.IsTrue(translation.TryGet(1, 0, out BuildingVariantPlanAssignments result));
+                Assert.AreEqual("2:valid", string.Join(",", result.Items.Select(i => i.Step + ":" + i.Variant.VariantId)));
+                Assert.AreEqual(InnMapper, plan[OwnAt], "the failed planner's mapper never reaches the game");
+                translation.Close(memory.Pointers);
+                Assert.AreEqual(OwnMapper, plan[OwnAt]);
+            }
+        }
+
+        // ---- placement clicks
+
+        [TestMethod]
+        public void RefusedClickLeavesALaterOrdinaryBuildUnmarked()
+        {
+            BuildingVariant bazaar = Register(ledger, "mod.a", "bazaar", Inn);
+            const long manager = 0x10000;
+            var memory = new ChoreMemory(manager);
+            // The click handler refused the placement: no build order was queued.
+            int before = memory.Counter;
+            Assert.AreEqual(0, BuildingVariantChoreQueue.FindQueuedBuild(manager, 1, before, memory.Counter, memory.ReadInt, memory.ReadByte));
+            var clicks = new BuildingVariantClicks();
+            // Later, with the goods there, the player places an ordinary inn over the same tile.
+            int ordinary = memory.Queue(3, BuildingVariantChoreQueue.BuildOpcode, 1);
+            Assert.IsFalse(clicks.TryTake(ordinary, 1, 376, 305, 5, 0, out _), "nothing remembers the refused click");
+            Assert.AreEqual(0, clicks.Count);
+        }
+
+        [TestMethod]
+        public void AcceptedOrderKeepsItsVariantAfterPlacementModeEnds()
+        {
+            BuildingVariant bazaar = Register(ledger, "mod.a", "bazaar", Inn);
+            const long manager = 0x10000;
+            var memory = new ChoreMemory(manager);
+            memory.Queue(0, 4, 1);   // an unrelated order of the same player
+            int before = memory.Counter;
+            int accepted = memory.Queue(7, BuildingVariantChoreQueue.BuildOpcode, 1);
+            Assert.AreEqual(accepted, BuildingVariantChoreQueue.FindQueuedBuild(manager, 1, before, memory.Counter, memory.ReadInt, memory.ReadByte));
+            Assert.AreEqual(0, BuildingVariantChoreQueue.FindQueuedBuild(manager, 2, before, memory.Counter, memory.ReadInt, memory.ReadByte), "another player");
+            var clicks = new BuildingVariantClicks();
+            clicks.Add(new BuildingVariantClicks.Click(bazaar, 1, 378, 307, accepted, 0), 0);
+            // The placement mode ended long ago; the order still carries the variant when it executes.
+            int later = 60000;
+            Assert.IsFalse(clicks.TryTake(accepted + 1, 1, 376, 305, 5, later, out _), "another order over the same tile");
+            Assert.IsTrue(clicks.TryTake(accepted, 1, 376, 305, 5, later, out BuildingVariantClicks.Click click));
+            Assert.AreSame(bazaar, click.Variant);
+            Assert.IsFalse(clicks.TryTake(accepted, 1, 376, 305, 5, later, out _), "used once");
+
+            // Two build orders from one click are ambiguous and bind nothing.
+            before = memory.Counter;
+            memory.Queue(8, BuildingVariantChoreQueue.BuildOpcode, 1);
+            memory.Queue(9, BuildingVariantChoreQueue.BuildOpcode, 1);
+            Assert.AreEqual(0, BuildingVariantChoreQueue.FindQueuedBuild(manager, 1, before, memory.Counter, memory.ReadInt, memory.ReadByte));
+            // An executed order is no longer pending.
+            before = memory.Counter;
+            memory.Queue(10, BuildingVariantChoreQueue.BuildOpcode, 1, state: 10);
+            Assert.AreEqual(0, BuildingVariantChoreQueue.FindQueuedBuild(manager, 1, before, memory.Counter, memory.ReadInt, memory.ReadByte));
+        }
+
+        private sealed class ChoreMemory
+        {
+            private readonly long manager;
+            private readonly Dictionary<long, int> ints = new Dictionary<long, int>();
+            private readonly Dictionary<long, byte> bytes = new Dictionary<long, byte>();
+            internal ChoreMemory(long manager) { this.manager = manager; ints[manager + BuildingVariantChoreQueue.CounterOffset] = 41; }
+            internal int Counter => ints[manager + BuildingVariantChoreQueue.CounterOffset];
+            internal int ReadInt(IntPtr at) => ints.TryGetValue((long)at, out int value) ? value : 0;
+            internal byte ReadByte(IntPtr at) => bytes.TryGetValue((long)at, out byte value) ? value : (byte)0;
+            // As 0x23990 does: the entry gets player, opcode, state 1 and player * 100,000,000 + counter; the counter grows.
+            internal int Queue(int slot, byte opcode, int player, byte state = 1)
+            {
+                long entry = manager + BuildingVariantChoreQueue.EntriesOffset + slot * (long)BuildingVariantChoreQueue.EntryBytes;
+                int command = player * 100000000 + Counter;
+                ints[entry + 4] = player;
+                bytes[entry + 8] = opcode;
+                bytes[entry + 9] = state;
+                ints[entry + 12] = command;
+                ints[manager + BuildingVariantChoreQueue.CounterOffset] = Counter + 1;
+                return command;
+            }
+        }
+
+        // ---- observers and predicates
+
+        [TestMethod]
+        public void ObserversSeeEachChangeBeforeTheChangesItCauses()
+        {
+            BuildingVariant inn = Variant("mod.a", "x", Inn);
+            var mark = new BuildingVariantMark(inn, 4, 40, 0);
+            foreach (bool unmark in new[] { false, true })
+            {
+                BuildingVariantNotifier notifier = null;
+                notifier = new BuildingVariantNotifier((text, error) => Assert.Fail(text));
+                var first = new List<string>();
+                var second = new List<string>();
+                // The first observer initializes the saved value on Marked, or ends the mark, from its callback.
+                Assert.IsTrue(notifier.TryAdd(new BuildingVariantNotifier.Observer("mod.a", "first", change =>
+                {
+                    first.Add(change.Kind + "(" + change.Mark.Value + ")");
+                    if (change.Kind != BuildingVariantChangeKind.Marked) return;
+                    notifier.Notify(unmark
+                        ? new BuildingVariantChange(BuildingVariantChangeKind.Ended, mark)
+                        : new BuildingVariantChange(BuildingVariantChangeKind.ValueChanged, new BuildingVariantMark(inn, 4, 40, 7)));
+                })));
+                Assert.IsTrue(notifier.TryAdd(new BuildingVariantNotifier.Observer("mod.b", "second", change => second.Add(change.Kind + "(" + change.Mark.Value + ")"))));
+                Assert.IsFalse(notifier.TryAdd(new BuildingVariantNotifier.Observer("mod.b", "second", _ => { })));
+                notifier.Notify(new BuildingVariantChange(BuildingVariantChangeKind.Marked, mark, BuildingVariantOrigin.Player));
+                string[] expected = unmark ? new[] { "Marked(0)", "Ended(0)" } : new[] { "Marked(0)", "ValueChanged(7)" };
+                CollectionAssert.AreEqual(expected, first);
+                CollectionAssert.AreEqual(expected, second, "the later observer sees the same order");
+                notifier.Notify(new BuildingVariantChange(BuildingVariantChangeKind.Cleared));
+                Assert.AreEqual(3, second.Count, "the queue is empty again after a cascade");
+            }
+        }
+
+        [TestMethod]
+        public void PredicatesRunOutsideTheRegistryLock()
+        {
+            var gate = new object();
+            var cache = new object();
+            world[1] = new BuildingVariantLive(11, Inn, 2);
+            bool gateHeld = true;
+            using (var readerHoldsCache = new ManualResetEventSlim())
+            using (var checking = new ManualResetEventSlim())
+            {
+                BuildingVariant inn = Variant("mod.a", "x", Inn, () => !Monitor.IsEntered(gate), (BuildingVariantCandidate candidate, out string reason) =>
+                {
+                    reason = "";
+                    gateHeld = Monitor.IsEntered(gate);
+                    checking.Set();
+                    // A pure check that reads the mod's cache while a UI reader holds the cache and asks the registry.
+                    if (!Monitor.TryEnter(cache, TimeSpan.FromSeconds(5))) { reason = "lock cycle"; return false; }
+                    Monitor.Exit(cache);
+                    return true;
+                });
+                Assert.IsTrue(ledger.TryAddVariant(inn));
+                var reader = new Thread(() =>
+                {
+                    lock (cache)
+                    {
+                        readerHoldsCache.Set();
+                        checking.Wait(TimeSpan.FromSeconds(5));
+                        lock (gate) ledger.Find(inn.Identity);   // what TryFind does
+                    }
+                });
+                reader.Start();
+                Assert.IsTrue(readerHoldsCache.Wait(TimeSpan.FromSeconds(5)));
+                BuildingVariantMarkResult result = BuildingVariantMarking.Mark(gate, () => ledger, () => { }, inn, 1, 11,
+                    BuildingVariantOrigin.Simulation, new List<BuildingVariantMark>());
+                Assert.IsTrue(reader.Join(TimeSpan.FromSeconds(10)));
+                Assert.AreEqual(BuildingVariantMarkStatus.Marked, result.Status, result.ToString());
+            }
+            Assert.IsFalse(gateHeld);
+            Assert.AreEqual(1, ledger.MarkCount);
+        }
+
+        [TestMethod]
+        public void MarkIsCheckedAgainAfterThePredicates()
+        {
+            var gate = new object();
+            BuildingVariant rival = Register(ledger, "mod.b", "rival", Inn);
+            Action during = () => { };
+            BuildingVariant inn = Variant("mod.a", "x", Inn, accepts: (BuildingVariantCandidate candidate, out string reason) => { reason = ""; during(); return true; });
+            Assert.IsTrue(ledger.TryAddVariant(inn));
+            BuildingVariantMarkStatus Run(int id, uint globalId, List<BuildingVariantMark> ended = null) =>
+                BuildingVariantMarking.Mark(gate, () => ledger, () => { }, inn, id, globalId, BuildingVariantOrigin.Simulation, ended ?? new List<BuildingVariantMark>()).Status;
+
+            // Another mark claims the building while the predicate runs: the existing claim wins.
+            world[1] = new BuildingVariantLive(11, Inn, 2);
+            during = () => { lock (gate) Assert.AreEqual(BuildingVariantMarkStatus.Marked, Mark(ledger, rival, 1, 11)); };
+            Assert.AreEqual(BuildingVariantMarkStatus.Conflict, Run(1, 11));
+            // The building is replaced while the predicate runs: the new building is not marked.
+            world[2] = new BuildingVariantLive(21, Inn, 2);
+            during = () => world[2] = new BuildingVariantLive(22, Inn, 2);
+            Assert.AreEqual(BuildingVariantMarkStatus.NotFound, Run(2, 21));
+            // The same check with a different type on the ID.
+            world[3] = new BuildingVariantLive(31, Inn, 2);
+            during = () => world[3] = new BuildingVariantLive(31, Brewery, 2);
+            Assert.AreEqual(BuildingVariantMarkStatus.WrongType, Run(3, 31));
+            during = () => { };
+            world[4] = new BuildingVariantLive(41, Inn, 2);
+            Assert.AreEqual(BuildingVariantMarkStatus.Marked, Run(4, 41));
+            Assert.IsTrue(ledger.CreateView().TryGet(1, 11, out BuildingVariantMark held) && ReferenceEquals(held.Variant, rival));
+            Assert.IsFalse(ledger.CreateView().TryGet(2, 22, out _));
+        }
+
+        [TestMethod]
+        public void ResyncBoundIsTheLargestRecord()
+        {
+            Assert.AreEqual(1843220, BuildingVariants.MaximumResyncBytes);
+            Assert.AreEqual(BuildingVariants.MaximumResyncBytes, sizeof(int) + BuildingVariantLedger.WorstCaseMarkBytes + BuildingVariantLedger.WorstCasePlanBytes);
         }
 
         // ---- hot path

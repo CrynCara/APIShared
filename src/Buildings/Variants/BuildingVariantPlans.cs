@@ -13,9 +13,34 @@ namespace APIShared.Buildings.Variants
         internal const int MaximumPauses = 50, MaximumCells = 10000;
         private readonly short* data;
         private readonly int[] offsets;
+        private readonly int length;
+        private string fingerprint;
 
-        private BuildingVariantPlanData(short* data, int[] offsets) { this.data = data; this.offsets = offsets; }
+        private BuildingVariantPlanData(short* data, int[] offsets, int length) { this.data = data; this.offsets = offsets; this.length = length; }
         internal int StepCount => offsets.Length;
+
+        // SHA-256 of the plan's values as the game imported them, little-endian, from the pause delay to the last cell:
+        // equal on every peer and in every session for the same castle file. Read before any assignment is applied.
+        internal string Fingerprint
+        {
+            get
+            {
+                if (fingerprint != null) return fingerprint;
+                var bytes = new byte[length * sizeof(short)];
+                for (int i = 0; i < length; i++) { bytes[2 * i] = (byte)data[i]; bytes[2 * i + 1] = (byte)(data[i] >> 8); }
+                using (var sha = System.Security.Cryptography.SHA256.Create()) fingerprint = Hex(sha.ComputeHash(bytes));
+                return fingerprint;
+            }
+        }
+
+        internal string CachedFingerprint => fingerprint ?? "";
+
+        private static string Hex(byte[] hash)
+        {
+            var text = new System.Text.StringBuilder(hash.Length * 2);
+            foreach (byte value in hash) text.Append(value.ToString("x2", System.Globalization.CultureInfo.InvariantCulture));
+            return text.ToString();
+        }
 
         internal static bool TryRead(short* data, out BuildingVariantPlanData plan)
         {
@@ -33,7 +58,7 @@ namespace APIShared.Buildings.Variants
                 if (cells > MaximumCells) return false;
                 if (cells > 0) at += cells;
             }
-            plan = new BuildingVariantPlanData(data, offsets);
+            plan = new BuildingVariantPlanData(data, offsets, at);
             return true;
         }
 
@@ -58,6 +83,9 @@ namespace APIShared.Buildings.Variants
             internal readonly BuildingVariant Variant;
         }
         internal readonly List<Item> Items = new List<Item>();
+
+        // Drops what a failed planner added.
+        internal void Truncate(int count) { if (count < Items.Count) Items.RemoveRange(count, Items.Count - count); }
 
         internal bool TryAdd(BuildingVariantPlanData data, int step, BuildingVariant variant, int mapper, BuildingVariantPlanAnchor anchor, out string reason)
         {
@@ -119,8 +147,13 @@ namespace APIShared.Buildings.Variants
                     foreach (BuildingVariantPlanner planner in planners)
                     {
                         var plan = new BuildingVariantPlan(bank + 1, layout, data, result);
+                        int kept = result.Items.Count;
                         try { planner(plan); }
-                        catch (Exception error) { report("castle planner failed", error); }
+                        catch (Exception error)
+                        {
+                            result.Truncate(kept);   // a planner that throws leaves no assignment behind
+                            report("castle planner failed", error);
+                        }
                         finally { plan.Close(); }
                     }
                     if (result.Items.Count == 0) continue;

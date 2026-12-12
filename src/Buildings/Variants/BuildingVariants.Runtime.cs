@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Runtime.InteropServices;
 using System.Threading;
 using APIShared.Events;
 using APIShared.GameModes;
@@ -45,7 +46,7 @@ namespace APIShared.Buildings.Variants
                 if (!WorldMutationEvents.TryRegister(APISharedPlugin.PluginGuid, "building-variants/removal", new RemovalObserver(), out string reason,
                         sources: WorldMutationSource.BuildingRemoval, enabled: () => Volatile.Read(ref markCount) != 0) ||
                     !WorldMutationEvents.TryRegister(APISharedPlugin.PluginGuid, "building-variants/placement", new PlacementObserver(), out reason,
-                        sources: WorldMutationSource.BuildStructure, enabled: () => Volatile.Read(ref pendingClickCount) != 0))
+                        sources: WorldMutationSource.BuildStructure, enabled: () => Volatile.Read(ref pendingClickCount) != 0 || Volatile.Read(ref clickDepth) != 0))
                     Report("build observations are unavailable: " + reason, null);
             }
         }
@@ -90,26 +91,23 @@ namespace APIShared.Buildings.Variants
 
         // ================================================================ player placement
 
-        private struct Click
-        {
-            internal BuildingVariant Variant;
-            internal int Player, X, Y, Time;
-        }
-
-        private const int MaximumPendingClicks = 32, ClickLifetimeMilliseconds = 15000;
         private delegate void PlaceMapperItem(int item, int x, int y, int size, int player, bool inGameNotEditor, bool constructingOnly, int mouseState);
         private static readonly ManagedInterceptionHook<PlaceMapperItem> placeHook = new ManagedInterceptionHook<PlaceMapperItem>();
-        private static readonly List<Click> pendingClicks = new List<Click>();
-        private static int pendingClickCount;
+        private static readonly BuildingVariantClicks pendingClicks = new BuildingVariantClicks();
+        private static int pendingClickCount, clickDepth;
         private static BuildingVariant localPlacement;
+        // A click whose build runs inside the click handler itself, as in the map editor.
+        [ThreadStatic] private static BuildingVariantClicks.Click? clicking;
 
         /// <summary>Starts a local placement mode: buildings of the variant's type which the local player places now become
         /// the variant. Requires the initialized Unity thread; a later call replaces the mode.</summary>
-        /// <remarks>Each placement click is bound to the variant together with its tile and player. The mark follows only
-        /// when the native build over that tile has created exactly one fitting building. Cost, availability and placement rules stay
-        /// Vanilla's. In real multiplayer the result is sent as <see cref="RequestMark"/>, otherwise it is marked in the
-        /// same simulation step. In the map editor it marks the building of the editor's active player, and the map file
-        /// keeps the mark. The consumer's own control starts the Vanilla placement and ends this mode.</remarks>
+        /// <remarks>A click counts only when the game accepts it: it is bound to the one build order which the game queued
+        /// for it, and only the build which that order carries out is marked, after it has created exactly one fitting
+        /// building over the clicked tile. A click the game refuses, for example for missing goods, marks nothing, also not a
+        /// later build on that tile. Cost, availability and placement rules stay Vanilla's. In real multiplayer the result
+        /// is sent as <see cref="RequestMark"/>, otherwise it is marked in the same simulation step. In the map editor it
+        /// marks the building of the editor's active player, and the map file keeps the mark. The consumer's own control
+        /// starts the Vanilla placement and ends this mode.</remarks>
         public static bool TrySetLocalPlacement(BuildingVariant variant, out string reason)
         {
             if (variant == null) throw new ArgumentNullException(nameof(variant));
@@ -117,6 +115,7 @@ namespace APIShared.Buildings.Variants
             EnsureRuntime();
             if ((WorldMutationEvents.AvailableSources & WorldMutationSource.BuildStructure) == 0 || !worldObserved)
             { reason = "The native build observation is unavailable."; return false; }
+            if (!Networking.NativeChoreContext.IsReady) { reason = "The native build orders cannot be read."; return false; }
             try
             {
                 if (!placeHook.IsInstalled)
@@ -130,58 +129,70 @@ namespace APIShared.Buildings.Variants
             return true;
         }
 
-        /// <summary>Ends the local placement mode if it belongs to this variant. Clicks already made still count.</summary>
+        /// <summary>Ends the local placement mode if it belongs to this variant. Build orders the game has already accepted
+        /// keep their variant until they are carried out.</summary>
         public static void ClearLocalPlacement(BuildingVariant variant) => Interlocked.CompareExchange(ref localPlacement, null, variant);
 
+        // Runs the click handler inside the engine monitor, which it takes itself as well, so the build orders it queues
+        // can be told apart from all others.
         private static void OnPlaceMapperItem(int item, int x, int y, int size, int player, bool inGameNotEditor, bool constructingOnly, int mouseState)
         {
             BuildingVariant variant = Volatile.Read(ref localPlacement);
-            if (variant != null && !constructingOnly)
+            if (variant == null || constructingOnly || engineMonitor == null || !Networking.NativeChoreContext.TryGetManager(out long manager))
+            {
+                placeHook.Original(item, x, y, size, player, inGameNotEditor, constructingOnly, mouseState);
+                return;
+            }
+            lock (engineMonitor)
+            {
+                var click = new BuildingVariantClicks.Click(variant, player, x, y, 0, Environment.TickCount);
+                int before = BuildingVariantChoreQueue.ReadCounter(manager, Marshal.ReadInt32);
+                BuildingVariantClicks.Click? outer = clicking;
+                clicking = click;
+                Interlocked.Increment(ref clickDepth);
+                try { placeHook.Original(item, x, y, size, player, inGameNotEditor, constructingOnly, mouseState); }
+                finally { clicking = outer; Interlocked.Decrement(ref clickDepth); }
+                int after = BuildingVariantChoreQueue.ReadCounter(manager, Marshal.ReadInt32);
+                int command = BuildingVariantChoreQueue.FindQueuedBuild(manager, player, before, after, Marshal.ReadInt32, Marshal.ReadByte);
+                if (command == 0) return;   // refused, or already built inside the handler
                 lock (Gate)
                 {
-                    DropOldClicks();
-                    if (pendingClicks.Count == MaximumPendingClicks) pendingClicks.RemoveAt(0);
-                    pendingClicks.Add(new Click { Variant = variant, Player = player, X = x, Y = y, Time = Environment.TickCount });
+                    pendingClicks.Add(new BuildingVariantClicks.Click(variant, player, x, y, command, click.Time), click.Time);
                     Volatile.Write(ref pendingClickCount, pendingClicks.Count);
                 }
-            placeHook.Original(item, x, y, size, player, inGameNotEditor, constructingOnly, mouseState);
-        }
-
-        // Caller holds Gate. A click the game rejected never reaches the native build.
-        private static void DropOldClicks()
-        {
-            int now = Environment.TickCount;
-            pendingClicks.RemoveAll(click => unchecked(now - click.Time) > ClickLifetimeMilliseconds);
-            Volatile.Write(ref pendingClickCount, pendingClicks.Count);
+            }
         }
 
         private sealed class PlacementObserver : IWorldMutationObserver
         {
             public IWorldMutationInvocation TryBegin(WorldMutationContext context)
             {
+                BuildingVariantClicks.Click? inside = clicking;
+                if (inside.HasValue)
+                {
+                    BuildingVariantClicks.Click click = inside.Value;
+                    if (click.Player != context.PlayerId || !BuildingVariantPlanMatch.Covers(context.X, context.Y, context.Size, click.X, click.Y)) return null;
+                    clicking = null;
+                    return new PlacementInvocation(click);
+                }
+                if (!Networking.NativeChoreContext.TryCaptureRaw(BuildingVariantChoreQueue.BuildOpcode, out Networking.NativeChoreExecution order) ||
+                    order.Sender != context.PlayerId) return null;
                 lock (Gate)
                 {
-                    DropOldClicks();
-                    for (int i = 0; i < pendingClicks.Count; i++)
-                    {
-                        Click click = pendingClicks[i];
-                        if (click.Player != context.PlayerId ||
-                            !BuildingVariantPlanMatch.Covers(context.X, context.Y, context.Size, click.X, click.Y)) continue;
-                        pendingClicks.RemoveAt(i);
-                        Volatile.Write(ref pendingClickCount, pendingClicks.Count);
-                        return new PlacementInvocation(click);
-                    }
+                    bool taken = pendingClicks.TryTake(order.CommandId, context.PlayerId, context.X, context.Y, context.Size, Environment.TickCount,
+                        out BuildingVariantClicks.Click click);
+                    Volatile.Write(ref pendingClickCount, pendingClicks.Count);
+                    return taken ? new PlacementInvocation(click) : null;
                 }
-                return null;
             }
             public void OnBatchCompleted(WorldMutationBatchCompletion completion) { }
         }
 
         private sealed class PlacementInvocation : IWorldMutationInvocation
         {
-            private readonly Click click;
+            private readonly BuildingVariantClicks.Click click;
             private readonly Collector collector = new Collector();
-            internal PlacementInvocation(Click click) { this.click = click; }
+            internal PlacementInvocation(BuildingVariantClicks.Click click) { this.click = click; }
             public void Complete(WorldMutationCompletion completion)
             {
                 collector.Close();
@@ -195,11 +206,12 @@ namespace APIShared.Buildings.Variants
                 if (!completion.OriginalReturned || !found.HasValue) return;
                 int id = found.Value.Id;
                 uint globalId = found.Value.Building.GlobalId;
-                if (!GameModeHelper.IsRealMultiplayer()) Mark(click.Variant, id, globalId, BuildingVariantOrigin.Player);
+                BuildingVariant variant = click.Variant;
+                if (!GameModeHelper.IsRealMultiplayer()) Mark(variant, id, globalId, BuildingVariantOrigin.Player);
                 else UnityMainThreadDispatch.TryEnqueue(() =>
                 {
-                    Networking.NetworkSendResult sent = RequestMark(click.Variant, id, globalId);
-                    if (!sent.Submitted) Report(click.Variant + " request was not sent: " + sent, null);
+                    Networking.NetworkSendResult sent = RequestMark(variant, id, globalId);
+                    if (!sent.Submitted) Report(variant + " request was not sent: " + sent, null);
                 });
             }
         }

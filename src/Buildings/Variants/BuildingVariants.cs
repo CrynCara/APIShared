@@ -23,28 +23,23 @@ namespace APIShared.Buildings.Variants
     {
         private const string SaveIdentifier = "APIShared.BuildingVariants";
         private const string MarksEntry = "marks", PlansEntry = "plans";
-        private const int MaximumResyncBytes = 8 * 1024 * 1024;
+        // The repair record: the length of the marks entry, then both entries at their largest.
+        internal const int MaximumResyncBytes = sizeof(int) + BuildingVariantLedger.WorstCaseMarkBytes + BuildingVariantLedger.WorstCasePlanBytes;
         private static readonly object Gate = new object();
         private static readonly HashSet<string> reported = new HashSet<string>(StringComparer.Ordinal);
         private static BuildingVariantLedger ledger = new BuildingVariantLedger(ReadLive);
         private static BuildingVariantView view = BuildingVariantView.Empty;
-        private static ObserverRegistration[] observers = Array.Empty<ObserverRegistration>();
+        private static readonly BuildingVariantNotifier notifier = new BuildingVariantNotifier(Report);
         private static StableAuthenticatedChoreChannel<BuildingVariantPacket> channel;
         private static object engineMonitor;
         private static bool initialized;
-        private static int variantCount, markCount, restoredByRepair;
+        private static int variantCount, markCount, restoredByRepair, repairCovered;
         private static string initializationFailure = "APIShared has not initialized the building variants yet.";
 
         // A loaded record waits here for its native world; a map's record joins the started mission instead of replacing it.
         private static BuildingVariantLedger.Record pendingRecord;
         private static bool pendingFromMap;
         private static VersionedSaveLoadSource pendingSource;
-
-        private sealed class ObserverRegistration
-        {
-            internal string Owner, Id;
-            internal Action<BuildingVariantChange> Callback;
-        }
 
         // ================================================================ registration
 
@@ -79,24 +74,17 @@ namespace APIShared.Buildings.Variants
 
         /// <summary>Observes changes of all variants' marks.</summary>
         /// <remarks>Callbacks run synchronously on the thread that changed the mark: the simulation during play, the loading
-        /// thread around a load. Order is ordinal by owner GUID and ID. Exceptions are isolated. There is no replay;
-        /// read <see cref="Current"/> for the present state.</remarks>
+        /// thread around a load. Order is ordinal by owner GUID and ID. Each change reaches every observer before any change
+        /// which a callback causes, such as a value set or an unmark from the simulation; that change follows next. No lock
+        /// of the registry is held during a callback. Exceptions are isolated. There is no replay; read
+        /// <see cref="Current"/> for the present state.</remarks>
         public static bool TryRegisterObserver(string ownerGuid, string registrationId, Action<BuildingVariantChange> callback, out string reason)
         {
             if (!CanRegister(out reason)) return false;
             if (callback == null || !new BuildingVariantKey(ownerGuid, registrationId).IsValid)
             { reason = "An owner GUID, an ID and a callback are required."; return false; }
-            lock (Gate)
-            {
-                foreach (ObserverRegistration existing in observers)
-                    if (existing.Owner == ownerGuid && existing.Id == registrationId)
-                    { reason = "Duplicate building variant observer: " + ownerGuid + "/" + registrationId; return false; }
-                var next = new ObserverRegistration[observers.Length + 1];
-                Array.Copy(observers, next, observers.Length);
-                next[observers.Length] = new ObserverRegistration { Owner = ownerGuid, Id = registrationId, Callback = callback };
-                Array.Sort(next, (a, b) => new BuildingVariantKey(a.Owner, a.Id).CompareTo(new BuildingVariantKey(b.Owner, b.Id)));
-                Volatile.Write(ref observers, next);
-            }
+            if (!notifier.TryAdd(new BuildingVariantNotifier.Observer(ownerGuid, registrationId, callback)))
+            { reason = "Duplicate building variant observer: " + ownerGuid + "/" + registrationId; return false; }
             reason = "";
             return true;
         }
@@ -171,16 +159,12 @@ namespace APIShared.Buildings.Variants
         // The engine runs every simulation step inside this monitor; a thread without it is not the simulation.
         private static bool IsSimulation() => engineMonitor != null && Monitor.IsEntered(engineMonitor);
 
+        // The variant's predicates run outside Gate; the ledger checks the building and its claim again before committing.
         private static BuildingVariantMarkResult Mark(BuildingVariant variant, int id, uint globalId, BuildingVariantOrigin origin)
         {
-            BuildingVariantMarkResult result;
-            BuildingVariantMark? ended;
-            lock (Gate)
-            {
-                result = ledger.TryMark(variant, id, globalId, origin, out ended);
-                if (ended.HasValue || result.Status == BuildingVariantMarkStatus.Marked) Publish();
-            }
-            NotifyEnded(ended);
+            var ended = new List<BuildingVariantMark>(0);
+            BuildingVariantMarkResult result = BuildingVariantMarking.Mark(Gate, () => ledger, Publish, variant, id, globalId, origin, ended);
+            foreach (BuildingVariantMark mark in ended) NotifyEnded(mark);
             if (result.Status == BuildingVariantMarkStatus.Marked)
                 Notify(new BuildingVariantChange(BuildingVariantChangeKind.Marked, new BuildingVariantMark(variant, id, globalId, 0), origin));
             else if (result.Status == BuildingVariantMarkStatus.Conflict)
@@ -201,14 +185,7 @@ namespace APIShared.Buildings.Variants
             if (ended.HasValue) Notify(new BuildingVariantChange(BuildingVariantChangeKind.Ended, ended.Value));
         }
 
-        private static void Notify(BuildingVariantChange change)
-        {
-            foreach (ObserverRegistration observer in Volatile.Read(ref observers))
-            {
-                try { observer.Callback(change); }
-                catch (Exception error) { Report("observer " + observer.Owner + "/" + observer.Id + " failed", error); }
-            }
-        }
+        private static void Notify(BuildingVariantChange change) => notifier.Notify(change);
 
         private static void NotifyReplaced()
         {
@@ -233,6 +210,12 @@ namespace APIShared.Buildings.Variants
             return channel.Send(packet);
         }
 
+        /// <summary>Whether a multiplayer resynchronization also repairs the marks. Known after the first registered variant.</summary>
+        /// <remarks>False when the shared repair capacity was already taken by other mods. Marks then stay as each peer has
+        /// them after a resynchronization, which can leave peers with different marks until the mission ends; a consumer whose
+        /// gameplay depends on equal marks should then keep its variants inactive in multiplayer.</remarks>
+        public static bool IsRepairCovered => Volatile.Read(ref repairCovered) != 0;
+
         // Registered with the first variant, so processes without variants keep their channel set.
         private static bool EnsureChannel(out string reason)
         {
@@ -242,10 +225,14 @@ namespace APIShared.Buildings.Variants
             {
                 if (!Multiplayer.MultiplayerResyncData.TryRegister<BuildingVariantLedger>(APISharedPlugin.PluginGuid, "building-variants", 1,
                     MaximumResyncBytes, CaptureRepair, PrepareRepair, CommitRepair, out string repairReason))
-                    Report("multiplayer repair is not covered: " + repairReason, null);
+                    Report("marks are not part of the multiplayer repair (IsRepairCovered is false): " + repairReason, null);
                 else if (!Multiplayer.MultiplayerResyncEvents.TryRegister(APISharedPlugin.PluginGuid, "building-variants",
                     () => { }, NotifyRepaired, out repairReason))
+                {
+                    Volatile.Write(ref repairCovered, 1);
                     Report("multiplayer repair notification is not covered: " + repairReason, null);
+                }
+                else Volatile.Write(ref repairCovered, 1);
                 channel = ApiShared.ForMod(APISharedPlugin.PluginGuid).Network.RegisterStableAuthenticatedChore<BuildingVariantPacket>(
                     "building-variants/mark", 1, Execute, new AuthenticatedChoreChannelOptions<BuildingVariantPacket>
                     { MaximumPayloadBytes = 1024, ValidatePayload = packet => packet.IsValid });

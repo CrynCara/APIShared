@@ -48,18 +48,32 @@ When a registration is refused, leave the building Vanilla.
       Selects = context => BuildingVariants.IsMarked(garrison, context.BuildingId, context.GlobalId)
 
 - **Changes.** Observers receive Marked, Restored, ValueChanged, Ended and Cleared. A load sends
-  Cleared, then Restored for each mark.
+  Cleared, then Restored for each mark. Each change reaches every observer before any change which
+  an observer causes from its callback: if the first observer sets the saved value on Marked, a later
+  observer receives Marked and then ValueChanged, never the other way round.
+- **Predicates and callbacks.** `IsEnabled`, `Accepts`, observers and planners run without any lock
+  of the registry, so they may use the mod's own locks. Before a mark is committed, the registry
+  checks again that the same building lives on the ID and that no other mark has claimed it.
 
 ## Player placement
 
 `TrySetLocalPlacement(variant)` starts a placement mode for the local player, `ClearLocalPlacement`
 ends it. The mod's control starts the ordinary Vanilla placement of the native building next to it.
-Each placement click is bound to the variant, its tile and the player. When the native build whose
-final arguments cover that tile runs and creates one building of the variant's type for this player,
-that building is marked: in the same simulation step in single player and in the map editor, through
-`RequestMark` in real multiplayer. A rejected placement marks nothing. In the editor the building
-belongs to the editor's active player, and the [map file](#saving) keeps its mark. Ending the mode right after a click does not lose
-the click. Cost, availability and placement rules stay with Vanilla and the existing brokers.
+
+A click counts only when the game accepts it. The click handler runs inside the engine monitor, and
+the registry binds the click to the one build order (Chore 28) which the handler queued for this
+player, by its native command ID. A click the game refuses, for example for missing goods, queues no
+order and leaves nothing behind, so a later ordinary build on the same tile stays ordinary. When the
+bound order executes and its build covers the clicked tile and creates one building of the variant's
+type for this player, that building is marked: in the same simulation step in single player, through
+`RequestMark` in real multiplayer. An accepted order keeps its variant when the mode ends before the
+order runs. In the map editor the handler builds at once; the building belongs to the editor's active
+player, and the [map file](#saving) keeps its mark. Cost, availability and placement rules stay with
+Vanilla and the existing brokers.
+
+The placement helper covers commands that create one building of the variant's type. A stockpile
+placement creates four goods yards and therefore stays unmarked; a mod can mark one of them from its
+own simulation code.
 
 In multiplayer the mark arrives some ticks after the building. A variant that must not behave like
 its template meanwhile needs its own rule for that interval.
@@ -70,16 +84,29 @@ A planner assigns variants to the steps of the imported castle plans:
 
     BuildingVariants.TryRegisterPlanner(MyGuid, "castles", plan =>
     {
+        if (!featureAgreedByAllPeers || !MyCastles.Contains(plan.Fingerprint)) return;
         for (int step = 1; step <= plan.StepCount; step++)
             if (plan.GetMapper(step) == MyPlanNumber)
                 plan.TryAssign(step, bazaar, eMappers.MAPPER_INN, out _);
     }, out reason);
 
-It runs before every native mission start for each plan of each AI player. How the mod recognizes its
-steps is its own business: an unused mapper number in its castle file, or a step index of a castle it
-ships. If the plan holds a number the game does not build, the game works with the assigned native
-mapper instead. No mapper number is reserved per variant, and no mod needs to patch the native
-mapper, size or cost tables.
+It runs before every native mission start for each plan of each AI player, the plans of every
+installed castle set included. If the plan holds a number the game does not build, the game works
+with the assigned native mapper instead. No mapper number is reserved per variant, and no mod needs to
+patch the native mapper, size or cost tables.
+
+- **Own plans.** Another mod may use the same placeholder number in its castles. `plan.Fingerprint`
+  is the SHA-256 of the plan exactly as the game imported it, before any assignment: equal on every
+  peer and in every session for the same castle file, different for castles that differ in any step,
+  tile or pause. A mod lists the fingerprints of its own castle files and assigns only to those. To
+  read them, let the planner log `Fingerprint` for a plan that contains its placeholder but is not
+  listed, start a skirmish with the castle as an AI, and copy the value; renew it when the castle
+  file changes. The [example](../examples/ThirdPartyMod/BuildingVariantExample.cs) does this.
+- **Switching the feature off.** `IsEnabled` only stops new marks. A planner keeps translating its
+  placeholder into an ordinary building unless it applies the same agreement or feature switch
+  itself, as in the example above.
+- **Failures.** A planner that throws loses its assignments to that plan; those of other planners
+  are kept.
 
 After a native build step with assignments, each assignment looks for exactly one building which this
 step created, of the variant's type, of this player, at the assignment's `BuildingVariantPlanAnchor`:
@@ -100,8 +127,9 @@ assignment unmarked; other assignments of the step are unaffected. A step the AI
 loss marks again, also when only one of its buildings is rebuilt. The resolved assignments and their
 anchors are saved with the game.
 
-Buildings the AI places outside its castle plan, such as farms, are not covered; a mod can mark those
-from its own simulation code.
+Buildings the AI places outside its castle plan, such as farms, are not covered, and neither is the
+initial keep, which the start builds outside any observed build step. A mod can mark those from its
+own simulation code.
 
 ## Saving
 
@@ -128,14 +156,20 @@ then, ascending by building ID, the building's ID, GlobalId, native type, value 
 Register the same variants and planners on all peers, normally guarded by a
 [simulation agreement](API_CATALOG.md#multiplayer-simulation-agreement) through `IsEnabled`. Marks change in simulation order, which
 is identical everywhere. Records are compared before a multiplayer save loads, and the marks take
-part in [host-authoritative repair](THIRD_PARTY_GUIDE.md#host-authoritative-mod-data-during-repair).
-There is no per-tick divergence check.
+part in [host-authoritative repair](THIRD_PARTY_GUIDE.md#host-authoritative-mod-data-during-repair)
+with a declared bound of 1,843,220 bytes, the largest record including its framing.
+`BuildingVariants.IsRepairCovered` is false when the shared repair capacity was already taken by
+other mods; marks then stay as each peer has them after a repair, so a mod whose gameplay depends on
+equal marks should keep its variants inactive in multiplayer in that case. There is no per-tick
+divergence check.
 
 ## Limits
 
 - At most 8192 marked buildings with 1024 different variants, building IDs up to 65535.
 - Anchor offsets range from -64 to 64 tiles.
 - Wall, moat and pitch steps of a castle plan place no building and cannot be assigned.
+- The placement helper leaves stockpiles unmarked (four goods yards per command); castle plans and the
+  initial keep are described above.
 - Not yet tested with two players; see [TODOMPTests](../TODOMPTests.md).
 
 ## Implementation
@@ -148,7 +182,9 @@ the Extender's building spawn event at the first registration; the removal and b
 [world mutations](WORLD_MUTATIONS.md) are enabled only while marks or pending clicks exist; the owner
 of the AIV build-step hook asks for each step whether it has assignments, which costs one read in a
 mission without any. The one managed hook, on `EngineInterface.PlaceMapperItem`, is installed by the first
-placement mode.
+placement mode. While a mode is active it reads the native command counter before and after the click
+handler and, if it moved, scans the 500 Chore slots once for the new build order; the executing
+order is read from the [native Chore context](../UpdateToNewDLL.md#building-variant-placement-orders).
 
 Castle plans need no native hook. Between `BeforeNativeStart` and `AfterNativeStart` the registry
 writes the native mapper into the assigned steps of the imported plan data, which the game decodes

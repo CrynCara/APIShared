@@ -733,6 +733,7 @@ APIShared.Buildings.Variants.BuildingVariantPlan | public int GetMapper(int step
 APIShared.Buildings.Variants.BuildingVariantPlan | public int LayoutIndex { get; }
 APIShared.Buildings.Variants.BuildingVariantPlan | public int PlayerId { get; }
 APIShared.Buildings.Variants.BuildingVariantPlan | public int StepCount { get; }
+APIShared.Buildings.Variants.BuildingVariantPlan | public string Fingerprint { get; }
 APIShared.Buildings.Variants.BuildingVariantPlanAnchor | public struct APIShared.Buildings.Variants.BuildingVariantPlanAnchor : System.IComparable<APIShared.Buildings.Variants.BuildingVariantPlanAnchor>, System.IEquatable<APIShared.Buildings.Variants.BuildingVariantPlanAnchor>
 APIShared.Buildings.Variants.BuildingVariantPlanAnchor | public bool Equals(APIShared.Buildings.Variants.BuildingVariantPlanAnchor other)
 APIShared.Buildings.Variants.BuildingVariantPlanAnchor | public bool IsAnywhere { get; }
@@ -762,6 +763,7 @@ APIShared.Buildings.Variants.BuildingVariants | public static APIShared.Building
 APIShared.Buildings.Variants.BuildingVariants | public static APIShared.Buildings.Variants.BuildingVariantView Current { get; }
 APIShared.Buildings.Variants.BuildingVariants | public static APIShared.Networking.NetworkSendResult RequestMark(APIShared.Buildings.Variants.BuildingVariant variant, int buildingId, uint globalId)
 APIShared.Buildings.Variants.BuildingVariants | public static bool IsMarked(APIShared.Buildings.Variants.BuildingVariant variant, int buildingId, uint globalId)
+APIShared.Buildings.Variants.BuildingVariants | public static bool IsRepairCovered { get; }
 APIShared.Buildings.Variants.BuildingVariants | public static bool TryFind(string ownerGuid, string variantId, out APIShared.Buildings.Variants.BuildingVariant variant)
 APIShared.Buildings.Variants.BuildingVariants | public static bool TryRegister(APIShared.Buildings.Variants.BuildingVariantRegistration registration, out APIShared.Buildings.Variants.BuildingVariant variant, out string reason)
 APIShared.Buildings.Variants.BuildingVariants | public static bool TryRegisterObserver(string ownerGuid, string registrationId, System.Action<APIShared.Buildings.Variants.BuildingVariantChange> callback, out string reason)
