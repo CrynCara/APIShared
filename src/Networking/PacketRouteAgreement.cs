@@ -20,17 +20,18 @@ namespace APIShared.Networking
         private const string RegistrationId = "network-packet-routes";
         private const string RoundKey = "apishared_route_round";
         private const string ReportKey = "apishared_route_report";
+        private const string RequiredReportKey = "apishared_route_required";
         private static ManualLogSource log;
-        private static Func<string[]> captureStableKeys;
+        private static Func<PacketRouteKeys> captureStableKeys;
         private static FieldInfo dynamicTable;
         private static FieldInfo dynamicTableLock;
         private static string bindingFailure;
         private static Callback<LobbyDataUpdate_t> dataUpdates;
         private static Callback<LobbyChatUpdate_t> memberUpdates;
         private static Platform_Multiplayer.MPLobby lobbyInstance;
-        private static string roundScope, hostRound, publishedReport, lastError;
+        private static string roundScope, hostRound, publishedReport, publishedRequiredReport, lastError;
 
-        internal static void Initialize(ManualLogSource logger, Func<string[]> stableKeys)
+        internal static void Initialize(ManualLogSource logger, Func<PacketRouteKeys> stableKeys)
         {
             if (!UnityMainThreadDispatch.IsMainThread)
                 throw new InvalidOperationException("Packet route agreement requires the initialized Unity thread.");
@@ -138,9 +139,11 @@ namespace APIShared.Networking
             {
                 if (peer == self) continue;
                 string name = null;
-                string advertisement = SteamMatchmaking.GetLobbyMemberData(lobby.id, new CSteamID(peer), ReportKey);
-                switch (PacketRouteAgreementPolicy.Compare(epoch, snapshot.StableDigest, snapshot.LegacyDigest,
-                    advertisement, out PacketRouteBackend backend))
+                var member = new CSteamID(peer);
+                string advertisement = SteamMatchmaking.GetLobbyMemberData(lobby.id, member, ReportKey);
+                string requiredAdvertisement = SteamMatchmaking.GetLobbyMemberData(lobby.id, member, RequiredReportKey);
+                switch (PacketRouteAgreementPolicy.ComparePeer(epoch, snapshot.StableDigest, snapshot.LegacyDigest,
+                    snapshot.RequiredStableDigest, advertisement, requiredAdvertisement, out PacketRouteBackend backend))
                 {
                     case PacketRouteComparison.Waiting:
                         waiting = waiting ?? "Waiting for the packet route report from " + GetPlayerName(peer) + ".";
@@ -158,7 +161,7 @@ namespace APIShared.Networking
                 if (name == null) continue;
                 var detail = name + " lobby=" + lobby.id.m_SteamID.ToString(CultureInfo.InvariantCulture) +
                     " peer=" + peer.ToString(CultureInfo.InvariantCulture) + " local=" + publishedReport +
-                    " remote=" + advertisement;
+                    " remote=" + advertisement + " localRequired=" + publishedRequiredReport + " remoteRequired=" + requiredAdvertisement;
                 ReportWhenChanged(detail, snapshot.Lines);
                 return LobbyLaunchGuardResult.Rejected(name);
             }
@@ -221,6 +224,14 @@ namespace APIShared.Networking
 
             snapshot = Capture();
             string report = PacketRouteAgreementPolicy.CreateReport(epoch, snapshot.StableDigest, snapshot.LegacyDigest, snapshot.Backend);
+            // Older peers can still compare the original full report. Current peers use the
+            // correlated required-route report when the full registered route sets differ.
+            string requiredReport = PacketRouteAgreementPolicy.CreateRequiredReport(epoch, snapshot.StableDigest, snapshot.RequiredStableDigest);
+            if (refreshLocalReport || requiredReport != publishedRequiredReport)
+            {
+                SteamMatchmaking.SetLobbyMemberData(lobby.id, RequiredReportKey, requiredReport);
+                publishedRequiredReport = requiredReport;
+            }
             if (refreshLocalReport || report != publishedReport)
             {
                 SteamMatchmaking.SetLobbyMemberData(lobby.id, ReportKey, report);
@@ -233,7 +244,7 @@ namespace APIShared.Networking
         {
             lobbyInstance = lobby;
             roundScope = scope;
-            hostRound = publishedReport = lastError = null;
+            hostRound = publishedReport = publishedRequiredReport = lastError = null;
         }
 
         private static RouteSnapshot Capture()
@@ -247,8 +258,7 @@ namespace APIShared.Networking
 
             var legacy = entries.Select(entry => entry.Value.ToString(CultureInfo.InvariantCulture) + "=" +
                 entry.Key.Assembly.GetName().Name + "|" + entry.Key.FullName).ToArray();
-            string[] stable = captureStableKeys();
-            return new RouteSnapshot(stable, legacy, StablePacketRuntime.AgreementBackend);
+            return new RouteSnapshot(captureStableKeys(), legacy, StablePacketRuntime.AgreementBackend);
         }
 
         private static bool ReportWhenChanged(string detail, string[] lines)
@@ -264,21 +274,31 @@ namespace APIShared.Networking
 
         private readonly struct RouteSnapshot
         {
-            internal readonly string StableDigest, LegacyDigest;
+            internal readonly string StableDigest, LegacyDigest, RequiredStableDigest;
             internal readonly PacketRouteBackend Backend;
-            private readonly string[] stable, legacy;
+            private readonly string[] stable, requiredStable, legacy;
 
-            internal RouteSnapshot(string[] stable, string[] legacy, PacketRouteBackend backend)
+            internal RouteSnapshot(PacketRouteKeys stable, string[] legacy, PacketRouteBackend backend)
             {
-                this.stable = stable;
+                this.stable = stable.All;
+                requiredStable = stable.Required;
                 this.legacy = legacy;
-                StableDigest = PacketRouteAgreementPolicy.Digest(stable);
+                StableDigest = PacketRouteAgreementPolicy.Digest(stable.All);
+                RequiredStableDigest = PacketRouteAgreementPolicy.Digest(stable.Required);
                 LegacyDigest = PacketRouteAgreementPolicy.Digest(legacy);
                 Backend = backend;
             }
 
-            internal string[] Lines => legacy.OrderBy(line => line, StringComparer.Ordinal)
-                .Concat(stable.OrderBy(line => line, StringComparer.Ordinal).Select(DescribeRoute)).ToArray();
+            internal string[] Lines
+            {
+                get
+                {
+                    string[] required = requiredStable;
+                    return legacy.OrderBy(line => line, StringComparer.Ordinal)
+                        .Concat(stable.Select(line => DescribeRoute(line) +
+                            (Array.BinarySearch(required, line, StringComparer.Ordinal) < 0 ? " optional" : ""))).ToArray();
+                }
+            }
 
             private static string DescribeRoute(string identity)
             {
@@ -318,6 +338,9 @@ namespace APIShared.Networking
         internal static string CreateReport(string epoch, string stable, string legacy, PacketRouteBackend backend) =>
             "2:" + epoch + ":" + stable + ":" + legacy + ":" + (char)('0' + (int)backend);
 
+        internal static string CreateRequiredReport(string epoch, string stable, string requiredStable) =>
+            epoch + ":" + stable + ":" + requiredStable;
+
         internal static bool TryReadChallenge(string scope, string wire, out string epoch)
         {
             epoch = null;
@@ -338,9 +361,26 @@ namespace APIShared.Networking
                 return PacketRouteComparison.Waiting;
             backend = (PacketRouteBackend)(report[165] - '0');
             if (backend != PacketRouteBackend.Ready) return PacketRouteComparison.BackendUnavailable;
-            if (string.CompareOrdinal(report, 35, stable, 0, 64) != 0) return PacketRouteComparison.StableMismatch;
-            return string.CompareOrdinal(report, 100, legacy, 0, 64) == 0
-                ? PacketRouteComparison.Match : PacketRouteComparison.LegacyMismatch;
+            if (string.CompareOrdinal(report, 100, legacy, 0, 64) != 0) return PacketRouteComparison.LegacyMismatch;
+            return string.CompareOrdinal(report, 35, stable, 0, 64) == 0
+                ? PacketRouteComparison.Match : PacketRouteComparison.StableMismatch;
+        }
+
+        internal static PacketRouteComparison ComparePeer(string epoch, string stable, string legacy, string requiredStable,
+            string report, string requiredReport, out PacketRouteBackend backend)
+        {
+            var result = Compare(epoch, stable, legacy, report, out backend);
+            if (result != PacketRouteComparison.StableMismatch) return result;
+            // Member data keys can arrive separately. A prior round or another full
+            // inventory cannot show that this peer's mandatory routes are compatible.
+            if (requiredReport == null || requiredReport.Length != 162 ||
+                requiredReport[32] != ':' || requiredReport[97] != ':' ||
+                !requiredReport.StartsWith(epoch, StringComparison.Ordinal) ||
+                string.CompareOrdinal(requiredReport, 33, report, 35, 64) != 0 ||
+                !IsHex(requiredReport, 98, 64))
+                return PacketRouteComparison.Waiting;
+            return string.CompareOrdinal(requiredReport, 98, requiredStable, 0, 64) == 0
+                ? PacketRouteComparison.Match : PacketRouteComparison.StableMismatch;
         }
 
         private static bool IsHex(string value, int offset, int length)

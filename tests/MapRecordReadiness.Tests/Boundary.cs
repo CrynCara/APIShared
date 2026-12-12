@@ -219,6 +219,12 @@ namespace APIShared.Lobby
             if (broadcast) Boundary.Broadcast.Add(text);
             if (showLocal) Boundary.LocalChat.Add(text);
         }
+        internal static void ReportPreparationWarning(BepInEx.Logging.ManualLogSource fallback, string text, string detail,
+            ulong lobbyId, bool broadcast)
+        {
+            Boundary.Logs.Add(detail + ": " + text);
+            if (broadcast) Boundary.Broadcast.Add(text);
+        }
     }
     internal static class LobbyLaunchGuards
     {internal static LobbyLaunchGuardDecision EvaluatePreparedMultiplayerLoad(int humans)=>default;}

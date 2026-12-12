@@ -12,6 +12,8 @@
     <Compile Include="../../src/Units/Identity/UnitIdentityRegistry.cs" Link="Production/UnitIdentityRegistry.cs" />
     <Compile Include="../../src/Units/Identity/UnitIdentityPublication.cs" Link="Production/UnitIdentityPublication.cs" />
     <Compile Include="../../src/Units/Identity/UnitIdentityLifetime.cs" Link="Production/UnitIdentityLifetime.cs" />
+    <Compile Include="../../src/Units/AiMilitary/AiMilitarySaveComparison.cs" Link="Production/AiMilitarySaveComparison.cs" />
+    <Compile Include="../../src/Units/AiMilitary/Quota/AiQuotaSnapshot.cs" Link="Production/AiQuotaSnapshot.cs" />
     <ProjectReference Include="../../Content/APIShared.Content.csproj" />
     <ProjectReference Include="../../tools/AssemblyMetadata/AssemblyMetadata.csproj" />
     <PackageReference Include="Mono.Cecil" />

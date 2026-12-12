@@ -425,8 +425,10 @@ Register through `ApiShared.ForMod(ownerGuid).Network`. For new multiplayer
 protocols use APIShared 0.79.4 or later and choose `RegisterStableMessage<T>`,
 `RegisterStableChore<T>` or
 `RegisterStableAuthenticatedChore<T>`. These channels address a route by the
-owner GUID, registration name, transport and protocol version. Every peer must
-register the same routes. Registration order can vary across peers.
+owner GUID, registration name, transport and protocol version. Stable Chores and
+required messages must match across peers. Stable Steam messages with functionality
+that can safely be absent can opt out using `MessageChannelOptions<T>.RequiresPeerAgreement`.
+Registration order can vary across peers.
 See the [selection and migration guide](THIRD_PARTY_GUIDE.md#stable-network-channels).
 
 Existing `RegisterChore<T>` and `RegisterMessage<T>` channels (0.7.0 or later)
@@ -457,9 +459,9 @@ See the [networking guide](THIRD_PARTY_GUIDE.md#multiplayer-actions-and-messages
 
 `APIShared.Multiplayer.SimulationAgreement` (0.58.2) agrees on whether all peers can
 use each registered simulation feature before the native map load. Required features
-block unequal readiness. Optional features use the Vanilla path for the whole match
-unless every peer is ready. Its runtime fault report can attach stable owner, feature
-and cause identifiers so peer logs can be matched to the originating report.
+block unequal readiness or missing registrations. Optional features use the Vanilla
+path unless every peer registers them and is ready. Its runtime fault report can
+attach stable owner, feature and cause identifiers to correlate peer logs.
 See the [registration contract](THIRD_PARTY_GUIDE.md#agreeing-on-simulation-features).
 
 `MultiplayerResyncEvents` (0.62.0) exposes common repair start/completion boundaries.

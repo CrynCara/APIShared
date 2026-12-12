@@ -1,6 +1,5 @@
 using System;
 using System.Collections.Generic;
-using System.Threading;
 using BepInEx.Logging;
 using R3;
 using SHCDESE.API;
@@ -21,12 +20,12 @@ namespace APIShared.Units.AiMilitary
     {
         private void ObserveMove(int tribe, int x, int y, short patrol, bool fresh, int moveType, long result)
         {
-            if (Volatile.Read(ref observing) != 0 && TryGroup(tribe, out var group))
+            if (AiMilitaryNativeObservers.IsMilitaryObservationActive && TryGroup(tribe, out var group))
                 orders.ObserveMove(generation, group, x, y, patrol, fresh, moveType, result);
         }
         private void ObserveTarget(int tribe, int command, int arg1, int arg2, int arg3, long result)
         {
-            if (Volatile.Read(ref observing) == 0 || !TryGroup(tribe, out var group)) return;
+            if (!AiMilitaryNativeObservers.IsMilitaryObservationActive || !TryGroup(tribe, out var group)) return;
             if (command == 4 && arg1 > 0 && UnitAccess.TryGetById(arg1, out GameUnit* target, out _) &&
                 target->r_GlobalId == unchecked((uint)arg2) && UnitAccess.IsReallyAlive(target))
                 orders.ObserveAccepted(generation, group, new AiCurrentOrder(AiOrderKind.AttackUnit,
@@ -46,7 +45,7 @@ namespace APIShared.Units.AiMilitary
         }
         private void ObserveStrategic(int tribe, int action, long result)
         {
-            if (Volatile.Read(ref observing) != 0 && TryGroup(tribe, out var group))
+            if (AiMilitaryNativeObservers.IsMilitaryObservationActive && TryGroup(tribe, out var group))
                 orders.ObserveStrategic(generation, group, action, result);
         }
         private bool TryGroup(int id, out AiNativeGroup group)
@@ -57,7 +56,7 @@ namespace APIShared.Units.AiMilitary
         }
         private void InvalidateIndividualMove(int id)
         {
-            if (Volatile.Read(ref observing) != 0 && UnitAccess.TryGetById(id, out GameUnit* unit, out _) &&
+            if (AiMilitaryNativeObservers.IsMilitaryObservationActive && UnitAccess.TryGetById(id, out GameUnit* unit, out _) &&
                 TryGroup(unit->r_TribeId, out var group)) orders.Invalidate(group);
         }
     }

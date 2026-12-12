@@ -137,6 +137,19 @@ namespace APIShared.Lobby
             AnnouncePreparation(text, lobbyId, broadcast, showLocal, LobbyLaunchAnnouncementKind.Blocked);
         }
 
+        internal static void ReportPreparationWarning(ManualLogSource fallback, string text, string detail, ulong lobbyId,
+            bool broadcast)
+        {
+            try
+            {
+                NativeApiLog.Warning(log ?? fallback, PreparationLogLine("LOBBY_LAUNCH_WARNING", lobbyId, text) + "; " + detail);
+                if (broadcast && IsAvailable)
+                    SendExplicit(lobbyId, LobbyLaunchChat.Format(UiText.Get("LobbyLaunch.RecordWarning"), new[] { text }),
+                        DateTime.UtcNow, hostOnly: true);
+            }
+            catch { /* An advisory report must not affect admission. */ }
+        }
+
         private static string PreparationLogLine(string kind, ulong lobbyId, string text) =>
             kind + " operation=Start, lobby=" + lobbyId + ": " + text;
 

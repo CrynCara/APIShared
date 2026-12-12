@@ -3057,6 +3057,7 @@ APIShared.Networking.MessageChannelOptions<T> | public System.Action<APIShared.N
 APIShared.Networking.MessageChannelOptions<T> | public System.Func<APIShared.Networking.NetworkMessage<T>, bool> Validate { get; set; }
 APIShared.Networking.MessageChannelOptions<T> | public System.Func<T, T> Snapshot { get; set; }
 APIShared.Networking.MessageChannelOptions<T> | public System.Func<bool> IsEnabled { get; set; }
+APIShared.Networking.MessageChannelOptions<T> | public bool RequiresPeerAgreement { get; set; }
 APIShared.Networking.MessageChannelOptions<T> | public int MaximumBodyBytes { get; set; }
 APIShared.Networking.ModNetworkClient | public sealed class APIShared.Networking.ModNetworkClient
 APIShared.Networking.ModNetworkClient | public APIShared.Networking.AuthenticatedChoreChannel<T> RegisterAuthenticatedChore<T>(string registrationId, System.Action<APIShared.Networking.AuthenticatedChoreMessage<T>> execute, APIShared.Networking.AuthenticatedChoreChannelOptions<T> options = null) where T : class

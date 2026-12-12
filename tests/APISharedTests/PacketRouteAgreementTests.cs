@@ -45,6 +45,27 @@ namespace APISharedTests
         }
 
         [TestMethod]
+        public void OptionalRouteDifferenceDoesNotBlockButRequiredDifferenceDoes()
+        {
+            string peerFull = PacketRouteAgreementPolicy.Digest(new[] { "sender/v1", "receiver/v2", "optional/v3" });
+            string peerReport = Report(Epoch, peerFull, Legacy);
+            string peerRequired = PacketRouteAgreementPolicy.CreateRequiredReport(Epoch, peerFull, Stable);
+            Assert.AreEqual(PacketRouteComparison.Match, ComparePeer(peerReport, peerRequired));
+            Assert.AreEqual(PacketRouteComparison.Waiting, ComparePeer(peerReport, null));
+            Assert.AreEqual(PacketRouteComparison.Waiting, ComparePeer(peerReport,
+                PacketRouteAgreementPolicy.CreateRequiredReport(Epoch, Stable, Stable)));
+            Assert.AreEqual(PacketRouteComparison.Waiting, ComparePeer(peerReport,
+                PacketRouteAgreementPolicy.CreateRequiredReport(new string('e', 32), peerFull, Stable)));
+            Assert.AreEqual(PacketRouteComparison.StableMismatch, ComparePeer(peerReport,
+                PacketRouteAgreementPolicy.CreateRequiredReport(Epoch, peerFull, peerFull)));
+            Assert.AreEqual(PacketRouteComparison.LegacyMismatch, ComparePeer(Report(Epoch, peerFull, peerFull), peerRequired));
+            Assert.AreEqual(PacketRouteComparison.Match, ComparePeer(Report(Epoch, Stable, Legacy), null));
+
+            static PacketRouteComparison ComparePeer(string full, string required) =>
+                PacketRouteAgreementPolicy.ComparePeer(Epoch, Stable, Legacy, Stable, full, required, out _);
+        }
+
+        [TestMethod]
         public void MatchingRouteDigestsDoNotHideUnavailablePeerBackend()
         {
             foreach (var unavailable in new[] { PacketRouteBackend.CarrierUnavailable, PacketRouteBackend.ChoreUnavailable })

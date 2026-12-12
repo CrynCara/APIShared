@@ -20,14 +20,14 @@ namespace APIShared.Units.AiMilitary
             if (notification?.Context == null) return;
             if (notification.Phase == MissionInitializationPhase.BeforeLoad ||
                 notification.Phase == MissionInitializationPhase.BeforeNativeStart)
-                BeginWorld(notification.Context.SessionId);
+                BeginWorld(notification.Context);
         }
         private void OnStarted(MissionLifecycleNotification notification)
         {
             if (notification?.Context == null) return;
             lock (engine)
             {
-                BeginWorld(notification.Context.SessionId);
+                BeginWorld(notification.Context);
                 if (rawRestored) CompleteNativeLoad();
             }
         }
@@ -38,12 +38,18 @@ namespace APIShared.Units.AiMilitary
                 if (worldSession == notification.Context.SessionId)
                 { ClearWorld(); worldSession = 0; }
         }
-        private void BeginWorld(long session)
+        private void BeginWorld(MissionContext context)
         {
             lock (engine)
             {
-                if (worldSession == session) return;
-                ClearWorld(); worldSession = session;
+                if (worldSession != context.SessionId)
+                {
+                    ClearWorld();
+                    worldSession = context.SessionId;
+                }
+                // Every peer must observe the initial native orders used in future saves,
+                // even if its local consumers never ask for the military API.
+                AiMilitaryNativeObservers.SetMultiplayerObservation(ready && context.Mode.IsRealMultiplayer);
             }
         }
         private void ClearWorld()
@@ -57,6 +63,7 @@ namespace APIShared.Units.AiMilitary
                 generation++;
                 tracked.Clear(); retired.Clear(); pendingWork.Clear(); Array.Clear(additional, 0, additional.Length);
                 orders?.Clear(generation); backend?.BeginWorld(generation); AiMilitaryQuotaRuntime.Clear(generation);
+                AiMilitaryNativeObservers.SetMultiplayerObservation(false);
                 AiMilitaryNativeObservers.BeginWorld();
                 prepared = null; rawRestored = false; rawRestoreFailed = false;
                 // Retire all world-owned data first. Reentrant completion callbacks cannot add a

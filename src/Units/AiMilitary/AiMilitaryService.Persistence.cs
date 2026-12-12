@@ -20,14 +20,13 @@ namespace APIShared.Units.AiMilitary
         private bool rawRestored;
         private bool rawRestoreFailed;
         private VersionedSaveDataHandle saveHandle;
-        private int observing;
 
         private void InitializeNativeObservers(CrusaderLibraryLoadContext context, string hash) =>
             AiMilitaryNativeObservers.Initialize(context, hash, log, OnRawRestored, ObserveStrategic);
 
         private void RegisterPersistence()
         {
-            var registration = new VersionedSaveDataRegistration(APISharedPlugin.PluginGuid, "APIShared_AiMilitary", 1, 1,
+            var registration = new VersionedSaveDataRegistration(APISharedPlugin.PluginGuid, AiMilitarySaveComparison.RecordId, 1, 1,
                 new[] { "units", "additional", "quota", "orders" }, CaptureState, OnLoaded)
             { Scope = VersionedSaveScope.SaveGamesAndMaps, SimulationRelevant = true, Prepared = OnPrepared };
             if (!VersionedSaveData.TryRegister(registration, out saveHandle, out string reason))
@@ -157,7 +156,7 @@ namespace APIShared.Units.AiMilitary
                     }
                 }
                 if (failed) throw new InvalidOperationException("The loaded army protection cannot be established; native initialization was refused.");
-                if (tracked.Count != 0 || prepared.Additional.Count != 0) EnableObservation();
+                if (tracked.Count != 0 || prepared.Additional.Count != 0) AiMilitaryNativeObservers.EnableMilitaryObservation();
                 return true;
             }
             catch (Exception error)
@@ -211,8 +210,6 @@ namespace APIShared.Units.AiMilitary
             prepared = null;
         }
 
-        private void EnableObservation()
-        { Volatile.Write(ref observing, 1); AiMilitaryNativeObservers.EnableObservation(); }
         private bool ResolveSaved(SaveUnit saved, out AiUnitRef identity, out GameUnit* unit)
         {
             int id = GameUnitManagerAPI.Instance.GetByGlobalId(unchecked((int)saved.Identity.GlobalId));

@@ -117,6 +117,7 @@ Launcher.Proton=APISHARED_PROTON auf das für SHCDE gewählte proton-Skript setz
 Launcher.Python=Proton benötigt Python 3.
 Launcher.SteamRoot=STEAM_COMPAT_CLIENT_INSTALL_PATH auf deinen Steam-Clientordner setzen.
 LobbyLaunch.Blocked=Start blockiert
+LobbyLaunch.RecordWarning=Warnung
 LobbyLaunch.TryAgain=Behebe die Ursache und starte erneut.
 LobbyLaunch.MapChanged=Die Lobby-Einstellungen haben sich während der Kartenvorbereitung geändert ({Categories}).
 LobbyLaunch.MapFingerprintMismatch=Die Lobby-Einstellungen entsprechen nicht dem Stand der Kartenvorbereitung.

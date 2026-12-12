@@ -47,6 +47,8 @@ public sealed class SimulationAgreementTests
     [DataTestMethod]
     [DataRow("world=r1;shift=o1", "shift;world")]
     [DataRow("world=r1;shift=o0", "world")]
+    [DataRow("world=r1", "world")]
+    [DataRow("world=r1;other=o1", "world")]
     public void ReadinessDecidesOneResultForBothPlayers(string remote, string expected)
     {
         const string local = "world=r1;shift=o1";
@@ -54,6 +56,8 @@ public sealed class SimulationAgreementTests
         Assert.AreEqual(expected, decision);
         Assert.IsTrue(SimulationAgreementPolicy.Accepts(local, decision));
         Assert.IsTrue(SimulationAgreementPolicy.Accepts(remote, decision));
+        Assert.IsTrue(SimulationAgreementPolicy.TryDecide(remote, new[] { remote, local }, out var reverse, out _));
+        Assert.AreEqual(decision, reverse);
     }
 
     [TestMethod]
@@ -69,7 +73,8 @@ public sealed class SimulationAgreementTests
     [DataRow("world=r0;shift=o1")]
     [DataRow("world=o1;shift=o1")]
     [DataRow("world=r1;world=r1")]
-    [DataRow("world=r1")]
+    [DataRow("shift=o1")]
+    [DataRow("world=r1;shift=r1")]
     [DataRow(null)]
     public void RequiredFeatureRejectsMissingOrInconsistentReports(string remote)
     {

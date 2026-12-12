@@ -378,8 +378,8 @@ and keep such data in a separate record. At most 64 registrations may declare it
 ([SavegameLoadCoordinator](../src/Savegames/SavegameLoadCoordinator.cs)) reads, on every
 player, that player's own copy of the selected save and takes the SHA-256 of each declared
 record's stored bytes (or notes that the record is absent or unreadable). Clients send their
-list with their readiness confirmation; the host compares each list with its own and releases
-the load only when every player's settings fingerprint and declared records match.
+list with their readiness confirmation; the host compares each list with its own. Known
+equivalent representations can share a comparison digest without altering the saved bytes.
 
 **What is not compared.** Undeclared records; mod settings (the agreement already brings
 every client's host settings to the saved values and compares their fingerprint); anything in
@@ -389,11 +389,12 @@ therefore change settings and play single-player freely before loading a shared 
 save. Loading that save then replaces earlier state: the load reports each record with
 `Restored` or `NoRecord`, and kept entries of the earlier mission are dropped.
 
-**On a difference.** The load does not start. Every player sees an explanation naming the
+**On a difference.** The host warns the lobby and continues preparation. The warning names the
 player, the mod (owner GUID) and the record, and whether the record differs, is missing on one
 side, is unreadable, or is declared by only one side (different mod versions). At most three
-differences are listed. A hash comparison detects differences only; it neither copies nor
-repairs data.
+differences are listed. The comparison neither copies nor repairs data. Feature-specific
+admission still handles required data that cannot safely be restored. Each player keeps their
+own file from the same save event, including their own saved local player slot.
 
 **Protocol version.** The readiness packets carry protocol version 2. A player whose
 APIShared build speaks the first, unversioned protocol, or a later one, is named in a message

@@ -3,13 +3,22 @@
   "Author": "Serpens66",
   "Name": "APIShared",
   "Description": "Shared typed native infrastructure and extensible lobby ModSettings preset API for Serps and third-party mods.",
-  "Version": "0.87.5",
+  "Version": "0.87.6",
   "Website": "https://github.com/SHCDE-APIShared/APIShared",
   "MinimumScriptExtenderVersion": "2.14.0",
   "MaximumScriptExtenderVersion": "",
   "Manifest": 1,
   "NetworkMode": 1,
   "SerpChangelog": [
+    {
+      "Version": "0.87.6",
+      "Changes": [
+        "Warn about differences in saved mod data when preparing multiplayer maps and saves. Each player keeps their own save file and player slot.",
+        "Ignore harmless differences in AI recruitment counters and equivalent empty production records. Start tracking AI orders at the same mission phase for every player.",
+        "Allow optional features and optional Steam channels to differ between players when preparing a multiplayer match.",
+        "Retry temporary production synchronization failures while the multiplayer start is being prepared."
+      ]
+    },
     {
       "Version": "0.87.5",
       "Changes": [

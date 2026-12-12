@@ -134,7 +134,8 @@ namespace APIShared
                     Token = attempt, SaveName = header.fileName,
                     Checksum = header.xPlaySaveChecksum, Time = header.xPlaySaveTime,
                     Fingerprint = fingerprint, Roster = Roster(self.activeLobby),
-                    Metadata = record == null ? null : MessagePackSerializer.Serialize(record), Records = records };
+                    Metadata = record == null ? null : MessagePackSerializer.Serialize(record), Records = records,
+                    Reason = SavegameRecordDigest.ComparisonHint(records) };
                 agreement = new SavegameLoadAgreement(pending.Token, fingerprint, humans.Where(x => x != local), records);
                 deadline = DateTime.UtcNow.AddSeconds(LobbyReadinessSupport.PreparationSeconds);
                 acknowledged = false; released = false; loading = false;
@@ -168,7 +169,7 @@ namespace APIShared
             Operation = operation, Lobby = pending.Lobby, Token = pending.Token, SaveName = pending.SaveName,
             Checksum = pending.Checksum, Time = pending.Time, Fingerprint = pending.Fingerprint, Roster = pending.Roster,
             Records = operation == 1 ? localRecords ?? Array.Empty<SavegameRecordDigest>() : Array.Empty<SavegameRecordDigest>(),
-            Reason = LobbyReadinessSupport.TruncateReason(reason)
+            Reason = operation == 1 ? SavegameRecordDigest.ComparisonHint(localRecords) : LobbyReadinessSupport.TruncateReason(reason)
         };
 
         // A peer on another readiness protocol cannot take part. A protocol-1 peer still understands a
@@ -237,19 +238,29 @@ namespace APIShared
                 packet.Roster != Roster(lobby)) return;
             if (lobby.isHost)
             {
-                // The host compares every peer's declared simulation records with its own; a difference
-                // ends the preparation for everyone with the explanation.
+                // A stored-data difference is advisory. Feature-specific admission validates
+                // records that actually prevent the native world from being restored.
                 if (packet.Operation == 1 && pending != null && agreement != null && packet.SaveName == pending.SaveName &&
                     packet.Checksum == pending.Checksum && packet.Time == pending.Time)
                 {
                     var recordDetails = new List<string>();
-                    if (!agreement.Accept(message.SenderSteamId, packet.Token, packet.Fingerprint, packet.Records,
-                        LobbyReadinessSupport.PlayerName(message.SenderSteamId), out string mismatch, recordDetails) && mismatch != null)
+                    bool accepted = agreement.Accept(message.SenderSteamId, packet.Token, packet.Fingerprint,
+                        SavegameRecordDigest.WithComparisonHint(packet.Records, packet.Reason),
+                        LobbyReadinessSupport.PlayerName(message.SenderSteamId), out string mismatch, recordDetails);
+                    if (mismatch != null)
                     {
-                        Abort(mismatch, phase: "peer-comparison", logDetails: "peerSteamId=" + message.SenderSteamId +
+                        string detail = "peerSteamId=" + message.SenderSteamId +
                             " peerSettingsFingerprint=" + packet.Fingerprint +
-                            (recordDetails.Count == 0 ? "" : "; " + string.Join("; ", recordDetails)));
-                        return;
+                            (recordDetails.Count == 0 ? "" : "; " + string.Join("; ", recordDetails));
+                        if (!accepted)
+                        {
+                            Abort(mismatch, phase: "peer-comparison", logDetails: detail);
+                            return;
+                        }
+                        Lobby.LobbyLaunchStatus.ReportPreparationWarning(log, mismatch,
+                            "SAVE_RECORD_MISMATCH attempt=" + attempt + " role=host phase=peer-comparison" +
+                            SaveDetails(localSavePath, localSaveHash, pending.Fingerprint, observedFingerprint) +
+                            "; " + detail, pending.Lobby, broadcast: true);
                     }
                 }
                 Tick(); return;

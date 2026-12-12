@@ -397,10 +397,12 @@ internal static class Program
 
         Reset(); Start(); request = RequestPacket;
         var different = Reply(request); different.Records = new[] { Present(1) }; Receive(different);
-        Check(Boundary.MapStarts == 0 && Boundary.Logs.Any(text => text.Contains("declared by peer-2002")), "client-only record declaration blocks an empty host list");
+        Check(Boundary.MapStarts == 1 && Boundary.Broadcast.Single().Contains("declared by peer-2002"),
+            "a client-only record declaration warns without blocking an empty host list");
         Reset(); Boundary.Records = new[] { Present(1) }; Start(); request = RequestPacket;
         different = Reply(request); different.Records = new[] { Present(2) }; Receive(different);
-        Check(Boundary.MapStarts == 0 && Boundary.Popups > 0, "different stored record bytes block GO with explanation");
+        Check(Boundary.MapStarts == 1 && Boundary.Popups == 0 && Boundary.Broadcast.Single().Contains("foreign-record"),
+            "different stored record bytes warn without blocking GO");
         Reset(); Start(); request = RequestPacket; File.AppendAllText(Boundary.Path, "changed"); Receive(Reply(request));
         Check(Boundary.MapStarts == 0, "host rehashes its own complete file immediately before GO");
         Reset(); Boundary.DuringCapture = () => File.AppendAllText(Boundary.Path, "changed while reading"); Start();
@@ -441,7 +443,9 @@ internal static class Program
 
         Reset(); Start(); request = Reply(RequestPacket, 0); request.Token = Guid.NewGuid().ToString("N");
         Reset(client: true); Boundary.Records = new[] { Present(1) }; Receive(request, 2001);
-        Check(!Boundary.Sent.OfType<MapRecordReadinessPacket>().Any(packet => packet.Value.Operation == 1), "client checks declaration mismatch before acknowledging");
+        Check(Boundary.Sent.OfType<MapRecordReadinessPacket>().Any(packet => packet.Value.Operation == 1) &&
+            Boundary.Logs.Any(text => text.Contains("MAP_RECORD_MISMATCH") && text.Contains("role=client")),
+            "client logs the advisory declaration mismatch and acknowledges");
 
         Reset(); Start(); Save();
         Check(Boundary.MapStarts == 0 && Boundary.Sent.OfType<MapRecordReadinessPacket>().Any(packet => packet.Value.Operation == 3) &&
@@ -563,10 +567,10 @@ internal static class Program
             Boundary.Logs.Any(text => text.Contains(request.Token) && text.Contains("host cancellation")),
             "authenticated host cancellation still logs after map metadata changed and does not echo chat");
         request.Token = Guid.NewGuid().ToString("N");
-        Reset(client: true); Boundary.SendOk = false; Boundary.Records = new[] { Present(1) }; Receive(request, 2001);
+        Reset(client: true); Boundary.SendOk = false; Boundary.DuringCapture = () => throw new IOException("fixture local read failed"); Receive(request, 2001);
         Check(Boundary.LocalChat.Count == 1, "client displays its rejection locally if forwarding fails");
         request.Token = Guid.NewGuid().ToString("N");
-        Reset(client: true); Boundary.Records = new[] { Present(1) }; Receive(request, 2001);
+        Reset(client: true); Boundary.DuringCapture = () => throw new IOException("fixture local read failed"); Receive(request, 2001);
         Check(Boundary.LocalChat.Count == 0 && Boundary.Broadcast.Count == 0 &&
             Boundary.Sent.OfType<MapRecordReadinessPacket>().Single().Value.Operation == 3,
             "successful client rejection forwards only to the host");
@@ -592,24 +596,23 @@ internal static class Program
         Boundary.Receive(saveReply, 2002);
         string hostRecordHash = Sha256Hex.Format(saveRequest.Records[0].Hash);
         string peerRecordHash = Sha256Hex.Format(saveReply.Records[0].Hash);
-        string blockedSaveLog = Boundary.Logs.Single(text => text.Contains("SAVE_SETTINGS_LOAD_BLOCKED"));
-        Check(Boundary.SaveStarts == 0 && blockedSaveLog.Contains(saveRequest.Token) &&
-            blockedSaveLog.Contains("role=host") && blockedSaveLog.Contains("phase=peer-comparison") &&
-            blockedSaveLog.Contains(Path.GetFileName(Boundary.Path)) &&
-            blockedSaveLog.Contains("localSaveSha256=" + Sha256Hex.Of(File.ReadAllBytes(Boundary.Path))) &&
-            blockedSaveLog.Contains("expectedSettingsFingerprint=" + saveRequest.Fingerprint) &&
-            blockedSaveLog.Contains("observedSettingsFingerprint=" + saveRequest.Fingerprint) &&
-            blockedSaveLog.Contains("peerSteamId=2002") && blockedSaveLog.Contains("foreign.mod") &&
-            blockedSaveLog.Contains("foreign-record") && blockedSaveLog.Contains("hostState=Present") &&
-            blockedSaveLog.Contains("peerState=Present") &&
-            blockedSaveLog.Contains("hostRecordSha256=" + hostRecordHash) &&
-            blockedSaveLog.Contains("peerRecordSha256=" + peerRecordHash),
+        string saveWarningLog = Boundary.Logs.Single(text => text.Contains("SAVE_RECORD_MISMATCH"));
+        Check(Boundary.SaveStarts == 1 && saveWarningLog.Contains(saveRequest.Token) &&
+            saveWarningLog.Contains("role=host") && saveWarningLog.Contains("phase=peer-comparison") &&
+            saveWarningLog.Contains(Path.GetFileName(Boundary.Path)) &&
+            saveWarningLog.Contains("localSaveSha256=" + Sha256Hex.Of(File.ReadAllBytes(Boundary.Path))) &&
+            saveWarningLog.Contains("expectedSettingsFingerprint=" + saveRequest.Fingerprint) &&
+            saveWarningLog.Contains("observedSettingsFingerprint=" + saveRequest.Fingerprint) &&
+            saveWarningLog.Contains("peerSteamId=2002") && saveWarningLog.Contains("foreign.mod") &&
+            saveWarningLog.Contains("foreign-record") && saveWarningLog.Contains("hostState=Present") &&
+            saveWarningLog.Contains("peerState=Present") &&
+            saveWarningLog.Contains("hostRecordSha256=" + hostRecordHash) &&
+            saveWarningLog.Contains("peerRecordSha256=" + peerRecordHash),
             "save record mismatch logs both stored record hashes separately from matching settings");
-        var saveCancel = Boundary.Sent.OfType<SavegameLoadPacket>().Single(packet => packet.Operation == 3);
         Check(!Boundary.Broadcast.Single().Contains(hostRecordHash) &&
             !Boundary.Broadcast.Single().Contains(peerRecordHash) &&
-            !saveCancel.Reason.Contains(hostRecordHash) && !saveCancel.Reason.Contains(peerRecordHash),
-            "record hash diagnostics are local and never added to the rejection sent to peers");
+            !Boundary.Sent.OfType<SavegameLoadPacket>().Any(packet => packet.Operation == 3),
+            "record hash diagnostics are local and an advisory difference does not cancel the save");
 
         Reset(solo: true); Boundary.SaveVeto = true; Save();
         Check(Boundary.SaveStarts == 0 && Boundary.Broadcast.Single().Contains("fixture save veto") &&

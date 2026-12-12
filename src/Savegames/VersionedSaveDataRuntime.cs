@@ -245,10 +245,23 @@ namespace APIShared.Savegames
             {
                 bool noArchive = ZipUtil.FindEocdHeaderIndex(savePath) < 0 && ZipUtil.FindFirstZipHeaderIndex(savePath) < 0;
                 return SavegameRecordDigest.Capture(declared,
-                    _ => noArchive ? (byte[])null : throw new InvalidDataException("The save's mod data archive is damaged."));
+                    _ => noArchive ? (byte[])null : throw new InvalidDataException("The save's mod data archive is damaged."), ComparableRecord);
             }
             using (archive)
-                return SavegameRecordDigest.Capture(declared, id => archive.TryReadBinaryFile("_SE_ModData_" + id + ".msgpack", true));
+                return SavegameRecordDigest.Capture(declared,
+                    id => archive.TryReadBinaryFile("_SE_ModData_" + id + ".msgpack", true), ComparableRecord);
+        }
+
+        private static byte[] ComparableRecord(KeyValuePair<string, string> record, byte[] stored)
+        {
+            if (record.Key != APISharedPlugin.PluginGuid) return null;
+            if (record.Value == Units.AiMilitary.AiMilitarySaveComparison.RecordId)
+                return Units.AiMilitary.AiMilitarySaveComparison.GetComparableBytes(stored);
+            if (record.Value != Economy.WorkerProductionStateRuntime.RecordIdentifier) return null;
+            if (stored == null) return Array.Empty<byte>();
+            var decoded = VersionedSaveRecordCodec.Decode(stored, Economy.WorkerProductionStateRuntime.WireSchema);
+            return decoded.Status == VersionedSaveRecordCodec.DecodeStatus.Valid &&
+                !decoded.Entries.TryGet(Economy.WorkerProductionStateRuntime.EntryName, out _) ? Array.Empty<byte>() : null;
         }
 
         private static bool RegisterWithExtender(string identifier, Func<VersionedSaveContext, byte[]> save, Action<byte[]> load) =>
