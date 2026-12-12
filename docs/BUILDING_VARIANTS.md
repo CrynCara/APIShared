@@ -66,8 +66,11 @@ player, by its native command ID. A click the game refuses, for example for miss
 order and leaves nothing behind, so a later ordinary build on the same tile stays ordinary. When the
 bound order executes and its build covers the clicked tile and creates one building of the variant's
 type for this player, that building is marked: in the same simulation step in single player, through
-`RequestMark` in real multiplayer. An accepted order keeps its variant when the mode ends before the
-order runs. In the map editor the handler builds at once; the building belongs to the editor's active
+`RequestMark` in real multiplayer. An accepted order keeps its variant for as long as Vanilla keeps it
+pending: when the mode ends before the order runs, through a pause or skipped multiplayer frames, and
+however many orders wait. The binding remembers the order's Chore slot, sender and command ID; it is
+reclaimed once that slot no longer holds the same pending order (carried out, refused at execution, or
+the slot reused), checked on the next click or order execution, and the mission reset clears the rest. In the map editor the handler builds at once; the building belongs to the editor's active
 player, and the [map file](#saving) keeps its mark. Cost, availability and placement rules stay with
 Vanilla and the existing brokers.
 
@@ -183,8 +186,9 @@ the Extender's building spawn event at the first registration; the removal and b
 of the AIV build-step hook asks for each step whether it has assignments, which costs one read in a
 mission without any. The one managed hook, on `EngineInterface.PlaceMapperItem`, is installed by the first
 placement mode. While a mode is active it reads the native command counter before and after the click
-handler and, if it moved, scans the 500 Chore slots once for the new build order; the executing
-order is read from the [native Chore context](../UpdateToNewDLL.md#building-variant-placement-orders).
+handler and, if it moved, scans the 500 Chore slots once for the new build order. A binding is checked
+against its own slot only when a later click or build order runs, never by polling, so there is at most
+one per slot; the executing order is read from the [native Chore context](../UpdateToNewDLL.md#building-variant-placement-orders).
 
 Castle plans need no native hook. Between `BeforeNativeStart` and `AfterNativeStart` the registry
 writes the native mapper into the assigned steps of the imported plan data, which the game decodes

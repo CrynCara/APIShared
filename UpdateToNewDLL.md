@@ -3064,6 +3064,10 @@ the managed hook on `EngineInterface.PlaceMapperItem` only reads native memory. 
   checks; a refused placement does not reach it.
 - During the build which an order carries out, `NativeChoreContext.TryCaptureRaw(28)` returns that
   order's sender and command ID.
+- A slot keeps opcode, sender and command ID while its state at `+9` is 1 to 9 and is reused only after
+  the order has left that state. `BuildingVariantChoreQueue.IsPending` holds a click binding exactly
+  while its slot shows the same opcode 28, a pending state, the same sender and the same command ID;
+  the dispatch by simulation tick has no time or count limit of its own.
 
 Run `BuildingVariantTests`, then place a variant with and without enough goods in a skirmish.
 

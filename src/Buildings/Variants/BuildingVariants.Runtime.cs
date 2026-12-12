@@ -130,7 +130,7 @@ namespace APIShared.Buildings.Variants
         }
 
         /// <summary>Ends the local placement mode if it belongs to this variant. Build orders the game has already accepted
-        /// keep their variant until they are carried out.</summary>
+        /// keep their variant for as long as they are pending, however long and however many.</summary>
         public static void ClearLocalPlacement(BuildingVariant variant) => Interlocked.CompareExchange(ref localPlacement, null, variant);
 
         // Runs the click handler inside the engine monitor, which it takes itself as well, so the build orders it queues
@@ -145,7 +145,7 @@ namespace APIShared.Buildings.Variants
             }
             lock (engineMonitor)
             {
-                var click = new BuildingVariantClicks.Click(variant, player, x, y, 0, Environment.TickCount);
+                var click = new BuildingVariantClicks.Click(variant, player, x, y, 0, -1);
                 int before = BuildingVariantChoreQueue.ReadCounter(manager, Marshal.ReadInt32);
                 BuildingVariantClicks.Click? outer = clicking;
                 clicking = click;
@@ -153,15 +153,19 @@ namespace APIShared.Buildings.Variants
                 try { placeHook.Original(item, x, y, size, player, inGameNotEditor, constructingOnly, mouseState); }
                 finally { clicking = outer; Interlocked.Decrement(ref clickDepth); }
                 int after = BuildingVariantChoreQueue.ReadCounter(manager, Marshal.ReadInt32);
-                int command = BuildingVariantChoreQueue.FindQueuedBuild(manager, player, before, after, Marshal.ReadInt32, Marshal.ReadByte);
+                int command = BuildingVariantChoreQueue.FindQueuedBuild(manager, player, before, after, Marshal.ReadInt32, Marshal.ReadByte, out int slot);
                 if (command == 0) return;   // refused, or already built inside the handler
                 lock (Gate)
                 {
-                    pendingClicks.Add(new BuildingVariantClicks.Click(variant, player, x, y, command, click.Time), click.Time);
+                    pendingClicks.Add(new BuildingVariantClicks.Click(variant, player, x, y, command, slot), Pending(manager));
                     Volatile.Write(ref pendingClickCount, pendingClicks.Count);
                 }
             }
         }
+
+        // Whether a bound click's order still waits in its Chore slot; read only on the click and execution paths.
+        private static Func<BuildingVariantClicks.Click, bool> Pending(long manager) =>
+            click => BuildingVariantChoreQueue.IsPending(manager, click, Marshal.ReadInt32, Marshal.ReadByte);
 
         private sealed class PlacementObserver : IWorldMutationObserver
         {
@@ -177,9 +181,10 @@ namespace APIShared.Buildings.Variants
                 }
                 if (!Networking.NativeChoreContext.TryCaptureRaw(BuildingVariantChoreQueue.BuildOpcode, out Networking.NativeChoreExecution order) ||
                     order.Sender != context.PlayerId) return null;
+                Func<BuildingVariantClicks.Click, bool> pending = Networking.NativeChoreContext.TryGetManager(out long manager) ? Pending(manager) : null;
                 lock (Gate)
                 {
-                    bool taken = pendingClicks.TryTake(order.CommandId, context.PlayerId, context.X, context.Y, context.Size, Environment.TickCount,
+                    bool taken = pendingClicks.TryTake(order.CommandId, context.PlayerId, context.X, context.Y, context.Size, pending,
                         out BuildingVariantClicks.Click click);
                     Volatile.Write(ref pendingClickCount, pendingClicks.Count);
                     return taken ? new PlacementInvocation(click) : null;

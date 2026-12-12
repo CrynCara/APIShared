@@ -647,11 +647,11 @@ namespace APISharedTests
             var memory = new ChoreMemory(manager);
             // The click handler refused the placement: no build order was queued.
             int before = memory.Counter;
-            Assert.AreEqual(0, BuildingVariantChoreQueue.FindQueuedBuild(manager, 1, before, memory.Counter, memory.ReadInt, memory.ReadByte));
+            Assert.AreEqual(0, BuildingVariantChoreQueue.FindQueuedBuild(manager, 1, before, memory.Counter, memory.ReadInt, memory.ReadByte, out _));
             var clicks = new BuildingVariantClicks();
             // Later, with the goods there, the player places an ordinary inn over the same tile.
             int ordinary = memory.Queue(3, BuildingVariantChoreQueue.BuildOpcode, 1);
-            Assert.IsFalse(clicks.TryTake(ordinary, 1, 376, 305, 5, 0, out _), "nothing remembers the refused click");
+            Assert.IsFalse(clicks.TryTake(ordinary, 1, 376, 305, 5, memory.Pending, out _), "nothing remembers the refused click");
             Assert.AreEqual(0, clicks.Count);
         }
 
@@ -664,26 +664,86 @@ namespace APISharedTests
             memory.Queue(0, 4, 1);   // an unrelated order of the same player
             int before = memory.Counter;
             int accepted = memory.Queue(7, BuildingVariantChoreQueue.BuildOpcode, 1);
-            Assert.AreEqual(accepted, BuildingVariantChoreQueue.FindQueuedBuild(manager, 1, before, memory.Counter, memory.ReadInt, memory.ReadByte));
-            Assert.AreEqual(0, BuildingVariantChoreQueue.FindQueuedBuild(manager, 2, before, memory.Counter, memory.ReadInt, memory.ReadByte), "another player");
+            Assert.AreEqual(accepted, BuildingVariantChoreQueue.FindQueuedBuild(manager, 1, before, memory.Counter, memory.ReadInt, memory.ReadByte, out int slot));
+            Assert.AreEqual(7, slot);
+            Assert.AreEqual(0, BuildingVariantChoreQueue.FindQueuedBuild(manager, 2, before, memory.Counter, memory.ReadInt, memory.ReadByte, out _), "another player");
             var clicks = new BuildingVariantClicks();
-            clicks.Add(new BuildingVariantClicks.Click(bazaar, 1, 378, 307, accepted, 0), 0);
+            clicks.Add(new BuildingVariantClicks.Click(bazaar, 1, 378, 307, accepted, slot), memory.Pending);
             // The placement mode ended long ago; the order still carries the variant when it executes.
-            int later = 60000;
-            Assert.IsFalse(clicks.TryTake(accepted + 1, 1, 376, 305, 5, later, out _), "another order over the same tile");
-            Assert.IsTrue(clicks.TryTake(accepted, 1, 376, 305, 5, later, out BuildingVariantClicks.Click click));
+            Assert.IsFalse(clicks.TryTake(accepted + 1, 1, 376, 305, 5, memory.Pending, out _), "another order over the same tile");
+            Assert.IsTrue(clicks.TryTake(accepted, 1, 376, 305, 5, memory.Pending, out BuildingVariantClicks.Click click));
             Assert.AreSame(bazaar, click.Variant);
-            Assert.IsFalse(clicks.TryTake(accepted, 1, 376, 305, 5, later, out _), "used once");
+            Assert.IsFalse(clicks.TryTake(accepted, 1, 376, 305, 5, memory.Pending, out _), "used once");
 
             // Two build orders from one click are ambiguous and bind nothing.
             before = memory.Counter;
             memory.Queue(8, BuildingVariantChoreQueue.BuildOpcode, 1);
             memory.Queue(9, BuildingVariantChoreQueue.BuildOpcode, 1);
-            Assert.AreEqual(0, BuildingVariantChoreQueue.FindQueuedBuild(manager, 1, before, memory.Counter, memory.ReadInt, memory.ReadByte));
+            Assert.AreEqual(0, BuildingVariantChoreQueue.FindQueuedBuild(manager, 1, before, memory.Counter, memory.ReadInt, memory.ReadByte, out _));
             // An executed order is no longer pending.
             before = memory.Counter;
             memory.Queue(10, BuildingVariantChoreQueue.BuildOpcode, 1, state: 10);
-            Assert.AreEqual(0, BuildingVariantChoreQueue.FindQueuedBuild(manager, 1, before, memory.Counter, memory.ReadInt, memory.ReadByte));
+            Assert.AreEqual(0, BuildingVariantChoreQueue.FindQueuedBuild(manager, 1, before, memory.Counter, memory.ReadInt, memory.ReadByte, out _));
+        }
+
+        [TestMethod]
+        public void BindingLastsExactlyAsLongAsItsOrderIsPending()
+        {
+            BuildingVariant bazaar = Register(ledger, "mod.a", "bazaar", Inn);
+            const long manager = 0x10000;
+            var memory = new ChoreMemory(manager);
+            var clicks = new BuildingVariantClicks();
+            BuildingVariantClicks.Click Bind(int at, int player = 1)
+            {
+                int before = memory.Counter;
+                memory.Queue(at, BuildingVariantChoreQueue.BuildOpcode, player);
+                int command = BuildingVariantChoreQueue.FindQueuedBuild(manager, player, before, memory.Counter, memory.ReadInt, memory.ReadByte, out int slot);
+                Assert.AreEqual(at, slot);
+                var click = new BuildingVariantClicks.Click(bazaar, player, 300 + at, 200, command, slot);
+                clicks.Add(click, memory.Pending);
+                return click;
+            }
+
+            // A backlog of 40 pending orders, more than the former 32: the first one, queued before all others and held
+            // through a pause of any length (the ledger reads no clock), still carries its variant.
+            var backlog = new List<BuildingVariantClicks.Click>();
+            for (int at = 0; at < 40; at++) backlog.Add(Bind(at));
+            Assert.AreEqual(40, clicks.Count);
+            Assert.IsTrue(BuildingVariantChoreQueue.IsPending(manager, backlog[0], memory.ReadInt, memory.ReadByte));
+            memory.Execute(0);
+            Assert.IsTrue(clicks.TryTake(backlog[0].CommandId, 1, backlog[0].X, backlog[0].Y, 1, memory.Pending, out BuildingVariantClicks.Click first));
+            Assert.AreSame(bazaar, first.Variant);
+            Assert.AreEqual(39, clicks.Count);
+
+            // An order Vanilla carried out without a build (its goods were gone) is reclaimed on the next click.
+            memory.Execute(1);
+            Assert.IsFalse(BuildingVariantChoreQueue.IsPending(manager, backlog[1], memory.ReadInt, memory.ReadByte), "completed slot");
+            Bind(100);
+            Assert.AreEqual(39, clicks.Count, "slot 1 reclaimed, slot 100 bound");
+            Assert.IsFalse(clicks.TryTake(backlog[1].CommandId, 1, backlog[1].X, backlog[1].Y, 1, memory.Pending, out _));
+
+            // A slot reused by another order of the same player: the old binding is gone, the new order gets its own.
+            memory.Execute(2);
+            BuildingVariantClicks.Click reused = Bind(2);
+            Assert.AreNotEqual(backlog[2].CommandId, reused.CommandId);
+            Assert.IsFalse(clicks.TryTake(backlog[2].CommandId, 1, backlog[2].X, backlog[2].Y, 1, memory.Pending, out _), "the former order of slot 2");
+            Assert.IsTrue(clicks.TryTake(reused.CommandId, 1, reused.X, reused.Y, 1, memory.Pending, out _), "the new order of slot 2");
+
+            // Reused by an order which the placement hook did not bind (another player, another opcode): reclaimed as well.
+            memory.Queue(3, BuildingVariantChoreQueue.BuildOpcode, 2);
+            memory.Queue(4, 4, 1);
+            Assert.IsFalse(BuildingVariantChoreQueue.IsPending(manager, backlog[3], memory.ReadInt, memory.ReadByte), "another sender");
+            Assert.IsFalse(BuildingVariantChoreQueue.IsPending(manager, backlog[4], memory.ReadInt, memory.ReadByte), "another opcode");
+            Assert.IsTrue(clicks.TryTake(backlog[5].CommandId, 1, backlog[5].X, backlog[5].Y, 1, memory.Pending, out _));
+            Assert.AreEqual(35, clicks.Count, "slots 6..39 and 100 remain");
+
+            // Without a readable queue nothing is reclaimed; the mission reset clears the rest.
+            memory.Execute(6);
+            Bind(101);
+            clicks.Add(new BuildingVariantClicks.Click(bazaar, 1, 0, 0, 1, 102), null);
+            Assert.AreEqual(36, clicks.Count, "slot 6 reclaimed by the click at 101; the unchecked add keeps the rest");
+            clicks.Clear();
+            Assert.AreEqual(0, clicks.Count);
         }
 
         private sealed class ChoreMemory
@@ -695,6 +755,10 @@ namespace APISharedTests
             internal int Counter => ints[manager + BuildingVariantChoreQueue.CounterOffset];
             internal int ReadInt(IntPtr at) => ints.TryGetValue((long)at, out int value) ? value : 0;
             internal byte ReadByte(IntPtr at) => bytes.TryGetValue((long)at, out byte value) ? value : (byte)0;
+            internal bool Pending(BuildingVariantClicks.Click click) => BuildingVariantChoreQueue.IsPending(manager, click, ReadInt, ReadByte);
+            // Vanilla carried the order out: the slot is no longer pending.
+            internal void Execute(int slot) =>
+                bytes[manager + BuildingVariantChoreQueue.EntriesOffset + slot * (long)BuildingVariantChoreQueue.EntryBytes + 9] = 0;
             // As 0x23990 does: the entry gets player, opcode, state 1 and player * 100,000,000 + counter; the counter grows.
             internal int Queue(int slot, byte opcode, int player, byte state = 1)
             {
