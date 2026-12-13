@@ -84,7 +84,7 @@ namespace APIShared.Presentation
             bool loaded = false;
             try
             {
-                // Package atlases and masks are only drawn: keeping no CPU copy saves their full RGBA size in RAM.
+                // APIShared renders these textures without reading their pixels on the CPU.
                 loaded = ImageConversion.LoadImage(texture, bytes, markNonReadable: true);
                 return loaded ? texture : null;
             }

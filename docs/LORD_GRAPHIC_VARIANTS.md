@@ -212,8 +212,9 @@ foliage material and are not supported.
 A package can supply one masked atlas per GM file, because the file's frames must share the same
 team-colour mask.
 
-Package atlases and masks are uploaded to the graphics card only and are not CPU-readable, so
-they do not hold a second RGBA copy in RAM. Code that needs their pixels must read them on the GPU.
+APIShared uploads folder-loaded atlases and team-colour masks without retaining a CPU pixel copy.
+These textures have `isReadable == false`. Use GPU readback to inspect the rendered texture,
+or decode the source PNG separately if you only need the original pixels.
 
 ### Warnings
 

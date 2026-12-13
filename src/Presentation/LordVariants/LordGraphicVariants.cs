@@ -170,7 +170,9 @@ namespace APIShared.Presentation
         /// beside it is tried next and the first combination of the same size wins; see docs/LORD_GRAPHIC_VARIANTS.md. Unit groups
         /// (<c>body_*</c>) without a mask are skipped with a warning; other groups whose file the game draws with team
         /// colour (for example <c>anim_windmill</c>) need the mask too and are noted without one, and a mask beside a
-        /// group drawn without team colour is ignored with a note. Unity main thread only.
+        /// group drawn without team colour is ignored with a note. The loaded atlases and masks keep no CPU pixel copy
+        /// (<c>isReadable == false</c>, so <c>GetPixel</c> throws on them): a paint observer that needs their pixels
+        /// reads the bound textures back from the GPU, or decodes the source PNG itself. Unity main thread only.
         /// </summary>
         /// <param name="ownerGuid">Your plugin GUID.</param>
         /// <param name="folder">Absolute folder path.</param>
