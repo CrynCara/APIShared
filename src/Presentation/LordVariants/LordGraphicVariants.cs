@@ -166,8 +166,8 @@ namespace APIShared.Presentation
         /// <c>atlas.png</c>, <c>atlas.json</c> and optionally the team-colour mask <c>atlas_m.png</c>. Each image may
         /// instead be a block-compressed DDS (<c>atlas.dds</c>, <c>atlas_m.dds</c>: BC1, BC3 or BC7, rows stored
         /// bottom-up, straight alpha, size divisible by 4) loaded through the Script Extender. The DDS wins when both
-        /// exist, decided separately for the atlas and the mask; the PNG beside it is loaded instead when the DDS cannot
-        /// be read or does not fit; see docs/LORD_GRAPHIC_VARIANTS.md. Unit groups
+        /// exist, per slot; atlas and mask are chosen together, so when no mask fits the preferred atlas the PNG atlas
+        /// beside it is tried next and the first combination of the same size wins; see docs/LORD_GRAPHIC_VARIANTS.md. Unit groups
         /// (<c>body_*</c>) without a mask are skipped with a warning; other groups whose file the game draws with team
         /// colour (for example <c>anim_windmill</c>) need the mask too and are noted without one, and a mask beside a
         /// group drawn without team colour is ignored with a note. Unity main thread only.

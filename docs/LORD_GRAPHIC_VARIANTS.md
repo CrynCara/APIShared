@@ -95,10 +95,16 @@ block-compressed DDS. The slots are chosen independently:
 `atlas_m.png` and `atlas_m.dds` follow the same rule, so a group can combine a DDS colour atlas
 with a lossless PNG mask. PNG is the default image format, while nobody creates a DDS by
 accident: a DDS in the group folder is taken as the package's explicit choice. A PNG beside it
-is kept as the fallback. When the DDS cannot be loaded (unsupported format, unreadable file) or
-a DDS mask does not match the atlas size, the service notes it and loads the PNG of the same
-slot instead, so a stale DDS cannot hide a working PNG. A DDS that loads but holds other
-artwork than the PNG is used as it is; remove stale DDS files when the PNG changes.
+is kept as the fallback.
+
+The colour atlas and the mask are chosen together. The service tries the atlases in order
+(`atlas.dds`, then `atlas.png`) and, for each atlas that yields sprites, the masks in order
+(`atlas_m.dds`, then `atlas_m.png`); the first mask of the same size as the atlas completes the
+group. When no mask fits an atlas, that atlas is released and the next one is tried. A readable
+4096x4096 `atlas.dds` beside a matching 2048x2048 `atlas.png` + `atlas_m.png` therefore loads
+the PNG pair, and a stale or unsupported DDS cannot hide a working PNG. Each mask is read at most
+once. The group is skipped only when no combination fits. A DDS that loads and fits but holds
+other artwork than the PNG is used as it is; remove stale DDS files when the PNG changes.
 `atlas.json` stays the same for both formats.
 
 The DDS goes through the Script Extender's `TextureExtensions.LoadDds` and must meet its rules:
@@ -226,9 +232,13 @@ These notes concern a single group and name the file that was actually chosen, P
 | No colour atlas or no `atlas.json` | `<group>: atlas.png (or atlas.dds) or atlas.json missing, skipped.` |
 | Unit group without a mask | `<group>: unit group without team-colour mask atlas_m.png (or atlas_m.dds) skipped.` |
 | Colour atlas unreadable, or no frame fits | `<group>: no sprite could be loaded from atlas.dds (a DDS must be BC1, BC3 or BC7; see the Script Extender log for the reason)`; the hint is added for DDS files only |
-| DDS atlas unreadable, PNG beside it | `<group>: no sprite could be loaded from atlas.dds (...); using atlas.png instead.` (the group is kept) |
-| DDS mask unreadable or of another size, PNG beside it | `<group>: atlas_m.dds must be readable and match the atlas size (...); using atlas_m.png instead.` (the group is kept) |
-| Mask unreadable or of another size | `<group>: atlas_m.dds must be readable and match the atlas size (atlas.dds is 4096x4096, the mask 2048x2048); group skipped.` |
+| DDS atlas unreadable, PNG beside it | `<group>: no sprite could be loaded from atlas.dds (...); trying atlas.png instead.` |
+| A mask does not fit the atlas, another mask is left | `<group>: atlas_m.dds must be readable and match the atlas size (...); trying atlas_m.png.` |
+| No mask fits the atlas, another atlas is left | `<group>: atlas_m.png must be readable and match the atlas size (atlas.dds is 4096x4096, the mask 2048x2048); trying atlas.png instead.` |
+| No combination fits | the last note ends in `; group skipped.` |
+
+A `trying ...` note alone does not mean a problem with the result: when a later combination fits,
+the group loads with it. Check for `group skipped.` to find groups that were dropped.
 
 ## Selection order
 
