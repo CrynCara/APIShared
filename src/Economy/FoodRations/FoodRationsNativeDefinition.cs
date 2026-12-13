@@ -12,12 +12,16 @@ namespace APIShared.Economy
     //            accumulated units runs the eat block 0xCEE38..0xCEECC: stores the variety, advances
     //            the rotation cursor to the next food in stock and removes one unit through 0xB7D80
     //   0xCDB20  ends with 0xCB9D0 again
-    // Three spans are replaced, all or nothing:
-    //   Totals 0xCE1AD/12   the call into the building loop; registered edible units are added to 0x209C
-    //   Types  0xCB9D0/763  the whole "food types in store" function; registered foods count as types
-    //   Eat    0xCEE38/148  the eat block; the rotation runs over four native and eight registered slots
-    // 0xCEE32 (the JLE that skips the eat block) and 0xCEECC (the loop continuation, target of the eat
-    // stub's return jump) are observed; 0xC60F0 and 0xB7D80 are only called, through their live entry.
+    // Three spans are replaced by inline stubs, all or nothing:
+    //   Totals 0xCE1AD/19   LEA RCX,[M]; CALL 0xC60F0; LEA RCX,[next manager]. The stub calls the building
+    //                       loop, adds registered edible units to 0x209C, loads the next manager and
+    //                       returns to the unchanged CALL 0x7D280 at 0xCE1C0
+    //   Types  0xCB9D0/763  the whole "food types in store" function; the hook displaces its first 16
+    //                       bytes and the stub never returns into the rest
+    //   Eat    0xCEE38/148  the eat block; the hook displaces its first 18 bytes, the stub runs the
+    //                       rotation over four native and eight registered slots and jumps to 0xCEECC
+    // 0xCEE32 (the JLE that skips the eat block), 0xCEECC (the loop continuation) and 0xCE1C0 are
+    // observed; 0xC60F0 and 0xB7D80 are only called, through their live entry.
     internal static class FoodRationsNativeDefinition
     {
         internal const string SiteGroup = "Economy.FoodRations";
@@ -27,14 +31,17 @@ namespace APIShared.Economy
         internal const int BuildingManagerRva = 0x64CCBB0;
         internal const int BuildingLoopRva = 0xC60F0;
         internal const int SubtractRva = 0xB7D80;
-        internal const int TotalsRva = 0xCE1AD, TotalsLength = 12;
-        internal const int TypesRva = 0xCB9D0, TypesLength = 763;
-        internal const int EatRva = 0xCEE38, EatLength = 148;
+        internal const int NextManagerRva = 0x405EDB0;   // target of the second LEA in the totals span
+        internal const int TotalsRva = 0xCE1AD, TotalsLength = 19;
+        internal const int TotalsNextRva = 0xCE1C0, TotalsNextLength = 5;
+        internal const int TypesRva = 0xCB9D0, TypesLength = 763, TypesHookLength = 16;
+        internal const int EatRva = 0xCEE38, EatLength = 148, EatHookLength = 18;
         internal const int GuardRva = 0xCEE32, GuardLength = 6;
         internal const int ContinuationRva = 0xCEECC, ContinuationLength = 22;
 
         // SHA-256 of the original bytes; none of the spans contains a relocation.
-        internal const string TotalsSha = "2D8345002740DC950ED3AE91865232B841F527DD848A4937BF8932307FCAE55A";
+        internal const string TotalsSha = "DD7061F1756000F7307E8CB32B7C88C8EEE34AF0F4BE830BD0681AB9EBF71842";
+        internal const string TotalsNextSha = "EF721C2D3E27C0FEE08EFA8378B1E02BEDEB0F05A4681030A6FC8DB027B59DB8";
         internal const string TypesSha = "80E3E0D60A33024785C58422D65A0E3802CDD4D3A6F4FBAFA1FDCD1AFD80A96F";
         internal const string EatSha = "B132D92ABC37985B656AF2DF2A6A19236612E187DCE287A9E815AE3C79FF8FF4";
         internal const string GuardSha = "41EE10E94E5F1EE7BD865797F66A18BF3CB10252470F78DC8FEF2B87CBA48273";
@@ -57,6 +64,7 @@ namespace APIShared.Economy
         internal static NativeSiteSpan[] Spans() => new[]
         {
             new NativeSiteSpan(TotalsRva, TotalsLength, NativeSiteMode.Exclusive, TotalsSha),
+            new NativeSiteSpan(TotalsNextRva, TotalsNextLength, NativeSiteMode.Observe, TotalsNextSha),
             new NativeSiteSpan(TypesRva, TypesLength, NativeSiteMode.Exclusive, TypesSha),
             new NativeSiteSpan(EatRva, EatLength, NativeSiteMode.Exclusive, EatSha),
             new NativeSiteSpan(GuardRva, GuardLength, NativeSiteMode.Observe, GuardSha),

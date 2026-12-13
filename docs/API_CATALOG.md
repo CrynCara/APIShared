@@ -82,6 +82,16 @@ arrival and a qualified critical save owner are required. See
 material passive-record save-policy change, and the
 [compiled example](../examples/ThirdPartyMod/ExternalCargoExample.cs).
 
+## Registered ration foods
+
+`APIShared.Economy.FoodRations.TryRegister(ownerGuid, foodId, source, out food, out reason)`
+registers a food that is eaten like the four native foods: it counts in the food total and
+the food types, takes its turn in the native rotation and is withdrawn from the owner's
+storage in the next simulation tick. `TryRegisterStoredGood` binds a NativeStorage Granary
+good. APIShared owns the three native ration sites once and writes them on the first
+registration; up to eight foods share them. Storage, art, UI, trade and saves stay with
+the owner. See [usage, limits and implementation](FOOD_RATIONS.md).
+
 ## Custom goods inventory
 
 `APIShared.Goods.CustomGoodsInventory` in the game-independent Content assembly
@@ -485,6 +495,7 @@ Member-level documentation is also shipped as `APIShared.xml` beside the DLL.
 | Feature | Public contracts / entry | Behavior / hook owner | Example |
 |---|---|---|---|
 | Client and readiness | [ModApiClient](../src/Core/ModApiClient.cs), [core contracts](../src/Core/Contracts.cs) | [ApiSharedRuntime](../src/Core/ApiSharedRuntime.cs) | [Plugin](../examples/ThirdPartyMod/ExamplePlugin.cs) |
+| Registered ration foods | [Registration, source and handle](../src/Economy/FoodRations/FoodRationsContracts.cs) | [Tick and popularity](../src/Economy/FoodRations/FoodRationsRuntime.cs), [site owner](../src/Economy/FoodRations/FoodRationsNativeRuntime.cs), [stubs](../src/Economy/FoodRations/FoodRationsNativeAssembly.cs) | [Usage](FOOD_RATIONS.md#usage) |
 | External production cargo | [Cargo snapshots and methods](../src/Economy/Storage/NativeStorageCargo.Contracts.cs) | [Closed cargo engine](../src/Economy/Storage/NativeStorageCargoEngine.cs), [world state](../src/Economy/Storage/NativeStorageState.Cargo.cs), [prepared load](../src/Economy/Storage/NativeStoragePreparedLoad.cs) | [Cargo and custody](../examples/ThirdPartyMod/ExternalCargoExample.cs) |
 | Stockpile sectors | [Stockpile goods, sectors and looks](../src/Economy/Storage/NativeStorageStockpile.Contracts.cs) | [Runtime](../src/Economy/Storage/NativeStorageRuntime.Stockpile.cs), [claim state](../src/Economy/Storage/NativeStorageState.Stockpile.cs), [BD490 cohort](../src/Economy/Storage/NativeStockpileNativeRuntime.cs) | [Stockpile sectors](NATIVE_STORAGE.md#stockpile-sectors) |
 | Saved-good retirement | [Owner handle and immutable plan](../src/Economy/Storage/NativeStorageRetirement.Contracts.cs) | [Retirement owner](../src/Economy/Storage/NativeStorageRuntime.Retirement.cs), [state transform](../src/Economy/Storage/NativeStorageState.Retirement.cs) | [Alternative storage startup](../examples/ThirdPartyMod/NativeStorageExample.cs) |

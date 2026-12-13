@@ -6,8 +6,8 @@ using D = APIShared.Economy.FoodRationsNativeDefinition;
 
 namespace APIShared.Economy
 {
-    // Machine code of the three ration stubs. Depends on Iced and the definition only, so the native
-    // test program executes exactly these bytes against a rebuilt player state.
+    // Generators of the three ration stubs. They depend on Iced and the definition only, so the native
+    // test program executes exactly this code against a rebuilt player state.
     //
     // Data block (own read/write memory, never freed; Int32 fields). Per-food tables hold sixteen
     // Int32 per food slot, indexed by player ID; per-player tables are indexed by player ID:
@@ -36,31 +36,28 @@ namespace APIShared.Economy
             public ulong GameState;        // G
             public ulong BuildingManager;  // M, first argument of 0xC60F0 and 0xB7D80
             public ulong BuildingLoop;     // 0xC60F0
+            public ulong NextManager;      // RCX of the unchanged call after the totals span
             public ulong Subtract;         // 0xB7D80 (an Extender detour stays effective: called through the live entry)
             public ulong Continuation;     // 0xCEECC
             public ulong Data;
+
+            internal void Validate()
+            {
+                if (GameState == 0 || BuildingManager == 0 || BuildingLoop == 0 || NextManager == 0 || Subtract == 0 ||
+                    Continuation == 0 || Data == 0)
+                    throw new InvalidOperationException("Ration stub targets are incomplete.");
+            }
         }
 
-        internal sealed class Code
-        {
-            public byte[] Bytes;
-            public ulong TypesEntry, EatEntry, TotalsEntry;
-            public int CodeLength;                           // machine code; unwind data follows
-            public int UnwindTableOffset, UnwindEntryCount;  // RUNTIME_FUNCTION[] relative to the code base
-        }
+        // Every stub embeds absolute addresses only, so its bytes do not depend on where the hook
+        // backend places it.
 
-        internal static Code Build(ulong codeBase, Targets t)
+        internal static void EmitTypes(Assembler a, Targets t)
         {
-            if (t == null || codeBase == 0 || t.GameState == 0 || t.BuildingManager == 0 || t.BuildingLoop == 0 ||
-                t.Subtract == 0 || t.Continuation == 0 || t.Data == 0)
-                throw new InvalidOperationException("Ration stub targets are incomplete.");
-            var a = new Assembler(64);
-            Label types = a.CreateLabel(), eat = a.CreateLabel(), totals = a.CreateLabel();
-
+            t.Validate();
             // Types: complete replacement of 0xCB9D0 (RCX = G). As the original: active players only,
             // 0x20A0 = native stocks above zero + registered foods with edible units. The original
             // changes RAX and RDX only; R8 and R9 are saved here.
-            a.Label(ref types);
             a.push(r8);
             a.push(r9);
             a.lea(r8, __[rcx + (D.RecordsFromG + D.Stride)]);
@@ -100,11 +97,14 @@ namespace APIShared.Economy
             a.pop(r9);
             a.pop(r8);
             a.ret();
+        }
 
+        internal static void EmitEat(Assembler a, Targets t)
+        {
+            t.Validate();
             // Eat: entered by a jump at 0xCEE38 inside 0xCEBF0. RBX = P(p) + 0x1D4, EDI = player, RSP
             // 16-aligned, [RSP+0x20] = fifth argument slot. Free: RAX, RCX, RDX, R8-R11. Demand, ration
             // level and the AI factor are already applied; this block only chooses and removes one unit.
-            a.Label(ref eat);
             a.mov(eax, __dword_ptr[rbx + (D.TypesField - D.RbxBias)]);
             a.mov(r10, t.Data);
             a.mov(edx, edi);
@@ -166,11 +166,17 @@ namespace APIShared.Economy
                 a.jmp(rax);
             }
 
-            // Totals: replaces LEA RCX,[M]; CALL 0xC60F0 at 0xCE1AD and is entered by CALL RAX. Runs the
-            // native building loop first, then adds each active player's edible registered units to 0x209C
-            // before the AI, the month estimate and the HUD read it.
-            a.Label(ref totals);
-            a.sub(rsp, 0x28);
+        }
+
+        // Totals: entered by a jump at 0xCE1AD inside 0xCDE60, where the original code is about to
+        // CALL (RSP 16-aligned, the caller's shadow space is free). Runs the native building loop first,
+        // then adds each active player's edible registered units to 0x209C before the AI, the month
+        // estimate and the HUD read it, loads the displaced second LEA's manager and returns to the
+        // unchanged CALL at <back>. RAX is dead there: the callee overwrites it.
+        internal static void EmitTotals(Assembler a, ulong back, Targets t)
+        {
+            t.Validate();
+            if (back == 0) throw new InvalidOperationException("Ration totals stub needs its return address.");
             a.mov(rcx, t.BuildingManager);
             a.mov(rax, t.BuildingLoop);
             a.call(rax);
@@ -214,82 +220,19 @@ namespace APIShared.Economy
                 a.cmp(edx, 9);
                 a.jl(loop);
             }
-            a.add(rsp, 0x28);
-            a.ret();
+            a.mov(rcx, t.NextManager);
+            a.mov(rax, back);
+            a.jmp(rax);
+        }
 
+        /// <summary>Assembles one stub at <paramref name="address"/>; used by the native tests.</summary>
+        internal static byte[] Assemble(Action<Assembler> emit, ulong address)
+        {
+            var a = new Assembler(64);
+            emit(a);
             var writer = new ListWriter();
-            AssemblerResult result = a.Assemble(writer, codeBase, BlockEncoderOptions.ReturnNewInstructionOffsets);
-            var code = new Code
-            {
-                TypesEntry = result.GetLabelRIP(types),
-                EatEntry = result.GetLabelRIP(eat),
-                TotalsEntry = result.GetLabelRIP(totals),
-                CodeLength = writer.Bytes.Count
-            };
-            AppendUnwind(writer.Bytes, codeBase, code);
-            code.Bytes = writer.Bytes.ToArray();
-            return code;
-        }
-
-        // x64 UNWIND_INFO and a RUNTIME_FUNCTION table behind the code, for RtlAddFunctionTable with the
-        // code base as BaseAddress, so SEH unwinding and crash dumps pass through the stubs:
-        //   types   PUSH R8; PUSH R9   prolog 4: PUSH_NONVOL R9 @4, R8 @2
-        //   eat     runs in the frame of 0xCEBF0; that function's unwind data flattened (prolog 0):
-        //           chained 0xCEC23: SAVE_NONVOL R14@0x30, RDI@0x38, RSI@0x60, RBP@0x50;
-        //           parent 0xCEBF0: ALLOC_SMALL 0x40, PUSH_NONVOL RBX
-        //   totals  SUB RSP,0x28       prolog 4: ALLOC_SMALL 0x28
-        internal static readonly byte[] TypesUnwind = { 0x01, 0x04, 0x02, 0x00, 0x04, 0x90, 0x02, 0x80 };
-        internal static readonly byte[] EatUnwind =
-        {
-            0x01, 0x00, 0x0A, 0x00,
-            0x00, 0xE4, 0x06, 0x00,
-            0x00, 0x74, 0x07, 0x00,
-            0x00, 0x64, 0x0C, 0x00,
-            0x00, 0x54, 0x0A, 0x00,
-            0x00, 0x72,
-            0x00, 0x30
-        };
-        internal static readonly byte[] TotalsUnwind = { 0x01, 0x04, 0x01, 0x00, 0x04, 0x42, 0x00, 0x00 };
-
-        private static void AppendUnwind(List<byte> bytes, ulong codeBase, Code code)
-        {
-            int types = (int)(code.TypesEntry - codeBase), eat = (int)(code.EatEntry - codeBase), totals = (int)(code.TotalsEntry - codeBase);
-            if (!(types < eat && eat < totals && totals < code.CodeLength))
-                throw new InvalidOperationException("Unexpected ration stub order.");
-            while (bytes.Count % 4 != 0) bytes.Add(0xCC);
-            int typesInfo = Put(bytes, TypesUnwind), eatInfo = Put(bytes, EatUnwind), totalsInfo = Put(bytes, TotalsUnwind);
-            code.UnwindTableOffset = bytes.Count;
-            code.UnwindEntryCount = 3;
-            // (Begin, End, UnwindData) per entry, ascending by Begin.
-            foreach (int value in new[] { types, eat, typesInfo, eat, totals, eatInfo, totals, code.CodeLength, totalsInfo })
-                for (int i = 0; i < 4; i++) bytes.Add((byte)(value >> (8 * i)));
-        }
-
-        private static int Put(List<byte> bytes, byte[] info)
-        {
-            int at = bytes.Count;
-            bytes.AddRange(info);
-            while (bytes.Count % 4 != 0) bytes.Add(0);
-            return at;
-        }
-
-        /// <summary>The bytes for 0xCEE38: an absolute jump into the eat stub, the rest INT3 (never executed).</summary>
-        internal static byte[] EatSitePatch(ulong eatEntry, int length)
-        {
-            var patch = new byte[length];
-            for (int i = 0; i < patch.Length; i++) patch[i] = 0xCC;
-            Buffer.BlockCopy(AbsoluteBranch(eatEntry, true), 0, patch, 0, 12);
-            return patch;
-        }
-
-        /// <summary>Twelve bytes: MOV RAX, imm64; JMP RAX or CALL RAX.</summary>
-        internal static byte[] AbsoluteBranch(ulong target, bool jump)
-        {
-            var bytes = new byte[12];
-            bytes[0] = 0x48; bytes[1] = 0xB8;
-            for (int i = 0; i < 8; i++) bytes[2 + i] = (byte)(target >> (8 * i));
-            bytes[10] = 0xFF; bytes[11] = jump ? (byte)0xE0 : (byte)0xD0;
-            return bytes;
+            a.Assemble(writer, address);
+            return writer.Bytes.ToArray();
         }
 
         private sealed class ListWriter : CodeWriter

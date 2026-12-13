@@ -17,14 +17,6 @@ internal static unsafe class Program
 {
     [DllImport("kernel32", SetLastError = true)]
     private static extern IntPtr VirtualAlloc(IntPtr address, UIntPtr size, uint type, uint protect);
-    [DllImport("kernel32")]
-    private static extern bool RtlAddFunctionTable(IntPtr functionTable, uint entryCount, ulong baseAddress);
-    [DllImport("kernel32")]
-    private static extern IntPtr RtlLookupFunctionEntry(ulong controlPc, out ulong imageBase, IntPtr historyTable);
-    [DllImport("kernel32")]
-    private static extern IntPtr RtlVirtualUnwind(uint handlerType, ulong imageBase, ulong controlPc, IntPtr functionEntry,
-        IntPtr context, out IntPtr handlerData, out ulong establisherFrame, IntPtr contextPointers);
-
     [UnmanagedFunctionPointer(CallingConvention.Winapi)] private delegate void TypesFn(IntPtr g);
     [UnmanagedFunctionPointer(CallingConvention.Winapi)] private delegate void TotalsFn();
     [UnmanagedFunctionPointer(CallingConvention.Winapi)] private delegate void EatFn(IntPtr rbx, int player);
@@ -32,7 +24,9 @@ internal static unsafe class Program
     private static int failures;
     private static byte* G, Data;
     private static long* SubLog, LoopLog;
-    private const ulong FakeManager = 0x1122334455667788;
+    private const ulong FakeManager = 0x1122334455667788, FakeNextManager = 0x2233445566778899;
+
+    private static bool Same(byte[] x, byte[] y) => x.AsSpan().SequenceEqual(y);
 
     private static IntPtr Alloc(int size, bool executable) =>
         VirtualAlloc(IntPtr.Zero, new UIntPtr((uint)size), 0x3000, executable ? 0x40u : 0x04u);
@@ -67,7 +61,8 @@ internal static unsafe class Program
         // Stand-ins: the 0xB7D80 one logs RCX, RDX, R8, R9 and the fifth argument [RSP+0x28]; the
         // 0xC60F0 one logs RCX. Both record RSP to prove the stack alignment at entry.
         var h = new Assembler(64);
-        Label subtract = h.CreateLabel(), loop = h.CreateLabel(), wrap = h.CreateLabel(), continuation = h.CreateLabel();
+        Label subtract = h.CreateLabel(), loop = h.CreateLabel(), wrap = h.CreateLabel(), continuation = h.CreateLabel(),
+              totalsSite = h.CreateLabel(), totalsBack = h.CreateLabel();
         h.Label(ref subtract);
         h.mov(rax, (ulong)SubLog);
         h.mov(r11d, __dword_ptr[rax]);
@@ -112,42 +107,50 @@ internal static unsafe class Program
         h.add(rsp, 0x40);
         h.pop(r14); h.pop(rsi); h.pop(rbp); h.pop(rdi); h.pop(rbx);
         h.ret();
+        // Totals site: as inside 0xCDE60 the stack is 16-aligned with free shadow space when the hook's
+        // jump is taken; the stub returns to 'totalsBack' (the unchanged CALL at 0xCE1C0 in the game),
+        // where RCX must hold the next manager.
+        h.Label(ref totalsSite);
+        h.sub(rsp, 0x28);
+        h.mov(rax, (ulong)cell);
+        h.jmp(__qword_ptr[rax + 0x40]);
+        h.Label(ref totalsBack);
+        h.mov(rax, (ulong)cell);
+        h.mov(__qword_ptr[rax + 0x48], rcx);
+        h.add(rsp, 0x28);
+        h.ret();
         var helperBytes = new List<byte>();
         AssemblerResult helper = h.Assemble(new Writer(helperBytes), (ulong)helpers, BlockEncoderOptions.ReturnNewInstructionOffsets);
         Marshal.Copy(helperBytes.ToArray(), 0, (IntPtr)helpers, helperBytes.Count);
 
-        A.Code code = A.Build((ulong)stubs, new A.Targets
+        var targets = new A.Targets
         {
             GameState = (ulong)G,
             BuildingManager = FakeManager,
             BuildingLoop = helper.GetLabelRIP(loop),
+            NextManager = FakeNextManager,
             Subtract = helper.GetLabelRIP(subtract),
             Continuation = helper.GetLabelRIP(continuation),
             Data = (ulong)Data
-        });
-        Marshal.Copy(code.Bytes, 0, (IntPtr)stubs, code.Bytes.Length);
-        Console.WriteLine("stubs: " + code.CodeLength + " bytes of code, " + code.Bytes.Length + " with unwind data");
-        Check(code.Bytes.Length <= 0x1000 && A.DataSize <= 0x1000, "stubs and data block fit one page each");
+        };
+        // The three stubs at separate addresses, as the hook backend places them.
+        byte[] typesCode = A.Assemble(a => A.EmitTypes(a, targets), (ulong)stubs);
+        byte[] eatCode = A.Assemble(a => A.EmitEat(a, targets), (ulong)stubs + 0x400);
+        byte[] totalsCode = A.Assemble(a => A.EmitTotals(a, helper.GetLabelRIP(totalsBack), targets), (ulong)stubs + 0x800);
+        Marshal.Copy(typesCode, 0, (IntPtr)stubs, typesCode.Length);
+        Marshal.Copy(eatCode, 0, (IntPtr)(stubs + 0x400), eatCode.Length);
+        Marshal.Copy(totalsCode, 0, (IntPtr)(stubs + 0x800), totalsCode.Length);
+        Console.WriteLine("stubs: types " + typesCode.Length + ", eat " + eatCode.Length + ", totals " + totalsCode.Length + " bytes");
+        Check(typesCode.Length <= 0x400 && eatCode.Length <= 0x400 && totalsCode.Length <= 0x400 && A.DataSize <= 0x1000, "stubs and data block fit their pages");
+        Check(Same(typesCode, A.Assemble(a => A.EmitTypes(a, targets), 0x7FF000000000)) &&
+              Same(eatCode, A.Assemble(a => A.EmitEat(a, targets), 0x7FF000000000)) &&
+              Same(totalsCode, A.Assemble(a => A.EmitTotals(a, helper.GetLabelRIP(totalsBack), targets), 0x7FF000000000)),
+              "stub bytes do not depend on the stub address");
+        *(ulong*)cell = (ulong)(stubs + 0x400);
+        *(ulong*)(cell + 0x40) = (ulong)(stubs + 0x800);
 
-        // The real patch bytes, rebuilt in executable memory: the types entry (a CALL lands on MOV RAX/JMP
-        // RAX), the totals site (SUB RSP,8 as inside 0xCDE60, MOV RAX/CALL RAX, ADD RSP,8, RET) and the
-        // eat site (MOV RAX/JMP RAX + INT3), entered from the wrapper.
-        byte* sites = (byte*)Alloc(0x1000, true);
-        byte[] typesSite = A.AbsoluteBranch(code.TypesEntry, true);
-        var totalsSite = new List<byte> { 0x48, 0x83, 0xEC, 0x08 };
-        totalsSite.AddRange(A.AbsoluteBranch(code.TotalsEntry, false));
-        totalsSite.AddRange(new byte[] { 0x48, 0x83, 0xC4, 0x08, 0xC3 });
-        byte[] eatSite = A.EatSitePatch(code.EatEntry, D.EatLength);
-        Marshal.Copy(typesSite, 0, (IntPtr)sites, typesSite.Length);
-        Marshal.Copy(totalsSite.ToArray(), 0, (IntPtr)(sites + 0x100), totalsSite.Count);
-        Marshal.Copy(eatSite, 0, (IntPtr)(sites + 0x200), eatSite.Length);
-        Check(typesSite.Length == D.TotalsLength && typesSite[0] == 0x48 && typesSite[1] == 0xB8 && typesSite[10] == 0xFF && typesSite[11] == 0xE0,
-            "site patch: twelve bytes MOV RAX,imm64; JMP RAX");
-        Check(eatSite.Length == D.EatLength && eatSite[12] == 0xCC && eatSite[D.EatLength - 1] == 0xCC, "eat site: rest is INT3");
-        *(ulong*)cell = (ulong)(sites + 0x200);
-
-        var types = (TypesFn)Marshal.GetDelegateForFunctionPointer((IntPtr)sites, typeof(TypesFn));
-        var totals = (TotalsFn)Marshal.GetDelegateForFunctionPointer((IntPtr)(sites + 0x100), typeof(TotalsFn));
+        var types = (TypesFn)Marshal.GetDelegateForFunctionPointer((IntPtr)stubs, typeof(TypesFn));
+        var totals = (TotalsFn)Marshal.GetDelegateForFunctionPointer((IntPtr)(long)helper.GetLabelRIP(totalsSite), typeof(TotalsFn));
         var eatWrapped = (EatFn)Marshal.GetDelegateForFunctionPointer((IntPtr)(long)helper.GetLabelRIP(wrap), typeof(EatFn));
         void Eat(int player) => eatWrapped((IntPtr)(Record(player) + D.RbxBias), player);
         // What one eat event removed: a native goods ID (10..13), 100 + slot for a registered food, 0 for nothing.
@@ -197,6 +200,7 @@ internal static unsafe class Program
         totals();
         Check(*(int*)LoopLog == 1 && (ulong)LoopLog[1] == FakeManager, "totals: 0xC60F0 called once with RCX = manager");
         Check(LoopLog[2] % 16 == 8, "totals: 0xC60F0 entered with an aligned stack");
+        Check(*(ulong*)(cell + 0x48) == FakeNextManager, "totals: returns with RCX = next manager");
         Check(F(1, D.StockTotal) == 105 && F(2, D.StockTotal) == 202 && F(5, D.StockTotal) == 509, "totals: one registered food added");
         Check(F(7, D.StockTotal) == 707 && F(8, D.StockTotal) == 803, "totals: several registered foods added");
         Check(F(3, D.StockTotal) == 300 && F(4, D.StockTotal) == 400 && F(6, D.StockTotal) == 600, "totals: inactive / without registered food unchanged");
@@ -256,50 +260,6 @@ internal static unsafe class Program
         F(1, D.CursorField) = 99;
         Check(Event(1) == 10, "eat: cursor 99 -> bread");
 
-        // ---- unwind data (RtlAddFunctionTable / RtlVirtualUnwind) of all three stubs
-        Check(RtlAddFunctionTable((IntPtr)(stubs + code.UnwindTableOffset), (uint)code.UnwindEntryCount, (ulong)stubs), "unwind: RtlAddFunctionTable");
-        int AfterCallRax(ulong from, ulong to)
-        {
-            for (ulong at = from; at + 1 < to; at++)
-                if (stubs[at - (ulong)stubs] == 0xFF && stubs[at + 1 - (ulong)stubs] == 0xD0) return (int)(at + 2 - (ulong)stubs);
-            return -1;
-        }
-        long* stack = (long*)Alloc(0x1000, false) + 64;
-        byte* context = (byte*)Alloc(0x1000, false);
-        // Returns Rsp, Rip, Rbx, Rbp, Rsi, Rdi, R8, R9, R14 after one unwind step.
-        bool Unwind(ulong pc, long rsp, out long[] registers)
-        {
-            for (int i = 0; i < 0x4D0; i++) context[i] = 0;
-            *(uint*)(context + 0x30) = 0x10000B;
-            *(long*)(context + 0x98) = rsp;
-            *(ulong*)(context + 0xF8) = pc;
-            IntPtr function = RtlLookupFunctionEntry(pc, out ulong imageBase, IntPtr.Zero);
-            registers = null;
-            if (function == IntPtr.Zero || imageBase != (ulong)stubs) return false;
-            RtlVirtualUnwind(0, imageBase, pc, function, (IntPtr)context, out _, out _, IntPtr.Zero);
-            registers = new[] { *(long*)(context + 0x98), *(long*)(context + 0xF8), *(long*)(context + 0x90), *(long*)(context + 0xA0),
-                                *(long*)(context + 0xA8), *(long*)(context + 0xB0), *(long*)(context + 0xB8), *(long*)(context + 0xC0), *(long*)(context + 0xE8) };
-            return true;
-        }
-        ulong end = (ulong)stubs + (ulong)code.CodeLength;
-        long sp = (long)stack;
-        // Eat after CALL 0xB7D80: the frame of 0xCEBF0. [+0x30] R14, [+0x38] RDI, [+0x40] RBX, [+0x48] return, [+0x50] RBP, [+0x60] RSI.
-        stack[0x30 / 8] = 0x1414; stack[0x38 / 8] = 0x7D7D; stack[0x40 / 8] = 0xB0B0; stack[0x48 / 8] = 0x5EED; stack[0x50 / 8] = 0xB9B9; stack[0x60 / 8] = 0x5151;
-        int eatPc = AfterCallRax(code.EatEntry, code.TotalsEntry);
-        Check(eatPc > 0 && Unwind((ulong)stubs + (ulong)eatPc, sp, out long[] e) &&
-              e[0] == sp + 0x50 && e[1] == 0x5EED && e[2] == 0xB0B0 && e[3] == 0xB9B9 && e[4] == 0x5151 && e[5] == 0x7D7D && e[8] == 0x1414,
-              "unwind eat: as 0xCEBF0 (RBX, RBP, RSI, RDI, R14, return, RSP + 0x50)");
-        stack[0x28 / 8] = 0x1A1A;
-        int totalsPc = AfterCallRax(code.TotalsEntry, end);
-        Check(totalsPc > 0 && Unwind((ulong)stubs + (ulong)totalsPc, sp, out long[] t) && t[0] == sp + 0x30 && t[1] == 0x1A1A,
-              "unwind totals: ALLOC_SMALL 0x28");
-        stack[0] = 0x9999; stack[1] = 0x8888; stack[2] = 0x2B2B;
-        Check(Unwind(code.TypesEntry + 4, sp, out long[] y) && y[0] == sp + 24 && y[1] == 0x2B2B && y[6] == 0x8888 && y[7] == 0x9999,
-              "unwind types: PUSH R8, PUSH R9");
-        Check(stubs[code.TypesEntry - (ulong)stubs] == 0x41 && stubs[code.TypesEntry + 2 - (ulong)stubs] == 0x41 &&
-              stubs[code.TotalsEntry - (ulong)stubs] == 0x48 && stubs[code.TotalsEntry + 3 - (ulong)stubs] == 0x28,
-              "prologs match the unwind data (PUSH R8, PUSH R9; SUB RSP,0x28)");
-
         Console.WriteLine(failures == 0 ? "ALL CHECKS PASSED" : failures + " FAILED");
         return failures == 0 ? 0 : 1;
     }
@@ -341,8 +301,12 @@ internal static unsafe class Program
         byte[] totalsBytes = At(D.TotalsRva, D.TotalsLength);
         Check(totalsBytes[0] == 0x48 && totalsBytes[1] == 0x8D && totalsBytes[2] == 0x0D && totalsBytes[7] == 0xE8 &&
               D.TotalsRva + 7 + BitConverter.ToInt32(totalsBytes, 3) == D.BuildingManagerRva &&
-              D.TotalsRva + 12 + BitConverter.ToInt32(totalsBytes, 8) == D.BuildingLoopRva,
-              "image: totals site is LEA RCX,[manager]; CALL 0xC60F0");
+              D.TotalsRva + 12 + BitConverter.ToInt32(totalsBytes, 8) == D.BuildingLoopRva &&
+              totalsBytes[12] == 0x48 && totalsBytes[13] == 0x8D && totalsBytes[14] == 0x0D &&
+              D.TotalsRva + 19 + BitConverter.ToInt32(totalsBytes, 15) == D.NextManagerRva,
+              "image: totals site is LEA RCX,[manager]; CALL 0xC60F0; LEA RCX,[next manager]");
+        Check(D.TotalsRva + D.TotalsLength == D.TotalsNextRva && At(D.TotalsNextRva, 1)[0] == 0xE8, "image: a CALL follows the totals site");
+        Span("totals continuation", D.TotalsNextRva, D.TotalsNextLength, D.TotalsNextSha);
         Check(D.GuardRva + D.GuardLength == D.EatRva && D.EatRva + D.EatLength == D.ContinuationRva, "image: guard, eat block and continuation are adjacent");
     }
 

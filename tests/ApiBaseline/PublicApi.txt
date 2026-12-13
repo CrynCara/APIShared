@@ -862,6 +862,27 @@ APIShared.Economy.FearPopularityRegistration | public void SetLevelContributions
 APIShared.Economy.FearPopularityRegistration | public void SetLevelModifiers(System.Collections.Generic.IReadOnlyDictionary<int, APIShared.Economy.PopularityModifierValues> contributions)
 APIShared.Economy.FearPopularityRegistration | public void SetMultiplier(decimal? multiplier)
 APIShared.Economy.FearPopularityRegistration | public void SetTargetedLevelContributions(System.Collections.Generic.IReadOnlyDictionary<int, APIShared.Economy.PopularityOverrideValues> contributions)
+APIShared.Economy.FoodRationSource | public sealed class APIShared.Economy.FoodRationSource
+APIShared.Economy.FoodRationSource | public .ctor(APIShared.Economy.FoodStockReader readStock, APIShared.Economy.FoodWithdrawal withdraw)
+APIShared.Economy.FoodRationSource | public APIShared.Economy.FoodStockReader ReadStock { get; }
+APIShared.Economy.FoodRationSource | public APIShared.Economy.FoodWithdrawal Withdraw { get; }
+APIShared.Economy.FoodRationSource | public System.Func<bool> IsEnabled { get; set; }
+APIShared.Economy.FoodRations | public static class APIShared.Economy.FoodRations
+APIShared.Economy.FoodRations | public const int MaximumCountedStock = 100000
+APIShared.Economy.FoodRations | public const int MaximumFoods = 8
+APIShared.Economy.FoodRations | public const int TickOrder = 100
+APIShared.Economy.FoodRations | public const int VarietyBonusAboveFour = 25
+APIShared.Economy.FoodRations | public static bool IsAvailable { get; }
+APIShared.Economy.FoodRations | public static bool TryRegister(string ownerGuid, string foodId, APIShared.Economy.FoodRationSource source, out APIShared.Economy.RegisteredFood food, out string reason)
+APIShared.Economy.FoodRations | public static bool TryRegisterStoredGood(APIShared.Economy.NativeStoredGood good, System.Func<bool> isEnabled, out APIShared.Economy.RegisteredFood food, out string reason)
+APIShared.Economy.FoodRations | public static bool TryRestoreVarietyEatenFromSimulation(int playerId, int varietyEaten, out string reason)
+APIShared.Economy.FoodRations | public static int GetLastVarietyBonus(int playerId)
+APIShared.Economy.FoodRations | public static int GetNativeUnitsEaten(int playerId)
+APIShared.Economy.FoodRations | public static int GetStoredFoodTypes(int playerId)
+APIShared.Economy.FoodRations | public static int GetVarietyEaten(int playerId)
+APIShared.Economy.FoodRations | public static string Diagnostic { get; }
+APIShared.Economy.FoodStockReader | public delegate bool APIShared.Economy.FoodStockReader(int playerId, out int quantity)
+APIShared.Economy.FoodWithdrawal | public delegate int APIShared.Economy.FoodWithdrawal(int playerId, int quantity)
 APIShared.Economy.GoodsWalletClient | public sealed class APIShared.Economy.GoodsWalletClient
 APIShared.Economy.GoodsWalletClient | public APIShared.Economy.GoodsWalletResult Exchange(APIShared.Goods.CustomGoodsClient goods, long operationSequence, System.Collections.Generic.IReadOnlyList<APIShared.Goods.GoodsChange> changes, int playerId, int goldDelta)
 APIShared.Economy.GoodsWalletClient | public bool IsAvailable { get; }
@@ -1141,6 +1162,18 @@ APIShared.Economy.ProductionGoodsReceived | public static void ConfirmExternalTa
 APIShared.Economy.ProductionGoodsReceivedRegistration | public sealed class APIShared.Economy.ProductionGoodsReceivedRegistration
 APIShared.Economy.ProductionGoodsReceivedRegistration | public void SetEnabled(bool enabled)
 APIShared.Economy.ProductionGoodsReceivedRegistration | public void SetRequiredForMission(bool required, APIShared.GameModes.GameplayModActivationProfile? activation = null)
+APIShared.Economy.RegisteredFood | public sealed class APIShared.Economy.RegisteredFood
+APIShared.Economy.RegisteredFood | public bool IsForbidden(int playerId)
+APIShared.Economy.RegisteredFood | public bool TryRestoreFromSimulation(int playerId, int debt, bool forbidden, out string reason)
+APIShared.Economy.RegisteredFood | public bool TrySetForbiddenFromSimulation(int playerId, bool forbidden, out string reason)
+APIShared.Economy.RegisteredFood | public int GetDebt(int playerId)
+APIShared.Economy.RegisteredFood | public int GetEaten(int playerId)
+APIShared.Economy.RegisteredFood | public int GetEdible(int playerId)
+APIShared.Economy.RegisteredFood | public int RotationIndex { get; }
+APIShared.Economy.RegisteredFood | public long TotalForgiven { get; }
+APIShared.Economy.RegisteredFood | public long TotalWithdrawn { get; }
+APIShared.Economy.RegisteredFood | public string FoodId { get; }
+APIShared.Economy.RegisteredFood | public string OwnerGuid { get; }
 APIShared.Economy.WeaponProduction | public static class APIShared.Economy.WeaponProduction
 APIShared.Economy.WeaponProduction | public static APIShared.Networking.NetworkSendResult RequestSelection(int buildingId, uint globalId, APIShared.Economy.WeaponProductionOptionId optionId, bool allOfType = false)
 APIShared.Economy.WeaponProduction | public static System.Collections.Generic.IReadOnlyList<APIShared.Economy.WeaponProductionOption> GetOptions(SHCDESE.Interop.eStructs buildingType)
