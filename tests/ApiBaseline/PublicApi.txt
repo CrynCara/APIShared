@@ -4362,6 +4362,28 @@ APIShared.Simulation.SimulationClock | public static bool TryGetElapsedTicks(int
 APIShared.Simulation.SimulationTickEvents | public static class APIShared.Simulation.SimulationTickEvents
 APIShared.Simulation.SimulationTickEvents | public static bool TryGetCurrentTick(out int mapTick)
 APIShared.Simulation.SimulationTickEvents | public static bool TryRegister(string ownerGuid, string registrationId, System.Action<int> callback, out string reason, int order = 0)
+APIShared.StableHorseAccess | public sealed class APIShared.StableHorseAccess
+APIShared.StableHorseAccess | public APIShared.StableHorseLinkStatus FindLink(int unitId, uint unitGlobalId, int requiredStableOwner, out APIShared.StableHorseSlot slot)
+APIShared.StableHorseAccess | public System.Collections.Generic.IReadOnlyList<APIShared.StableHorseSlot> FindAvailable(int playerId, int maximum)
+APIShared.StableHorseAccess | public bool Matches(APIShared.StableHorseSlot slot, int unitId, uint unitGlobalId)
+APIShared.StableHorseAccess | public bool TryConsume(APIShared.StableHorseSlot slot, int unitId, uint unitGlobalId, bool reduceStock, bool validateAllLinks, out APIShared.StableHorseConsumption receipt)
+APIShared.StableHorseAccess | public bool TryRelease(APIShared.StableHorseSlot slot, int unitId, uint unitGlobalId)
+APIShared.StableHorseAccess | public bool TryReserve(APIShared.StableHorseSlot slot, int unitId, uint unitGlobalId)
+APIShared.StableHorseAccess | public bool TryRollback(APIShared.StableHorseConsumption receipt)
+APIShared.StableHorseAccess | public bool TryTransfer(APIShared.StableHorseSlot slot, int sourceId, uint sourceGlobalId, int targetId, uint targetGlobalId)
+APIShared.StableHorseAccess | public int CountAvailable(int playerId)
+APIShared.StableHorseAccess | public static APIShared.StableHorseAccess Current { get; }
+APIShared.StableHorseConsumption | public struct APIShared.StableHorseConsumption
+APIShared.StableHorseConsumption | public bool IsValid { get; }
+APIShared.StableHorseLinkStatus | public enum APIShared.StableHorseLinkStatus : int
+APIShared.StableHorseLinkStatus | Inconsistent = 2
+APIShared.StableHorseLinkStatus | Linked = 1
+APIShared.StableHorseLinkStatus | NoLink = 0
+APIShared.StableHorseSlot | public struct APIShared.StableHorseSlot
+APIShared.StableHorseSlot | public int OwnerPlayerId { get; }
+APIShared.StableHorseSlot | public int Slot { get; }
+APIShared.StableHorseSlot | public int StableId { get; }
+APIShared.StableHorseSlot | public uint StableGlobalId { get; }
 APIShared.Statistics.EngineReadbackRegistration | public sealed class APIShared.Statistics.EngineReadbackRegistration
 APIShared.Statistics.EngineReadbackRegistration | public bool TryTakeError(out System.Exception exception)
 APIShared.Statistics.EngineReadbackRegistration | public void Cancel()

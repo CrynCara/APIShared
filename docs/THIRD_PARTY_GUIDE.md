@@ -3176,6 +3176,33 @@ For settings that are scoped to one mission, clear the handle's configuration wh
 that mission ends. Existing save settings decide the policy after a load; the service
 adds no save record. Use `HumanConstructionCosts` for separate human-only charges.
 
+### Stable horse slots
+
+Use [StableHorseAccess.Current](../src/Buildings/StableHorseAccess.cs) when your
+mod needs a stable horse as part of a larger simulation operation. Use
+`CountAvailable` for availability and `FindAvailable` for candidates ordered by
+building ID and zero-based slot. A candidate carries the building's global ID
+and owner. A successful `TryReserve` is the point at which the link exists.
+Check the unit's owner and eligibility before calling it.
+
+Run mutations in the caller's existing authorized, serialized simulation path.
+In multiplayer, execute the same operation on each simulating peer. The API
+does not send commands or decide when a mod feature is active. Discard candidate
+and unit identities at mission end. Undo a successful reservation with
+`TryRelease` and move a reservation with `TryTransfer`. Both preserve stock.
+For consumption, `FindLink` can verify an owned stable through the unit's
+backlink or search all live stables to distinguish an unlinked unit from an
+inconsistent link. `TryConsume` can also validate all occupied slots against
+their units. Pass the caller's stock-reduction decision explicitly.
+Use its receipt only to undo the change before returning from the same
+synchronous game operation.
+
+The game still owns the used-horse recount and replenishment timer. Availability
+uses the current total, used count and fully empty slot pairs. Reservations use
+the game's existing saved fields. The receipt is transient. Loading a save in
+the current format skips the legacy migration that rebuilds reservations from
+knights. Verify save compatibility separately if your mod supports older formats.
+
 ### AI building access exemptions
 
 Register once on the Unity thread using your mod GUID and a stable local ID:

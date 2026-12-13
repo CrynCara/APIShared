@@ -721,6 +721,12 @@ of the player's living, registered Lord on the Unity main thread.
 See the [contract](../src/Players/LordSkins.cs) and the
 [integration guide](THIRD_PARTY_GUIDE.md#identifying-a-lord-skin).
 
+## Stable horse slots
+
+[StableHorseAccess](../src/Buildings/StableHorseAccess.cs) counts free horses, returns
+ordered candidates and checks reservations, release, transfer, consumption and
+same-operation rollback. See [the stable horse integration contract](THIRD_PARTY_GUIDE.md#stable-horse-slots).
+
 ## Checked building access and zero-based indices
 
 `BuildingAccess.TryGetById` resolves one-based building IDs using the current or an
