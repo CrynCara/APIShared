@@ -12,8 +12,9 @@ namespace APIShared
         /// <summary>Protocol 1, the first readiness protocol (development builds only, never released):
         /// nine fields, no version, no record digests.</summary>
         internal const int LegacyVersion = 1;
-        /// <summary>Protocol 2: adds the version, declared simulation record digests and a cancel reason.</summary>
-        internal const int CurrentVersion = 2;
+        /// <summary>Protocol 5 identifies each authenticated record chunk and confirms the selected records together.
+        /// Value 4 remains distinct for the map-readiness packet.</summary>
+        internal const int DigestVersion = 2, PreviousVersion = 3, CurrentVersion = 5;
         internal const int MaximumReasonLength = 1024;
 
         internal int Version = CurrentVersion;
@@ -26,8 +27,8 @@ namespace APIShared
         internal string Reason;
     }
 
-    // Maps use their own Extender channel and fingerprint version. The payload layout
-    // is shared with save readiness, whose protocol version remains unchanged.
+    // Maps and saves use independent Extender channels and versions. Their outer packet fields
+    // are shared, while their operations and the meaning of metadata are channel-specific.
     [MessagePackFormatter(typeof(MapRecordReadinessPacketFormatter))]
     internal sealed class MapRecordReadinessPacket
     {
@@ -96,7 +97,7 @@ namespace APIShared
         }
 
         public SavegameLoadPacket Deserialize(ref MessagePackReader reader, MessagePackSerializerOptions options)
-            => Read(ref reader, SavegameLoadPacket.CurrentVersion);
+            => Read(ref reader, SavegameLoadPacket.CurrentVersion, SavegameLoadPacket.PreviousVersion, SavegameLoadPacket.DigestVersion);
 
         internal static SavegameLoadPacket Read(ref MessagePackReader reader, int currentVersion,
             int? previousVersion = null, int? legacyMapVersion = null)

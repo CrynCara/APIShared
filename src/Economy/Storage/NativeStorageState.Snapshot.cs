@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
+using System.Security.Cryptography;
 using System.Text;
 using APIShared.Goods;
 
@@ -12,6 +13,28 @@ namespace APIShared.Economy
         // "STK1": opens the optional stockpile section of the stores entry.
         private const int StockpileSectionTag = 0x314B5453;
         internal const int MaximumSnapshotBytes = 1024 * 1024;
+        internal const int ActiveCatalogDigestBytes = 32;
+
+        internal byte[] CaptureActiveCatalogDigest()
+        {
+            using (var stream = new MemoryStream())
+            using (var writer = new BinaryWriter(stream, new UTF8Encoding(false, true), true))
+            using (var sha = SHA256.Create())
+            {
+                foreach (var entry in catalog)
+                {
+                    if (!entry.Value.Active) continue;
+                    writer.Write(entry.Key.OwnerGuid);
+                    writer.Write(entry.Key.LocalId);
+                    writer.Write((byte)entry.Value.Kind);
+                    writer.Write(entry.Value.StackSize);
+                    writer.Write(entry.Value.VisualCode);
+                }
+                writer.Flush();
+                stream.Position = 0;
+                return sha.ComputeHash(stream);
+            }
+        }
 
         internal void Capture(out byte[] goodsData, out byte[] storesData)
         {
@@ -110,6 +133,18 @@ namespace APIShared.Economy
             catch (Exception error) when (error is InvalidDataException || error is IOException || error is ArgumentException ||
                 error is OverflowException || error is FormatException)
             { reason = "Invalid native storage snapshot: " + error.Message; return false; }
+        }
+
+        internal bool MatchesRepairWorld(Func<int, NativeStorageProbe> probe)
+        {
+            Published current = published;
+            for (int i = 0; i < current.OccupiedCount; i++)
+            {
+                int slot = current.OccupiedSlots[i];
+                var store = probe(slot);
+                if (!store.IsLive || store.Slot != slot || !current.Index[slot].Matches(store)) return false;
+            }
+            return true;
         }
 
         // The common no-change check only walks marked slots and returns this owner. Keep the

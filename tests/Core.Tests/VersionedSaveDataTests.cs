@@ -7,6 +7,56 @@ namespace APIShared.Core.Tests;
 public partial class VersionedSaveDataTests
 {
     [TestMethod]
+    public void ConfirmedMultiplayerSaveOverlayIsOwnedAndReachesOnlyItsArchiveGeneration()
+    {
+        var extender = new FakeExtender();
+        VersionedSaveLoad early = null;
+        var registration = extender.Registration("Known.HostRecord", 1, 1, new[] { "state" }, _ => false);
+        registration.Prepared = load => early = load;
+        var mod = extender.Register(registration);
+        byte[] Record(byte value) => VersionedSaveRecordCodec.Encode(1, 1,
+            new Dictionary<string, byte[]> { ["state"] = new byte[] { value } });
+        byte[] original = Record(7), overlay = Record(9);
+        extender.Registry.BeginLoad(VersionedSaveLoadSource.MultiplayerSave, "local.sav", 17);
+        mod.Load(original);
+        Assert.ThrowsExactly<InvalidOperationException>(() => extender.Registry.SetMultiplayerSaveOverlay("owner", mod.Identifier, overlay, 16));
+        extender.Registry.SetMultiplayerSaveOverlay("owner", mod.Identifier, overlay, 17);
+        Array.Clear(overlay, 0, overlay.Length);
+        mod.Load(original); // Duplicate Extender delivery cannot replace the owned overlay.
+        extender.Registry.PrepareLoad();
+        Assert.AreEqual((byte)9, early.Entries["state"][0]);
+        extender.Registry.EndLoad();
+        Assert.AreEqual((byte)9, mod.Loads.Single().Entries["state"][0]);
+
+        extender.Registry.BeginLoad(VersionedSaveLoadSource.SaveGame, "local.sav", 18);
+        Assert.ThrowsExactly<InvalidOperationException>(() => extender.Registry.SetMultiplayerSaveOverlay("owner", mod.Identifier, Record(8), 18));
+        mod.Load(original);
+        extender.Registry.PrepareLoad();
+        extender.Registry.EndLoad();
+        Assert.AreEqual((byte)7, early.Entries["state"][0]);
+        Assert.AreEqual((byte)7, mod.Loads.Last().Entries["state"][0]);
+    }
+
+    [TestMethod]
+    public void RejectedHostOverlayKeepsTheOriginalLocalRecordForPassiveSaving()
+    {
+        var extender = new FakeExtender();
+        var registration = extender.Registration("Known.HostRecord", 1, 1, new[] { "state" }, _ => false);
+        registration.Prepared = _ => throw new InvalidDataException("The candidate cannot restore this world.");
+        var mod = extender.Register(registration);
+        byte[] Record(byte value) => VersionedSaveRecordCodec.Encode(1, 1,
+            new Dictionary<string, byte[]> { ["state"] = new byte[] { value } });
+        var original = Record(7);
+        extender.Registry.BeginLoad(VersionedSaveLoadSource.MultiplayerSave, "local.sav", 17);
+        mod.Load(original);
+        extender.Registry.SetMultiplayerSaveOverlay("owner", mod.Identifier, Record(9), 17);
+        extender.Registry.PrepareLoad();
+        Assert.IsFalse(extender.Registry.IsMultiplayerSaveOverlayPrepared("owner", mod.Identifier, 17));
+        extender.Registry.EndLoad();
+        CollectionAssert.AreEqual(original, extender.Save(mod));
+    }
+
+    [TestMethod]
     public void RequiredAtomicPreparationPublishesItsRecursionGuardBeforeConsumerCapture()
     {
         var extender = new FakeExtender();

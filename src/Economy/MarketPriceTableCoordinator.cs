@@ -1,4 +1,5 @@
 using System;
+using System.Buffers.Binary;
 using System.IO;
 using APIShared.Modifiers;
 
@@ -23,6 +24,8 @@ namespace APIShared.Economy
     // same production algorithm in deterministic tests. No periodic observation occurs.
     internal sealed class MarketPriceTableCoordinator
     {
+        private const int RepairCellBytes = 21;
+
         private sealed class Cell
         {
             internal int Baseline, Foreign, Applied, AI;
@@ -131,6 +134,62 @@ namespace APIShared.Economy
 
         internal int AppliedPrice(int good, bool buying) => cells[Index(good, buying)].Applied;
         internal int AIPrice(int good, bool buying) => cells[Index(good, buying)].AI;
+
+        internal static int RepairSize(int goods) => checked(1 + 2 * goods * RepairCellBytes);
+
+        internal byte[] CaptureRepair()
+        {
+            var bytes = new byte[RepairSize(goods)];
+            bytes[0] = HasContextualPrices ? (byte)1 : (byte)0;
+            for (int i = 0; i < cells.Length; i++)
+            {
+                var cell = cells[i] ?? throw new InvalidOperationException("Market-price session is not initialized.");
+                var row = bytes.AsSpan(1 + i * RepairCellBytes, RepairCellBytes);
+                BinaryPrimitives.WriteInt32LittleEndian(row, cell.Baseline);
+                BinaryPrimitives.WriteInt32LittleEndian(row.Slice(4), cell.HasForeign ? cell.Foreign : 0);
+                BinaryPrimitives.WriteInt32LittleEndian(row.Slice(8), cell.Applied);
+                BinaryPrimitives.WriteInt32LittleEndian(row.Slice(12), cell.AI);
+                BinaryPrimitives.WriteInt32LittleEndian(row.Slice(16), read(i / 2, i % 2 == 0));
+                row[20] = (byte)((cell.HasForeign ? 1 : 0) | (cell.Owned ? 2 : 0));
+            }
+            return bytes;
+        }
+
+        internal MarketPriceTableCoordinator PrepareRepair(ReadOnlySpan<byte> bytes)
+        {
+            if (bytes.Length != RepairSize(goods) || bytes[0] > 1)
+                throw new InvalidDataException("Invalid market-price repair header.");
+            var candidate = new MarketPriceTableCoordinator(goods, read, write, defaults) { HasContextualPrices = bytes[0] == 1 };
+            for (int i = 0; i < cells.Length; i++)
+            {
+                var row = bytes.Slice(1 + i * RepairCellBytes, RepairCellBytes);
+                var cell = new Cell
+                {
+                    Baseline = BinaryPrimitives.ReadInt32LittleEndian(row),
+                    Foreign = BinaryPrimitives.ReadInt32LittleEndian(row.Slice(4)),
+                    Applied = BinaryPrimitives.ReadInt32LittleEndian(row.Slice(8)),
+                    AI = BinaryPrimitives.ReadInt32LittleEndian(row.Slice(12)),
+                    HasForeign = (row[20] & 1) != 0,
+                    Owned = (row[20] & 2) != 0
+                };
+                int current = read(i / 2, i % 2 == 0);
+                if (row[20] > 3 || (!cell.HasForeign && cell.Foreign != 0) ||
+                    current != BinaryPrimitives.ReadInt32LittleEndian(row.Slice(16)))
+                    throw new InvalidDataException("Market-price ownership differs from the native repair table.");
+                var previous = cells[i];
+                // Diagnostic traces describe local providers. Keep them only for the same unchanged cell.
+                if (previous != null && previous.StatusReady && previous.Baseline == cell.Baseline &&
+                    previous.HasForeign == cell.HasForeign && (!cell.HasForeign || previous.Foreign == cell.Foreign) &&
+                    previous.Owned == cell.Owned && previous.Applied == cell.Applied && previous.AI == cell.AI)
+                {
+                    cell.StatusReady = true;
+                    cell.TableTrace = previous.TableTrace.Copy();
+                    cell.AITrace = previous.AITrace.Copy();
+                }
+                candidate.cells[i] = cell;
+            }
+            return candidate;
+        }
 
         internal void End(Action<string> error)
         {

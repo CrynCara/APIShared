@@ -60,7 +60,7 @@ namespace APIShared.Economy
         private static readonly List<MarketPriceModifierHandle> Registrations = new List<MarketPriceModifierHandle>();
         private static MarketPriceModifierHandle[] snapshot = Array.Empty<MarketPriceModifierHandle>();
         private static readonly ManualLogSource Log = BepInEx.Logging.Logger.CreateLogSource("APIShared.MarketPriceModifiers");
-        private static readonly MarketPriceTableCoordinator Table = new MarketPriceTableCoordinator((int)eGoods.Count,
+        private static MarketPriceTableCoordinator Table = new MarketPriceTableCoordinator((int)eGoods.Count,
             Read, Write, ReadDefault);
         private static bool initialized, initializationAttempted;
         private static object engineMonitor;
@@ -70,6 +70,37 @@ namespace APIShared.Economy
         private static byte[] archived;
         private static object archiveSource;
         [ThreadStatic] private static bool evaluating;
+
+        internal static void RegisterResync()
+        {
+            if (!Multiplayer.MultiplayerResyncData.TryRegisterWithCheckpoint<MarketPriceTableCoordinator>(
+                APISharedPlugin.PluginGuid, SaveKey, 1, MarketPriceTableCoordinator.RepairSize((int)eGoods.Count),
+                CaptureRepair, PrepareRepair, CommitRepair, CaptureRepair, out string reason))
+                throw new InvalidOperationException("Market-price resync data unavailable: " + reason);
+        }
+
+        private static byte[] CaptureRepair()
+        {
+            if (!sessionActive) return Array.Empty<byte>();
+            if (!Monitor.IsEntered(engineMonitor))
+                throw new InvalidOperationException("Market-price capture requires the engine monitor.");
+            return Table.CaptureRepair();
+        }
+
+        private static MarketPriceTableCoordinator PrepareRepair(ReadOnlyMemory<byte> bytes)
+        {
+            if (!sessionActive && bytes.IsEmpty) return null;
+            if (!sessionActive || bytes.IsEmpty || !Monitor.IsEntered(engineMonitor))
+                throw new InvalidDataException("Peers disagree on market-price repair availability.");
+            return Table.PrepareRepair(bytes.Span);
+        }
+
+        private static void CommitRepair(MarketPriceTableCoordinator candidate)
+        {
+            if (candidate == null) return;
+            Table = candidate;
+            contextualPrices = candidate.HasContextualPrices;
+        }
 
         /// <summary>Registers an initially disabled provider. A duplicate identity or unavailable dependency
         /// returns false and a reason. This adds no second native market hook.</summary>

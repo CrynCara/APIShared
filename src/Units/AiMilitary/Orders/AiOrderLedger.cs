@@ -2,6 +2,9 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using APIShared.Units.AiMilitary.Native;
+using SHCDESE.API;
+using SHCDESE.Interop;
+using SHCDESE.Interop.Enums;
 
 namespace APIShared.Units.AiMilitary.Orders
 {
@@ -10,7 +13,7 @@ namespace APIShared.Units.AiMilitary.Orders
     internal sealed unsafe class AiOrderLedger
     {
         private readonly AiMilitaryNativeBackend backend;
-        private readonly Dictionary<AiNativeGroup, AiCurrentOrder> orders = new Dictionary<AiNativeGroup, AiCurrentOrder>();
+        private Dictionary<AiNativeGroup, AiCurrentOrder> orders = new Dictionary<AiNativeGroup, AiCurrentOrder>();
         private long generation;
         internal AiOrderLedger(AiMilitaryNativeBackend backend) { this.backend = backend ?? throw new ArgumentNullException(nameof(backend)); }
         internal void Clear(long worldGeneration) { generation = worldGeneration; orders.Clear(); }
@@ -56,48 +59,67 @@ namespace APIShared.Units.AiMilitary.Orders
         internal bool TryGetCurrent(long worldGeneration, AiNativeGroup group, out AiCurrentOrder order, out string reason)
         {
             order = default(AiCurrentOrder);
-            if (!CanObserve(worldGeneration, group) || !orders.TryGetValue(group, out order))
+            if (!CanObserve(worldGeneration, group) || !orders.TryGetValue(group, out var accepted))
             { reason = "CurrentOrderUnknown: no current accepted order exists for this group identity and world."; return false; }
+            if (!TryResolveCurrentGroup(group, accepted, out order))
+            {
+                orders.Remove(group);
+                reason = "CurrentOrderUnknown: the accepted order's execution lifetime cannot be confirmed.";
+                return false;
+            }
+            if (accepted.Kind == AiOrderKind.Move && order.Kind == AiOrderKind.Idle) orders[group] = order;
+            reason = string.Empty;
+            return true;
+        }
+
+        private bool TryResolveCurrentGroup(AiNativeGroup group, AiCurrentOrder accepted, out AiCurrentOrder order)
+        {
+            order = accepted;
             if (order.Kind == AiOrderKind.Patrol)
             {
                 byte* raw = backend.Tribe(group);
                 int count = *(short*)(raw + 0x5DE), index = *(short*)(raw + 0x5DC);
                 if (*(short*)(raw + 0x582) == 0 || count < 1 || count > 10 || index < 0 || index >= count)
-                    return Unknown(group, out order, out reason);
+                    return Expired(out order);
                 int x = *(short*)(raw + 0x5B4 + index * 4), y = *(short*)(raw + 0x5B6 + index * 4);
-                if (!backend.IsMapPosition(x, y)) return Unknown(group, out order, out reason);
+                if (!backend.IsMapPosition(x, y)) return Expired(out order);
                 order = new AiCurrentOrder(AiOrderKind.Patrol, x, y, moveType: order.MoveType);
             }
             else if (order.Kind == AiOrderKind.Move && backend.IsGroupMovementCompleted(group))
-            { order = new AiCurrentOrder(AiOrderKind.Idle); orders[group] = order; }
+                order = new AiCurrentOrder(AiOrderKind.Idle);
             else if (order.Kind == AiOrderKind.Strategic && !backend.IsStrategicIntentCurrent(group, order))
-                return Unknown(group, out order, out reason);
+                return Expired(out order);
             else if (order.Kind == AiOrderKind.DigMoat && !backend.IsDigMoatIntentCurrent(group, order))
-                return Unknown(group, out order, out reason);
-            reason = string.Empty; return true;
+                return Expired(out order);
+            return true;
         }
-        private bool Unknown(AiNativeGroup group, out AiCurrentOrder order, out string reason)
-        { orders.Remove(group); order = default(AiCurrentOrder); reason = "CurrentOrderUnknown: the accepted order's execution lifetime cannot be confirmed."; return false; }
+        private static bool Expired(out AiCurrentOrder order) { order = default; return false; }
 
-        internal byte[] Capture()
+        internal byte[] Capture() => Capture(forRepair: false);
+        internal byte[] CaptureRepair() => Capture(forRepair: true);
+
+        private byte[] Capture(bool forRepair)
         {
             var keys = new List<AiNativeGroup>(orders.Keys);
             keys.Sort((a, b) => { int value = a.Owner.CompareTo(b.Owner); if (value != 0) return value;
                 value = a.Id.CompareTo(b.Id); return value != 0 ? value : a.GlobalId.CompareTo(b.GlobalId); });
             var current = new List<KeyValuePair<AiNativeGroup, AiCurrentOrder>>();
+            // A save or digest may resolve a completed move to Idle without recording it as a live observation.
             foreach (var key in keys)
-                if (TryGetCurrent(generation, key, out var order, out _)) current.Add(new KeyValuePair<AiNativeGroup, AiCurrentOrder>(key, order));
+                if (backend.IsCurrent(key) && TryResolveCurrentGroup(key, orders[key], out var order))
+                    current.Add(new KeyValuePair<AiNativeGroup, AiCurrentOrder>(key, order));
             if (current.Count > 4500) throw new InvalidDataException("Too many AI order records.");
             using (var memory = new MemoryStream())
             using (var writer = new BinaryWriter(memory))
             {
-                writer.Write(0x314F4941); writer.Write(current.Count); // AIO1, world counter intentionally absent.
+                writer.Write(forRepair ? 0x324F4941 : 0x314F4941); writer.Write(current.Count); // AIO2 adds target liveness.
                 foreach (var pair in current)
                 {
                     var group = pair.Key; var order = pair.Value;
                     writer.Write(group.Id); writer.Write(group.GlobalId); writer.Write(group.Owner);
                     writer.Write((int)order.Kind); writer.Write(order.X); writer.Write(order.Y); writer.Write(order.Command);
                     writer.Write(order.TargetId); writer.Write(order.TargetGlobalId); writer.Write(order.Action); writer.Write(order.Extra); writer.Write(order.MoveType);
+                    if (forRepair) writer.Write(HasCurrentTarget(order));
                 }
                 return memory.ToArray();
             }
@@ -105,15 +127,67 @@ namespace APIShared.Units.AiMilitary.Orders
 
         internal void Restore(byte[] payload, long worldGeneration)
         {
-            if (payload == null || payload.Length < 8 || payload.Length > 8 + 4500 * 48)
+            // Keep the save loader's lifetime policy and rebind only after parsing all rows.
+            orders = Decode(payload);
+            generation = worldGeneration;
+            foreach (var group in new List<AiNativeGroup>(orders.Keys))
+                if (!TryGetCurrent(worldGeneration, group, out _, out _)) orders.Remove(group);
+        }
+
+        internal static void ValidateArchive(byte[] payload) => Decode(payload);
+
+        internal void ValidateHostArchiveWorld(byte[] payload)
+        {
+            foreach (var row in Decode(payload))
+                if (!backend.IsCurrent(row.Key) || !TryResolveCurrentGroup(row.Key, row.Value, out var current) ||
+                    current.Kind != row.Value.Kind || current.X != row.Value.X || current.Y != row.Value.Y)
+                    throw new InvalidDataException("The local native save cannot establish the host AI order for group " +
+                        row.Key.Id + "/" + row.Key.GlobalId + ".");
+            // AIO1 does not report whether an Attack target was live at save time. Its
+            // recorded identity is retained without rebinding the slot to another lifetime.
+        }
+
+        internal AiOrderLedger PrepareRepair(byte[] payload, long worldGeneration)
+        {
+            var targets = new Dictionary<AiNativeGroup, bool>();
+            var candidate = new AiOrderLedger(backend) { generation = worldGeneration, orders = Decode(payload, targets) };
+            foreach (var row in candidate.orders)
+            {
+                // An accepted attack with an expired target still differs from unknown.
+                // Both peers must agree on liveness without aliasing a reused target slot.
+                if (!backend.IsCurrent(row.Key) || !TryResolveCurrentGroup(row.Key, row.Value, out var current) ||
+                    HasCurrentTarget(current) != targets[row.Key] ||
+                    current.Kind != row.Value.Kind || current.X != row.Value.X || current.Y != row.Value.Y)
+                    throw new InvalidDataException("The repaired world does not confirm AI order for group " +
+                        row.Key.Id + "/" + row.Key.GlobalId + ".");
+            }
+            return candidate;
+        }
+
+        private bool HasCurrentTarget(AiCurrentOrder order)
+        {
+            if (order.Kind == AiOrderKind.AttackUnit)
+                return order.TargetGlobalId != 0 && backend.TryUnit(order.TargetId, order.TargetGlobalId, out _, out _);
+            if (order.Kind == AiOrderKind.AttackBuilding)
+                return order.TargetGlobalId != 0 && BuildingAccess.TryGetById(order.TargetId, out GameBuilding* target, out _) &&
+                    target->r_GlobalId == order.TargetGlobalId && target->r_AliveState == AliveState.IsAlive;
+            return true;
+        }
+
+        private static Dictionary<AiNativeGroup, AiCurrentOrder> Decode(byte[] payload,
+            Dictionary<AiNativeGroup, bool> targets = null)
+        {
+            int rowBytes = targets == null ? 48 : 49;
+            if (payload == null || payload.Length < 8 || payload.Length > 8 + 4500 * rowBytes)
                 throw new InvalidDataException("AI order payload length is outside its bounded format.");
             var parsed = new Dictionary<AiNativeGroup, AiCurrentOrder>();
             using (var memory = new MemoryStream(payload, false))
             using (var reader = new BinaryReader(memory))
             {
-                if (reader.ReadInt32() != 0x314F4941) throw new InvalidDataException("Unsupported AI order payload format.");
+                if (reader.ReadInt32() != (targets == null ? 0x314F4941 : 0x324F4941))
+                    throw new InvalidDataException("Unsupported AI order payload format.");
                 int count = reader.ReadInt32();
-                if (count < 0 || count > 4500 || payload.Length != 8 + count * 48)
+                if (count < 0 || count > 4500 || payload.Length != 8 + count * rowBytes)
                     throw new InvalidDataException("AI order record count/length differs.");
                 for (int i = 0; i < count; i++)
                 {
@@ -131,14 +205,15 @@ namespace APIShared.Units.AiMilitary.Orders
                     var group = new AiNativeGroup(id, global, owner);
                     if (parsed.ContainsKey(group)) throw new InvalidDataException("Duplicate AI order identity.");
                     parsed.Add(group, new AiCurrentOrder((AiOrderKind)kind, x, y, command, target, targetGlobal, action, extra, moveType));
+                    if (targets != null)
+                    {
+                        byte targetCurrent = reader.ReadByte();
+                        if (targetCurrent > 1) throw new InvalidDataException("Invalid AI order target lifetime.");
+                        targets.Add(group, targetCurrent == 1);
+                    }
                 }
             }
-            // Parse the entire document before touching the current world registry.
-            // Native identities and execution lifetimes are checked afresh at restore.
-            Clear(worldGeneration);
-            foreach (var pair in parsed) orders.Add(pair.Key, pair.Value);
-            foreach (var group in new List<AiNativeGroup>(orders.Keys))
-                if (!TryGetCurrent(worldGeneration, group, out _, out _)) orders.Remove(group);
+            return parsed;
         }
     }
 }

@@ -26,6 +26,7 @@ internal static class Program
         Boundary.MapStarts = Boundary.SaveStarts = Boundary.Captures = Boundary.Popups = Boundary.StartWithdrawals = 0;Boundary.LookupHeader=null;
         Boundary.SaveExchangeChecks = Boundary.SaveRouteRefreshes = 0;
         Boundary.Settings = "host-settings"; Boundary.Records = Boundary.SaveRecords = Array.Empty<SavegameRecordDigest>(); Boundary.DuringCapture = Boundary.DuringPrepare = null;
+        Boundary.UnknownSaveRecords = Array.Empty<string>(); Boundary.HostSaveRecord = Boundary.AutoTradeSaveRecord = null;
         Boundary.Logs.Clear(); Boundary.Sent.Clear(); Boundary.Broadcast.Clear(); Boundary.LocalChat.Clear();
         Boundary.WaitingBroadcast.Clear(); Boundary.WaitingLocal.Clear();
         Boundary.Presented.Clear();
@@ -53,6 +54,159 @@ internal static class Program
         Metadata = operation == 0 ? packet.Metadata : null
     };
     private static void Receive(SavegameLoadPacket packet, ulong sender = 2002) => Boundary.Receive(new MapRecordReadinessPacket { Value = packet }, sender);
+
+    private static void TestAiHostRecordOverlay()
+    {
+        byte[] source = Enumerable.Range(0, 50007).Select(i => (byte)(i % 251)).ToArray();
+        byte[] hostDigest = System.Security.Cryptography.SHA256.HashData(source);
+        SavegameRecordDigest Record(byte[] hash, string comparable = null) => new SavegameRecordDigest(
+            APISharedPlugin.PluginGuid, SavegameLoadCoordinator.AiHostRecordIdentifier, SavegameRecordState.Present, hash, comparable);
+        SavegameLoadPacket Packet(SavegameLoadPacket proposal, int operation, byte[] metadata = null)
+        { var packet = Reply(proposal, operation); packet.Time = proposal.Time; packet.Metadata = metadata; return packet; }
+        byte[] Request(int offset) => new byte[] { 0 }.Concat(BitConverter.GetBytes(offset)).ToArray();
+        byte[] Confirmation() => SavegameLoadCoordinator.HostRecordAcknowledgementDigest(new[] { Record(hostDigest), null });
+        Reset();
+        Boundary.SaveRecords = new[] { Record(hostDigest) };
+        Boundary.HostSaveRecord = source;
+        Save();
+        var proposed = Boundary.Sent.OfType<SavegameLoadPacket>().Single(packet => packet.Operation == 0);
+        var firstRequest = Packet(proposed, 4, Request(0));
+        Boundary.Receive(firstRequest, 3009);
+        Check(!Boundary.Sent.OfType<SavegameLoadPacket>().Any(packet => packet.Operation == 5), "a nonparticipant cannot request saved record bytes");
+        Boundary.Receive(firstRequest, 2002);
+        Boundary.Receive(Packet(proposed, 4, Request(48 * 1024)), 2002);
+        var chunks = Boundary.Sent.OfType<SavegameLoadPacket>().Where(packet => packet.Operation == 5).ToArray();
+        Check(chunks.Length == 2, "the host slices its authoritative record on request");
+        var ready = Packet(proposed, 1, Confirmation());
+        byte[] localDigest = System.Security.Cryptography.SHA256.HashData(new byte[] { 5 });
+        ready.Records = new[] { Record(localDigest) };
+        Boundary.Receive(ready, 2002);
+        Check(Boundary.SaveStarts == 1, "the host releases the original native entry after a digest-confirmed peer acknowledgement");
+
+        Reset(client: true);
+        proposed.Token = Guid.NewGuid().ToString("N");
+        foreach (var chunk in chunks) chunk.Token = proposed.Token;
+        Boundary.SaveRecords = new[] { Record(localDigest) };
+        Boundary.UnknownSaveRecords = new[] { "foreign.unknown" };
+        byte[] original = File.ReadAllBytes(Boundary.Path);
+        Boundary.Receive(proposed, 2001);
+        Check(Boundary.Sent.OfType<SavegameLoadPacket>().Count(packet => packet.Operation == 4) == 1 &&
+            !Boundary.Sent.OfType<SavegameLoadPacket>().Any(packet => packet.Operation == 1), "the differing client waits for the host record before confirming");
+        Boundary.Receive(chunks[0], 3009);
+        Boundary.Receive(chunks[1], 2001);
+        Check(Boundary.Sent.OfType<SavegameLoadPacket>().Count(packet => packet.Operation == 4) == 1, "foreign and out-of-order chunks do not advance the transfer");
+        Boundary.Receive(chunks[0], 2001);
+        Boundary.Receive(chunks[0], 2001);
+        Boundary.Receive(chunks[1], 2001);
+        var acknowledged = Boundary.Sent.OfType<SavegameLoadPacket>().Single(packet => packet.Operation == 1);
+        Check(acknowledged.Metadata.SequenceEqual(Confirmation()) && Boundary.Sent.OfType<SavegameLoadPacket>().Count(packet => packet.Operation == 4) == 2,
+            "duplicate chunks are harmless and verified completion confirms only once");
+        Check(SavegameLoadCoordinator.GetAiHostRecordForLoad(Boundary.Path) == null, "received bytes are unavailable before native admission");
+        SavegameLoadCoordinator.ValidateStart(Boundary.Path, true); // Steam start may arrive before the channel Release.
+        Check(SavegameLoadCoordinator.GetAiHostRecordForLoad(Boundary.Path).SequenceEqual(source) &&
+            File.ReadAllBytes(Boundary.Path).SequenceEqual(original) && Boundary.Logs.Any(line => line.Contains("SAVE_UNKNOWN_MOD_RECORD")),
+            "the admitted attempt exposes only a staged overlay and warns about unknown records while retaining the original archive");
+        SavegameLoadCoordinator.FinishLoad();
+        Check(SavegameLoadCoordinator.GetAiHostRecordForLoad(Boundary.Path) == null, "the completed attempt retires its overlay");
+
+        Reset(client: true);
+        proposed.Token = Guid.NewGuid().ToString("N");
+        Boundary.SaveRecords = new[] { Record(localDigest, new string('A', 64)) };
+        proposed.Records = new[] { Record(hostDigest) };
+        proposed.Reason = SavegameRecordDigest.ComparisonHint(new[] { Record(hostDigest, new string('A', 64)) });
+        Boundary.Receive(proposed, 2001);
+        Check(!Boundary.Sent.OfType<SavegameLoadPacket>().Any(packet => packet.Operation == 4) &&
+            Boundary.Sent.OfType<SavegameLoadPacket>().Single(packet => packet.Operation == 1).Metadata == null,
+            "equal semantic records need no host-body request or receipt");
+    }
+
+    private static void TestAutoTradeHostRecordSelection()
+    {
+        const string autoTrade = SavegameLoadCoordinator.AutoTradeHostRecordIdentifier;
+        SavegameRecordDigest Record(string identifier, byte[] bytes) => new SavegameRecordDigest(APISharedPlugin.PluginGuid,
+            identifier, bytes == null ? SavegameRecordState.Absent : SavegameRecordState.Present,
+            bytes == null ? null : System.Security.Cryptography.SHA256.HashData(bytes));
+        SavegameLoadPacket Proposal(params SavegameRecordDigest[] records) => new SavegameLoadPacket
+        {
+            Operation = 0, Lobby = Mp.activeLobby.id.m_SteamID, Token = Guid.NewGuid().ToString("N"),
+            SaveName = Path.GetFileNameWithoutExtension(Boundary.Path), Checksum = 1, Time = 2,
+            Fingerprint = SavegameModSettings.CaptureHostFingerprint(), Roster = "2001,2002", Records = records
+        };
+        SavegameLoadPacket Chunk(SavegameLoadPacket proposal, byte index, byte value)
+        {
+            var chunk = Reply(proposal, 5); chunk.Time = proposal.Time;
+            chunk.Metadata = new byte[] { index }.Concat(BitConverter.GetBytes(1)).Concat(BitConverter.GetBytes(0)).Append(value).ToArray();
+            return chunk;
+        }
+
+        Reset(client: true);
+        Boundary.AutoTradeSaveRecord = new byte[] { 0 };
+        var localAutoTrade = Record(autoTrade, Boundary.AutoTradeSaveRecord);
+        const string ai = SavegameLoadCoordinator.AiHostRecordIdentifier;
+        Boundary.SaveRecords = new[] { localAutoTrade, Record(ai, new byte[] { 4 }) };
+        var hostAutoTrade = Record(autoTrade, new byte[] { 1 });
+        var hostAi = Record(ai, new byte[] { 6 });
+        var proposal = Proposal(hostAutoTrade, hostAi);
+        Boundary.Receive(proposal, 2001);
+        Boundary.Receive(Chunk(proposal, 0, 6), 2001);
+        Check(!Boundary.Sent.OfType<SavegameLoadPacket>().Any(p => p.Operation == 1) &&
+            Boundary.Sent.OfType<SavegameLoadPacket>().Last(p => p.Operation == 4).Metadata[0] == 1,
+            "one completed download does not acknowledge the independent host record");
+        Boundary.Receive(Chunk(proposal, 1, 1), 2001);
+        byte[] confirmed = Boundary.Sent.OfType<SavegameLoadPacket>().Single(p => p.Operation == 1).Metadata;
+        Check(confirmed.SequenceEqual(SavegameLoadCoordinator.HostRecordAcknowledgementDigest(new[] { hostAi, hostAutoTrade })) &&
+            !confirmed.SequenceEqual(SavegameLoadCoordinator.HostRecordAcknowledgementDigest(new[] { hostAi, null })),
+            "the acknowledgement binds both selected records together");
+        SavegameLoadCoordinator.ValidateStart(Boundary.Path, true);
+        SavegameLoadCoordinator.BindAutoTradeHostRecordToArchive(Boundary.Path, 14);
+        Check(SavegameLoadCoordinator.TryGetAutoTradeHostRecordForLoad(14, Boundary.Path, out bool? permission) && permission == true &&
+            SavegameLoadCoordinator.GetAiHostRecordForLoad(Boundary.Path).SequenceEqual(new byte[] { 6 }),
+            "the agreed AutoTrade permission resolves separately from the native AI overlay and local AutoTrade value");
+
+        Reset(client: true);
+        Boundary.AutoTradeSaveRecord = new byte[] { 0 }; Boundary.SaveRecords = new[] { localAutoTrade };
+        var absent = Record(autoTrade, null);
+        proposal = Proposal(absent);
+        Boundary.Receive(proposal, 2001);
+        Check(!Boundary.Sent.OfType<SavegameLoadPacket>().Any(p => p.Operation == 4) &&
+            Boundary.Sent.OfType<SavegameLoadPacket>().Single(p => p.Operation == 1).Metadata.SequenceEqual(
+                SavegameLoadCoordinator.HostRecordAcknowledgementDigest(new[] { null, absent })),
+            "explicit host absence is acknowledged without a payload");
+        SavegameLoadCoordinator.ValidateStart(Boundary.Path, true);
+        SavegameLoadCoordinator.BindAutoTradeHostRecordToArchive(Boundary.Path, 17);
+        Check(SavegameLoadCoordinator.TryGetAutoTradeHostRecordForLoad(17, Boundary.Path, out permission) && !permission.HasValue,
+            "explicit host absence wins over a local permission and leaves native defaults in effect");
+
+        foreach (var corrupt in new[] {
+            Record(autoTrade, new byte[] { 2 }),
+            new SavegameRecordDigest(APISharedPlugin.PluginGuid, autoTrade, SavegameRecordState.Unreadable, null)
+        })
+        {
+            Reset(client: true);
+            Boundary.AutoTradeSaveRecord = new byte[] { 2 };
+            Boundary.SaveRecords = new[] { corrupt };
+            proposal = Proposal(hostAutoTrade);
+            Boundary.Receive(proposal, 2001);
+            Check(!Boundary.Sent.OfType<SavegameLoadPacket>().Any(p => p.Operation == 1) &&
+                Boundary.Sent.OfType<SavegameLoadPacket>().Single(p => p.Operation == 4).Metadata[0] == 1,
+                "a corrupt local AutoTrade entry requests the authoritative value instead of confirming the local fallback");
+            Boundary.Receive(Chunk(proposal, 1, 1), 2001);
+            Check(Boundary.Sent.OfType<SavegameLoadPacket>().Single(p => p.Operation == 1).Metadata.SequenceEqual(
+                SavegameLoadCoordinator.HostRecordAcknowledgementDigest(new[] { null, hostAutoTrade })),
+                "only the verified host body permits confirmation");
+            SavegameLoadCoordinator.ValidateStart(Boundary.Path, true);
+            SavegameLoadCoordinator.BindAutoTradeHostRecordToArchive(Boundary.Path, 18);
+            Check(SavegameLoadCoordinator.TryGetAutoTradeHostRecordForLoad(18, Boundary.Path, out permission) && permission == true,
+                "a corrupt local entry does not override the confirmed host permission");
+        }
+
+        Reset();
+        Boundary.AutoTradeSaveRecord = new byte[] { 2 };
+        Boundary.SaveRecords = new[] { Record(autoTrade, Boundary.AutoTradeSaveRecord) };
+        Save();
+        Check(!Boundary.Sent.OfType<SavegameLoadPacket>().Any(p => p.Operation == 0) && MultiplayerSavePreparation.Current == null,
+            "a malformed authoritative AutoTrade entry cannot be offered to peers");
+    }
 
     private static void TestSavePreparingDispatch()
     {
@@ -847,6 +1001,8 @@ internal static class Program
         TestSavePreparingDispatch();
         TestManualRepeatedLoadsWithoutConsumer();
         TestMapLobbyPacketAuthority();
+        TestAiHostRecordOverlay();
+        TestAutoTradeHostRecordSelection();
         MapRecordLoadCoordinator.FinishLoad(); SavegameLoadCoordinator.FinishLoad();
         Console.WriteLine("PASS: " + checks + " production map-readiness checks: all-peer records, authority, immutable native tickets, file changes, selection changes and mutual save/map exclusion.");
     }

@@ -16,6 +16,23 @@ namespace Core.Tests
     {
         public TestContext TestContext { get; set; }
 
+        [TestMethod]
+        public void SameSavedCatalogCanHaveDifferentLiveRegistrationAuthority()
+        {
+            var host = new NativeStorageState();
+            var first = Register(host, "one");
+            var second = Register(host, "two");
+            host.Capture(out var ledger, out var stores);
+            Assert.IsTrue(NativeStorageState.TryRestore(new[] { new NativeStorageGoodRegistration(second, StoragePool.Armory) },
+                ledger, stores, out var dormant, out string reason), reason);
+            CollectionAssert.AreNotEqual(host.CaptureActiveCatalogDigest(), dormant.CaptureActiveCatalogDigest());
+
+            var reordered = new NativeStorageState();
+            Register(reordered, second.OwnerGuid);
+            Register(reordered, first.OwnerGuid);
+            CollectionAssert.AreEqual(host.CaptureActiveCatalogDigest(), reordered.CaptureActiveCatalogDigest());
+        }
+
         private static CustomGoodId Register(NativeStorageState state, string owner, string local = "ore", StoragePool pool = StoragePool.Armory)
         {
             var good = new CustomGoodId(owner, local);
@@ -45,6 +62,27 @@ namespace Core.Tests
             var actual = Capture(state);
             CollectionAssert.AreEqual(expected.Goods, actual.Goods);
             CollectionAssert.AreEqual(expected.Stores, actual.Stores);
+        }
+
+        [TestMethod]
+        public void RepairChecksThePreparedRowsWithoutDroppingClaimsOrReceipts()
+        {
+            var host = new NativeStorageState();
+            var good = Register(host, "repair.owner");
+            Apply(host, good, 1, Probe(), 3);
+            var frozen = Capture(host);
+            Assert.IsTrue(NativeStorageState.TryRestore(host.GetRegistrations(),
+                frozen.Goods, frozen.Stores, out var candidate, out string reason), reason);
+
+            Assert.IsFalse(candidate.MatchesRepairWorld(_ => Probe(globalId: 11)));
+            Assert.IsFalse(candidate.MatchesRepairWorld(_ => Probe(player: 2)));
+            Assert.IsTrue(candidate.MatchesRepairWorld(_ => Probe(nativeUsed: 48)));
+            EqualSnapshot(frozen, candidate);
+            Assert.AreEqual(3, candidate.GetQuantity(good, Probe()));
+            Assert.AreEqual(1L, candidate.GetLastSequence(good.OwnerGuid));
+            Assert.AreEqual(GoodsTransactionStatus.AlreadyApplied,
+                candidate.PrepareExchange(good, 1, Probe(), 3, 0, out var replay, out reason), reason);
+            Assert.IsNull(replay);
         }
 
         [TestMethod]

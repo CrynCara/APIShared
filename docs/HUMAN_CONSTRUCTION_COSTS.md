@@ -89,6 +89,12 @@ persisted. Starting a fresh mission restores normal recording.
 Mission epochs invalidate unfinished transactions, preventing a delayed commit or
 abort from mutating another mission's resources.
 
+During a native multiplayer repair, APIShared transfers the host's outstanding
+receipts for all registrations as one record. Host capture omits receipts whose
+object or payer has expired. Each peer validates the remaining receipts against
+its repaired world and publishes the prepared ledgers together. Repair does not
+replay any charge or refund. Mods continue to register through the same API.
+
 ## Verification limits
 
 `tests/HumanConstruction.Tests` compiles the production transaction, ledger and

@@ -469,7 +469,9 @@ It supplies no state transport: consumers decide whether to restore or determini
 reset their extra state. See [repair boundaries](THIRD_PARTY_GUIDE.md#multiplayer-repair-boundaries).
 
 `MultiplayerResyncData` (0.65.0) registers versioned simulation records for
-host-authoritative restoration before Vanilla releases a repair. Matching
+host-authoritative restoration before Vanilla releases a repair. Registration
+options support periodic state comparisons and a deterministic rebuild selected
+by the host. Matching
 local records are reused and changed records are transferred in bounded
 windows. See [the provider contract](THIRD_PARTY_GUIDE.md#host-authoritative-mod-data-during-repair).
 
@@ -1047,7 +1049,8 @@ should subscribe here rather than detour CEB10/CEB90 independently.
 `ModApiClient.UnitIdentities` registers owner-local variants on existing native
 carriers and marks exact slot/UInt32 GlobalId instances, including native-confirmed
 pending peasants. Live simulation reads, immutable presentation/member snapshots,
-world retirement and one versioned simulation save record are shared. See
+world retirement, one versioned save record and host recovery during native
+multiplayer resync are shared. See
 [identity ownership, authority and persistence](UNIT_IDENTITIES.md).
 `UnitVariantRegistration.MarkAfter` checks save capacity before running a
 [consumer-owned acquisition](UNIT_IDENTITIES.md#check-identity-capacity-before-a-purchase).

@@ -4,6 +4,7 @@ using System.Diagnostics;
 using System.IO;
 using System.Security.Cryptography;
 using System.Text;
+using System.Linq;
 using APIShared.Internal;
 using APIShared.Networking;
 using BepInEx.Logging;
@@ -18,16 +19,20 @@ namespace APIShared.Multiplayer
         internal sealed class Record
         {
             internal Record(string owner, string id, int schema, int maximum,
-                Func<byte[]> capture, Func<ReadOnlyMemory<byte>, object> prepare, Action<object> commit, bool captureAtStart)
+                Func<byte[]> capture, Func<ReadOnlyMemory<byte>, object> prepare, Action<object> commit, bool captureAtStart,
+                Func<byte[]> captureCheckpoint = null, bool hasResetPolicy = false)
             {
                 Owner = owner; Id = id; Schema = schema; Maximum = maximum;
                 Capture = capture; Prepare = prepare; Commit = commit;
                 CaptureAtStart = captureAtStart;
+                CaptureCheckpoint = captureCheckpoint;
+                HasResetPolicy = hasResetPolicy;
             }
             internal readonly string Owner, Id;
             internal readonly int Schema, Maximum;
-            internal readonly bool CaptureAtStart;
+            internal readonly bool CaptureAtStart, HasResetPolicy;
             internal readonly Func<byte[]> Capture;
+            internal readonly Func<byte[]> CaptureCheckpoint;
             internal readonly Func<ReadOnlyMemory<byte>, object> Prepare;
             internal readonly Action<object> Commit;
         }
@@ -129,27 +134,48 @@ namespace APIShared.Multiplayer
                 using (var stream = new MemoryStream())
                 using (var writer = new BinaryWriter(stream, Encoding.UTF8))
                 {
-                    writer.Write(Protocol);
-                    uint earlyMask = 0;
-                    int slot = 0;
-                    foreach (var provider in Providers)
-                    {
-                        writer.Write(provider.Owner); writer.Write(provider.Id);
-                        writer.Write(provider.Schema); writer.Write(provider.Maximum);
-                        if (provider.CaptureAtStart) earlyMask |= 1u << slot;
-                        slot++;
-                    }
-                    // Default-only cohorts retain their existing agreement digest.
-                    if (earlyMask != 0) writer.Write(earlyMask);
+                    WriteManifest(writer, Providers);
                     writer.Flush();
                     manifestDigest = BitConverter.ToString(Hash(stream.ToArray())).Replace("-", "").ToLowerInvariant();
+                    checkpointProviders = Providers.Where(record => record.CaptureCheckpoint != null).ToArray();
                 }
                 frozen = true;
                 return manifestDigest;
             }
         }
 
-        private static void ApplyAgreement(bool enabled) => session?.Reset();
+        internal static void WriteManifest(BinaryWriter writer, IReadOnlyList<Record> providers)
+        {
+            writer.Write(Protocol);
+            bool hasReset = providers.Any(provider => provider.HasResetPolicy);
+            if (hasReset)
+            {
+                // Zero cannot begin a legacy owner name. Frame the extended cohort
+                // so its option bytes cannot be mistaken for another legacy record.
+                writer.Write((byte)0);
+                writer.Write((byte)1);
+                writer.Write(providers.Count);
+            }
+            uint earlyMask = 0, checkpointMask = 0, resetMask = 0;
+            for (int slot = 0; slot < providers.Count; slot++)
+            {
+                var provider = providers[slot];
+                writer.Write(provider.Owner); writer.Write(provider.Id);
+                writer.Write(provider.Schema); writer.Write(provider.Maximum);
+                if (provider.CaptureAtStart) earlyMask |= 1u << slot;
+                if (provider.CaptureCheckpoint != null) checkpointMask |= 1u << slot;
+                if (provider.HasResetPolicy) resetMask |= 1u << slot;
+            }
+            if (earlyMask != 0 || checkpointMask != 0 || hasReset) writer.Write(earlyMask);
+            if (checkpointMask != 0 || hasReset) writer.Write(checkpointMask);
+            if (hasReset) writer.Write(resetMask);
+        }
+
+        private static void ApplyAgreement(bool enabled)
+        {
+            session?.Reset();
+            ResetCheckpoints();
+        }
         internal static long? ActiveRepair => session?.ActiveRepair;
         internal static void OnNativeStart() => session?.OnNativeStart();
         internal static void OnEngineRun() => session?.OnEngineRun();
@@ -177,9 +203,12 @@ namespace APIShared.Multiplayer
         {
             lock (Economy.WorkerProductionWorldSafety.EngineGate) action();
         }
-        private static void Completed(long repair, int records, int requested, int transferred) =>
+        private static void Completed(long repair, int records, int requested, int transferred)
+        {
+            CompleteCheckpointGeneration(repair);
             NativeApiLog.Info(log, $"RESYNC_DATA_COMPLETED repair={repair} records={records} " +
                 $"requestedRecords={requested} transferredBytes={transferred}");
+        }
         private static byte[] Hash(byte[] bytes)
         {
             using (var sha = SHA256.Create()) return sha.ComputeHash(bytes);

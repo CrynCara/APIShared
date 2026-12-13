@@ -7,6 +7,7 @@ using SHCDESE.API.LowLevel;
 using SHCDESE.Interop;
 using SHCDESE.Interop.Enums;
 using APIShared.Savegames;
+using APIShared.Units.AiMilitary.Orders;
 using APIShared.Units.AiMilitary.Native;
 using APIShared.Units.AiMilitary.Quota;
 using APIShared.Units.AiMilitary.Engineering;
@@ -38,23 +39,28 @@ namespace APIShared.Units.AiMilitary
             lock (engine)
             {
                 AiMilitaryEngineeringRuntime.Reconcile();
-                var units = new List<SaveUnit>();
-                foreach (var entry in tracked.Values)
-                {
-                    if (!TryUnit(entry.Unit, out GameUnit* unit) || !AiMilitarySaveLifetime.CanCapture(in *unit)) continue;
-                    units.Add(new SaveUnit { Owner = entry.Owner, Identity = entry.Unit, Player = unit->r_ControllableForPlayerId,
-                        Type = unit->r_UnitChimp, Assignment = entry.Assignment, Declaration = entry.Declaration,
-                        Pending = entry.Pending, Protected = entry.Protected, Private = entry.Private,
-                        Status = entry.Last?.Status ?? AiMilitaryAssignmentStatus.Declared,
-                        Reason = entry.Last?.Reason ?? AiMilitaryReason.None });
-                }
-                units.Sort((a, b) => a.Identity.UnitId.CompareTo(b.Identity.UnitId));
-                writer.Write("units", EncodeUnits(units));
+                writer.Write("units", CaptureUnits());
                 writer.Write("additional", CaptureAdditional());
                 writer.Write("quota", AiMilitaryQuotaRuntime.Capture());
                 writer.Write("orders", orders.Capture());
                 return true; // Explicit empty records retire old data too.
             }
+        }
+
+        private byte[] CaptureUnits()
+        {
+            var units = new List<SaveUnit>();
+            foreach (var entry in tracked.Values)
+            {
+                if (!TryUnit(entry.Unit, out GameUnit* unit) || !AiMilitarySaveLifetime.CanCapture(in *unit)) continue;
+                units.Add(new SaveUnit { Owner = entry.Owner, Identity = entry.Unit, Player = unit->r_ControllableForPlayerId,
+                    Type = unit->r_UnitChimp, Assignment = entry.Assignment, Declaration = entry.Declaration,
+                    Pending = entry.Pending, Protected = entry.Protected, Private = entry.Private,
+                    Status = entry.Last?.Status ?? AiMilitaryAssignmentStatus.Declared,
+                    Reason = entry.Last?.Reason ?? AiMilitaryReason.None });
+            }
+            units.Sort((a, b) => a.Identity.UnitId.CompareTo(b.Identity.UnitId));
+            return EncodeUnits(units);
         }
 
         private void OnPrepared(VersionedSaveLoad load)
@@ -81,6 +87,19 @@ namespace APIShared.Units.AiMilitary
                 throw new InvalidDataException("The AI military record lacks its quota/order entries.");
             prepared = new PreparedState(load.Source, DecodeUnits(units), DecodeAdditional(flags), quota, orderBytes);
         }
+
+        internal static void ValidateHostArchive(byte[] bytes)
+        {
+            var record = VersionedSaveRecordCodec.Decode(bytes, 1);
+            if (record.Status != VersionedSaveRecordCodec.DecodeStatus.Valid || record.RecordVersion != 1 ||
+                !record.Entries.TryGet("units", out var units) || !record.Entries.TryGet("additional", out var additional) ||
+                !record.Entries.TryGet("quota", out var quota) || !record.Entries.TryGet("orders", out var orders))
+                throw new InvalidDataException("Invalid AI military save record from the host.");
+            DecodeUnits(units);
+            DecodeAdditional(additional);
+            AiMilitaryQuotaRuntime.ValidateHostArchive(quota, validateWorld: false);
+            AiOrderLedger.ValidateArchive(orders);
+        }
         private void OnLoaded(VersionedSaveLoad load)
         {
             // Prepared has the immutable candidate set. Application is owned by the native-restore
@@ -94,11 +113,32 @@ namespace APIShared.Units.AiMilitary
         {
             // Sticky for the entire load attempt, including SE's exceptional retry of Original.
             if (rawRestoreFailed) return false;
-            if (!ready || prepared == null) return true;
+            bool hostOverlay = SavegameLoadCoordinator.RequiresAiHostRecord;
+            if ((!ready || prepared == null) && !hostOverlay) return true;
             long restoreGeneration = generation;
             try
             {
                 if (!Monitor.IsEntered(engine)) throw new InvalidOperationException("Raw restore lacks the engine monitor.");
+                if (hostOverlay)
+                {
+                    if (!ready || !SavegameLoadCoordinator.AiHostRecordPrepared ||
+                        prepared?.Source != VersionedSaveLoadSource.MultiplayerSave)
+                        throw new InvalidDataException("The agreed host AI military record did not reach this native load.");
+                    foreach (var unit in prepared.Units) RequireRepairUnit(unit);
+                    foreach (var unit in prepared.Additional) RequireRepairUnit(unit);
+                    orders.ValidateHostArchiveWorld(prepared.Orders);
+                    AiMilitaryQuotaRuntime.ValidateHostArchive(prepared.Quota, validateWorld: true);
+                    // This group check precedes the normal restore's native detaches.
+                    foreach (var saved in prepared.Units)
+                    {
+                        if (!saved.Protected || saved.Pending || saved.Private.Id == 0) continue;
+                        GameUnit* unit = RequireRepairUnit(saved);
+                        if (UnitAccess.IsReallyAlive(unit) && GamePlayerManagerAPI.Instance.IsAIPlayer(saved.Player) &&
+                            (!backend.IsCurrent(saved.Private) || !backend.HasMember(saved.Private, saved.Identity.UnitId) ||
+                             unit->r_TribeId != saved.Private.Id || unit->r_AITribeRole != AiMilitaryNativeBackend.UnmanagedRole))
+                            throw new InvalidDataException("The local native save cannot establish transferred AI protection for " + saved.Identity + ".");
+                    }
+                }
                 rawRestored = true;
                 bool authoredMap = prepared.Source == VersionedSaveLoadSource.MapToPlay;
                 bool editor = prepared.Source == VersionedSaveLoadSource.EditorMap;
@@ -157,6 +197,7 @@ namespace APIShared.Units.AiMilitary
                 }
                 if (failed) throw new InvalidOperationException("The loaded army protection cannot be established; native initialization was refused.");
                 if (tracked.Count != 0 || prepared.Additional.Count != 0) AiMilitaryNativeObservers.EnableMilitaryObservation();
+                if (hostOverlay) SavegameLoadCoordinator.MarkAiHostRecordApplied();
                 return true;
             }
             catch (Exception error)

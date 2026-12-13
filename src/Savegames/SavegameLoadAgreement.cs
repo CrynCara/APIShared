@@ -25,6 +25,8 @@ namespace APIShared
         internal bool Ready => expected.SetEquals(accepted);
         /// <summary>Expected peers that have not confirmed yet, ascending.</summary>
         internal IEnumerable<ulong> Unconfirmed => expected.Where(x => !accepted.Contains(x)).OrderBy(x => x);
+        internal bool CanAccept(ulong sender, string token, string fingerprint) =>
+            expected.Contains(sender) && !accepted.Contains(sender) && Token == token && FingerprintValue == fingerprint;
 
         /// <summary>Accepts a current peer's valid confirmation. The explanation is advisory when
         /// accepted, an error for an invalid manifest, and null for a stale or duplicate confirmation.</summary>
@@ -33,7 +35,7 @@ namespace APIShared
             List<string> logDetails = null)
         {
             mismatch = null;
-            if (!expected.Contains(sender) || accepted.Contains(sender) || Token != token || FingerprintValue != fingerprint) return false;
+            if (!CanAccept(sender, token, fingerprint)) return false;
             if (!Savegames.SavegameRecordComparison.IsValid(peerRecords))
             { mismatch = peerName + " sent an invalid list of saved simulation records."; return false; }
             mismatch = Savegames.SavegameRecordComparison.Describe(records, peerRecords, peerName, logDetails);

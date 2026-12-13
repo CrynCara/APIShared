@@ -36,9 +36,9 @@ namespace APIShared.Units.AiMilitary.Quota
         internal int GetExtra(int player, int column) => player >= 0 && player < Players &&
             column >= 0 && column < Columns && HasSnapshot ? extras[player, column] : 0;
         internal int Regular(int physical, int player, int column) => Math.Max(0, physical - GetExtra(player, column));
-        internal void Write(BinaryWriter writer)
+        internal void Write(BinaryWriter writer, bool includeFold = true)
         {
-            writer.Write(HasSnapshot); writer.Write(Fold);
+            writer.Write(HasSnapshot); writer.Write(includeFold ? Fold : 0L);
             for (int p = 0; p < Players; p++) for (int c = 0; c < Columns; c++) writer.Write(extras[p, c]);
         }
         internal static AiQuotaSnapshot Read(BinaryReader reader)

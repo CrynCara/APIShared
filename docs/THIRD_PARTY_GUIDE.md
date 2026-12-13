@@ -1186,6 +1186,25 @@ Use the owning service's existing integration for
 [per-building tables](BUILDING_STATE.md#usage) and
 [butchered Hunter prey](HUNTING.md#missions-and-multiplayer).
 
+#### Checkpoints and deterministic reset
+
+Use the overload taking `MultiplayerResyncRecordOptions<TPrepared>` to opt into
+diagnostic comparisons. `CaptureCheckpoint` runs at published simulation ticks
+divisible by 200 outside a repair. Return canonical bytes within the registered
+bound. The callback runs under the engine monitor and must only read state.
+It can use a smaller snapshot than the repair capture when the omitted fields
+have no effect on future simulation. APIShared compares matching ticks in the
+admitted world and reports mismatches to the host.
+
+The default `HostStateRequired` policy transfers the host snapshot. To allow
+an explicitly selected deterministic rebuild, register `ResetOrRebuild` and
+provide `PrepareReset`. A `null` capture selects this operation, while an empty
+array is a valid snapshot passed to the usual `prepare`. Reserve one byte in
+the declared bound for this policy. Use `null` only if all peers, including the
+host, can safely publish the rebuilt state. An error in capture, transfer or
+preparation still follows the repair failure path. Checkpoints always return
+bytes, regardless of the selected policy.
+
 #### Early capture for frozen records
 
 `TryRegisterEarlyCapture` (0.67.0) captures the host record after the

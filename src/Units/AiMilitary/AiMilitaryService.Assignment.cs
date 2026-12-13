@@ -138,7 +138,7 @@ namespace APIShared.Units.AiMilitary
         private void Process()
         {
             Volatile.Write(ref scheduled, 0);
-            if (!ready || !Monitor.IsEntered(engine)) return;
+            if (!ready || repairing || !Monitor.IsEntered(engine)) return;
             // Never invoke a completion from the middle of native creation. A recycled pending
             // slot is retired immediately but reported only at this completed-run safe point.
             if (retired.Count != 0)

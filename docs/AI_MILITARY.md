@@ -233,6 +233,25 @@ peer's whole selected file; the native phase accepts only the immutable confirme
 ticket and unchanged local file. This supplements existing save readiness rather
 than assuming the ordinary map-header CRC covers appended mod records.
 
+## Multiplayer repair
+
+The military service registers a host-authoritative record after the shared
+resync channel initializes. During Vanilla repair it suspends assignment work.
+Order observation admits an Ally order already selected for execution at the
+start boundary and stays suspended for the subsequent repair transfers.
+The provider prepares a replacement for the tracked units,
+private protection, additional quota markers, engineering history, order ledger
+and pending work. Pending work keeps its queue order and native-tick wait budget.
+
+Preparation checks relevant identities and the quota mirror against the
+repaired native world. Publication does not repeat detach, quarantine, native
+orders or resource changes. The provider does not change the local save or the
+native player-slot mapping. A recorded Idle order remains distinct from an
+unobserved order. This provider participates in Vanilla repair. In admitted
+multiplayer worlds, APIShared also compares its semantic digest at 200-tick
+checkpoints and logs the record if peers disagree. This diagnostic can run
+independently of Vanilla's repair. It issues no repair command.
+
 ## Verification
 
 Native fixtures execute the actual generated detours, inactive gates and ABI/flag

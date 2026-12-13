@@ -13,6 +13,10 @@
     {
       "Version": "0.87.6",
       "Changes": [
+        "When loading a multiplayer save, use the host's AI military and AutoTrade data when the saved values differ. Each player keeps their own save file and player slot. An unfamiliar mod record produces a warning and still loads locally.",
+        "A client can load a multiplayer save with a damaged local AutoTrade record when the host can supply a valid value. The original save stays intact.",
+        "During a multiplayer resync, repair AI military orders and protection, unit variant identities, construction payment history, market price modifiers, AutoTrade permission, and private granary and armoury stock records.",
+        "Mods can opt into periodic sync checks and define when all players may rebuild a record from the repaired world.",
         "Warn about differences in saved mod data when preparing multiplayer maps and saves. Each player keeps their own save file and player slot.",
         "Ignore harmless differences in AI recruitment counters and equivalent empty production records. Start tracking AI orders at the same mission phase for every player.",
         "Allow optional features and optional Steam channels to differ between players when preparing a multiplayer match.",

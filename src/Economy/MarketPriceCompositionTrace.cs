@@ -33,6 +33,17 @@ namespace APIShared.Economy
             this.baseline = baseline; this.foreign = foreign; this.bounded = bounded; this.maximum = maximum;
             Price = result.Price; Complete = true;
         }
+        internal MarketPriceCompositionTrace Copy()
+        {
+            var result = (MarketPriceCompositionTrace)MemberwiseClone();
+            if (count != 0)
+            {
+                result.entries = new Entry[count];
+                Array.Copy(entries, result.entries, count);
+            }
+            else result.entries = Array.Empty<Entry>();
+            return result;
+        }
         internal ValueModifierStatus Snapshot(int observed, int tablePrice)
         {
             var rows = new ValueModifierContributionStatus[count];

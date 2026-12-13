@@ -250,6 +250,23 @@ internal static unsafe class Program
         ledger.ObserveMove(3, Group, 30, 30, 0, true, 0, 1);
         Check(ledger.TryGetCurrent(3, Group, out var order, out _) && order.Kind == AiOrderKind.Move, "accepted move remains current");
         backend.Completed = true;
+        byte[] completedMove = ledger.CaptureRepair();
+        backend.Completed = false;
+        Check(ledger.TryGetCurrent(3, Group, out order, out _) && order.Kind == AiOrderKind.Move,
+            "capturing a completed move leaves the live observation intact");
+        var client = new AiOrderLedger(backend); client.Clear(3);
+        Check(!completedMove.SequenceEqual(client.CaptureRepair()), "host Idle differs from an absent client observation");
+        var repaired = client.PrepareRepair(completedMove, 3);
+        Check(!client.TryGetCurrent(3, Group, out _, out _) &&
+            repaired.TryGetCurrent(3, Group, out order, out _) && order.Kind == AiOrderKind.Idle,
+            "preparation preserves host Idle without mutating the client ledger");
+        byte[] activeMove = ledger.CaptureRepair();
+        backend.Completed = true;
+        bool disagreed = false;
+        try { client.PrepareRepair(activeMove, 3); }
+        catch (InvalidDataException) { disagreed = true; }
+        Check(disagreed && !client.TryGetCurrent(3, Group, out _, out _),
+            "a receiver that would normalize a host move to Idle rejects the conflicting snapshot");
         Check(ledger.TryGetCurrent(3, Group, out order, out _) && order.Kind == AiOrderKind.Idle, "native movement completion ends move");
         ledger.ObserveStrategic(3, Group, 0x3F7, 1);
         Check(!ledger.TryGetCurrent(3, Group, out _, out _), "no strategic lifecycle proof fails closed");
@@ -288,5 +305,23 @@ internal static unsafe class Program
         ledger.ObserveAccepted(7, Group, new AiCurrentOrder(AiOrderKind.AttackTile, 20, 30), 1);
         ledger.RecordAdmissionOrder(7, Group, new AiCurrentOrder(AiOrderKind.Idle));
         Check(ledger.TryGetCurrent(7, Group, out order, out _) && order.Kind == AiOrderKind.AttackTile, "admission order never overwrites an observed command");
+
+        GameBuildingManagerAPI.Instance.TryGetBuildingById(24, out GameBuilding* target);
+        target->r_AliveState = AliveState.IsAlive;
+        target->r_GlobalId = 900001;
+        ledger.ObserveAccepted(7, Group, new AiCurrentOrder(AiOrderKind.AttackBuilding, targetId: 24,
+            targetGlobalId: target->r_GlobalId), 1);
+        byte[] attack = ledger.CaptureRepair();
+        Check(ledger.PrepareRepair(attack, 7).TryGetCurrent(7, Group, out order, out _) &&
+            order.TargetGlobalId == 900001, "repair can prepare an order for a matching target");
+        target->r_GlobalId++;
+        refused = false;
+        try { ledger.PrepareRepair(attack, 7); }
+        catch (InvalidDataException) { refused = true; }
+        byte[] expired = ledger.CaptureRepair();
+        Check(refused && !expired.SequenceEqual(client.CaptureRepair()) &&
+            client.PrepareRepair(expired, 7).TryGetCurrent(7, Group, out var retained, out _) &&
+            retained.Kind == AiOrderKind.AttackBuilding && retained.TargetGlobalId == 900001,
+            "a stale accepted attack stays distinct from unknown, and the original live-target snapshot is refused");
     }
 }
