@@ -111,9 +111,9 @@ namespace APIShared.ModSettings
             string identity = PersonalDataIO.Normalize(configPath).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar)
                 .Replace('/', '\\').ToUpperInvariant();
             string installationId = Digest(identity).Substring(0, 16).ToLowerInvariant();
-            string documents = PersonalDataFile.TestDocumentsDirectory != null
-                ? PersonalDataFile.TestDocumentsDirectory() : PersonalDataFile.GetDocuments();
-            string target = Path.Combine(documents, "SHCDE", "APIShared", "Inst", installationId, "RestartPreparation.json");
+            string apiShared = PersonalSettingsPaths.ApiSharedRoot(() => PersonalDataFile.TestDocumentsDirectory != null
+                ? PersonalDataFile.TestDocumentsDirectory() : PersonalDataFile.GetDocuments());
+            string target = Path.Combine(apiShared, "Inst", installationId, "RestartPreparation.json");
             return new PersonalDataFile(target, Path.Combine(configPath, "APIShared", "RestartPreparation.json"),
                 ReportJournalStorage, identity,
                 maximumReadBytes: 8L * 1024 * 1024);

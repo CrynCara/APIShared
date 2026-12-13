@@ -24,6 +24,7 @@ namespace LobbyModSettingsPresetTests
             Directory.CreateDirectory(root);
             previousDocuments = PersonalDataFile.TestDocumentsDirectory;
             PersonalDataFile.TestDocumentsDirectory = () => Path.Combine(root, "Documents");
+            PersonalSettingsPaths.ReadEnvironment = _ => null;
             ModSettingsApplication.ResetForTests(null);
         }
 
@@ -33,6 +34,7 @@ namespace LobbyModSettingsPresetTests
             PersonalDataIO.TestBeforeOperation = null;
             ModSettingsApplication.ResetForTests(null);
             PersonalDataFile.TestDocumentsDirectory = previousDocuments;
+            PersonalSettingsPaths.ReadEnvironment = Environment.GetEnvironmentVariable;
             if (Directory.Exists(root)) Directory.Delete(root, true);
         }
 
@@ -75,6 +77,21 @@ namespace LobbyModSettingsPresetTests
             CollectionAssert.AreEqual(bytes, File.ReadAllBytes(target));
             ModSettingsApplication.EnterContext("mission|first");
             Assert.IsNotNull(ModSettingsApplication.ResumeSnapshot("probe"));
+        }
+
+        [TestMethod]
+        public void SettingsRootVariableAlsoRedirectsTheRestartJournal()
+        {
+            string apiShared = Path.Combine(root, "Copy", "_profile", "APIShared");
+            PersonalSettingsPaths.ReadEnvironment = name => name == PersonalSettingsPaths.RootVariable ? apiShared : null;
+            string config = Config("copy");
+            Write(Legacy(config), Journal("mission|copy"));
+            string target = ModSettingsApplication.ResetJournalStorageForTests(config);
+
+            Assert.IsTrue(ModSettingsApplication.HasRestartPreparation);
+            StringAssert.StartsWith(target, Path.Combine(apiShared, "Inst") + Path.DirectorySeparatorChar);
+            Assert.IsTrue(File.Exists(target));
+            Assert.IsFalse(Directory.Exists(Path.Combine(root, "Documents")));
         }
 
         [TestMethod]

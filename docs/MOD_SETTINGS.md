@@ -508,6 +508,15 @@ writes to the plugin directory. The shorter layout reduces installation-path dep
 it does not provide general long-path support for the game or its preset providers.
 Documents resolution and persistence need validation in the actual Proton prefix.
 
+A launcher can give one game process its own personal storage by setting the
+environment variable `SHCDE_APISHARED_SETTINGS_ROOT` to an absolute folder. That
+folder then replaces `<Documents>/SHCDE/APIShared`: settings use
+`<root>/<Mod-GUID>/settings.msgpack`, personal presets `<root>/<Mod-GUID>/Presets`, and
+restart preparations `<root>/Inst/<installation-id>/RestartPreparation.json`. This keeps
+parallel test copies of the same Windows user apart. When the variable is unset or blank,
+the Documents location applies unchanged. A relative value is reported as an error and is
+not replaced by Documents. Plugin-local data is still migrated into the selected folder.
+
 Restart preparations use a separate installation-owned file at
 `SHCDE/APIShared/Inst/<installation-id>/RestartPreparation.json` below the same
 resolved Documents folder. The ID is the first 16 lowercase hexadecimal characters

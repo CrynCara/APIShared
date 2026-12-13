@@ -196,6 +196,52 @@ namespace LobbyModSettingsPresetTests
                 () => false).Number == 74, "Installations did not share Documents state.");
         }
 
+        // Parallel game copies of one Windows user each set their own root (launcher opt-in).
+        [TestMethod]
+        public void SettingsRootVariableIsolatesCopiesAndLeavesDocumentsUntouched()
+        {
+            string documents = Path.Combine(testRoot, "Documents");
+            string copyA = Path.Combine(testRoot, "CopyA", "_profile", "APIShared");
+            string copyB = Path.Combine(testRoot, "CopyB", "_profile", "APIShared");
+            string root = copyA;
+            PersonalSettingsPaths.ReadEnvironment = name => name == PersonalSettingsPaths.RootVariable ? root : null;
+
+            Assert(NewFile == Path.Combine(copyA, TargetGuid, "settings.msgpack"), "The root did not replace Documents/SHCDE/APIShared.");
+            StartDocuments().Number = 11;
+            string presetPath = StartDocuments().System_SavePersonalPreset("copy-a", "copy-a", "", new[]
+            {
+                new PresetSaveSelection { PropertyName = nameof(FakeSettings.Number), Mode = PublishedPresetValueMode.Fixed }
+            }, true);
+            Assert(presetPath.StartsWith(Path.Combine(copyA, TargetGuid, "Presets") + Path.DirectorySeparatorChar),
+                "Personal presets did not follow the root.");
+            root = copyB;
+            var b = StartDocuments();
+            Assert(b.Number == 5 && b.System_TestPublishedPresets.All(p => p.Id != "copy-a"), "Copy B saw the state of copy A.");
+            b.Number = 22;
+            root = copyA;
+            Assert(StartDocuments().Number == 11, "Copy A lost its value after copy B wrote.");
+            root = copyB;
+            Assert(StartDocuments().Number == 22, "Copy B lost its value after a restart.");
+            Assert(!Directory.Exists(Path.Combine(documents, "SHCDE")), "The Documents location was touched.");
+
+            root = "  ";
+            Assert(NewFile == Path.Combine(documents, "SHCDE", "APIShared", TargetGuid, "settings.msgpack"),
+                "A blank root changed the normal Documents location.");
+        }
+
+        [TestMethod]
+        [DataRow("relative\\APIShared")]
+        [DataRow("\\APIShared")]
+        [DataRow("C:APIShared")]
+        public void RelativeSettingsRootFailsWithoutFallingBackToDocuments(string value)
+        {
+            PersonalSettingsPaths.ReadEnvironment = name => name == PersonalSettingsPaths.RootVariable ? value : null;
+            bool rejected = false;
+            try { StartDocuments(); }
+            catch (IOException) { rejected = true; }
+            Assert(rejected && !Directory.Exists(Path.Combine(testRoot, "Documents")), "A relative root was not rejected.");
+        }
+
         [TestMethod]
         public void UnreadableLegacyFileDoesNotCommitRelocationAndCanBeRetried()
         {
