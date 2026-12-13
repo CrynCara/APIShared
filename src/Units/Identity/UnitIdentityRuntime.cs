@@ -24,6 +24,9 @@ namespace APIShared.Units
         private IMissionLifecycleCapability missions;
         private readonly UnitIdentityLifetime lifetime = new UnitIdentityLifetime();
         private UnitIdentityRuntime() { }
+        // Every registration of every owner, in registration order; replaced whole, never mutated (UnitCatalog).
+        private UnitCatalogEntry[] catalog = Array.Empty<UnitCatalogEntry>();
+        internal UnitCatalogEntry[] Catalog => Volatile.Read(ref catalog);
 
         internal bool Register(string owner, string id, int nativeType, out UnitVariantRegistration registration, out string reason)
         {
@@ -38,7 +41,12 @@ namespace APIShared.Units
                 if (MissionLifecycleService.NativeWorld != null || missions.Current != null)
                 { reason = "Register variants before the first world that uses them is loaded."; return false; }
                 if (!registry.Register(owner, id, nativeType, out var definition, out reason)) return false;
-                registration = new UnitVariantRegistration(this, definition); return true;
+                registration = new UnitVariantRegistration(this, definition);
+                var entries = new UnitCatalogEntry[catalog.Length + 1];
+                Array.Copy(catalog, entries, catalog.Length);
+                entries[catalog.Length] = new UnitCatalogEntry(owner, id, nativeType);
+                Volatile.Write(ref catalog, entries);
+                return true;
             }
         }
 
@@ -112,6 +120,17 @@ namespace APIShared.Units
             return ready && !blocked && Monitor.IsEntered(engine) && registry.TryGetLive(owner, slot, globalId, out identity);
         }
         internal IReadOnlyList<UnitIdentitySnapshot> Members(UnitVariantDefinition definition) => registry.Members(definition);
+        // Any owner's mark: the same reads as TryGet/TryGetLive without the owner filter.
+        internal bool TryGetAny(int slot, uint globalId, out UnitIdentitySnapshot identity)
+        {
+            identity = default;
+            return ready && !blocked && registry.TryGet(null, slot, globalId, out identity);
+        }
+        internal bool TryGetLiveAny(int slot, uint globalId, out UnitIdentitySnapshot identity)
+        {
+            identity = default;
+            return ready && !blocked && Monitor.IsEntered(engine) && registry.TryGetLive(null, slot, globalId, out identity);
+        }
         private static UnitIdentityProbe Read(int slot)
         {
             if (!UnitAccess.TryGetById(slot, out GameUnit* unit, out _) || unit == null) return default;
