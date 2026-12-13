@@ -105,6 +105,29 @@ Binding a world, restoring a save and reconciling more than 32 changes in one ti
 rebuild the view once. There is no position/facing,
 AI-state or general unit-table snapshot in this API.
 
+## Naming another mod's troops
+
+`UnitCatalog` is a read-only, cross-owner view of every registration, for mods that
+configure other mods' troops (balance tables, AI files, user interfaces) without a
+code change per troop. Nothing in it mutates.
+
+- `UnitCatalog.KeyOf(ownerGuid, variantId)` is the canonical text key: both parts
+  percent-encoded (UTF-8; letters, digits and `-._~` unchanged) and joined by `:`.
+  Usual IDs keep their plain form, `mod.guid:mamluk`; IDs containing `:` or spaces
+  still get a key of their own.
+- `UnitCatalog.TryFind(ownerGuid, variantId, out entry)` is the exact lookup for code.
+- `UnitCatalog.TryResolve(name, out entry, out reason)` is for text written by people.
+  The exact canonical key always resolves. A bare variant ID (trimmed,
+  case-insensitive) resolves only while exactly one mod registered it. When two mods
+  use the same ID, it is refused with a reason that lists every full key. Persist the
+  full key, so installing or removing a mod cannot rebind a saved setting.
+- `UnitCatalog.TryGet` and `TryGetLive` read any owner's mark through the same path
+  as `UnitIdentityClient`, with the same world, GlobalId and monitor checks.
+
+Mods register during startup and may be absent. Keep unresolved names, resolve again
+when `UnitCatalog.Count` changes, and log each refusal once. See the
+[compiled example](../examples/ThirdPartyMod/UnitCatalogExample.cs).
+
 ## Save and load
 
 One `VersionedSaveData` record, `APIShared.UnitIdentities.v1`, holds all owners with

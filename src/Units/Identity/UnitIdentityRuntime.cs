@@ -117,20 +117,20 @@ namespace APIShared.Units
         internal bool TryGetLive(string owner, int slot, uint globalId, out UnitIdentitySnapshot identity)
         {
             identity = default;
-            return ready && !blocked && Monitor.IsEntered(engine) && registry.TryGetLive(owner, slot, globalId, out identity);
+            return ready && !blocked &&
+                AdmitsLiveRead(Monitor.IsEntered(engine), APIShared.Multiplayer.MultiplayerResyncEvents.IsInProgress, SimulationMutationScope.IsAuthenticatedChore) &&
+                registry.TryGetLive(owner, slot, globalId, out identity);
         }
+        // During a multiplayer repair only an authenticated Chore may read live marks, besides holding the engine monitor.
+        internal static bool AdmitsLiveRead(bool holdsMonitor, bool resyncInProgress, bool authenticatedChore) =>
+            holdsMonitor && (!resyncInProgress || authenticatedChore);
         internal IReadOnlyList<UnitIdentitySnapshot> Members(UnitVariantDefinition definition) => registry.Members(definition);
-        // Any owner's mark: the same reads as TryGet/TryGetLive without the owner filter.
-        internal bool TryGetAny(int slot, uint globalId, out UnitIdentitySnapshot identity)
-        {
-            identity = default;
-            return ready && !blocked && registry.TryGet(null, slot, globalId, out identity);
-        }
-        internal bool TryGetLiveAny(int slot, uint globalId, out UnitIdentitySnapshot identity)
-        {
-            identity = default;
-            return ready && !blocked && Monitor.IsEntered(engine) && registry.TryGetLive(null, slot, globalId, out identity);
-        }
+        // Any owner's mark (UnitCatalog): the same read path; the registry treats a null owner as "every owner".
+        internal bool TryGetAny(int slot, uint globalId, out UnitIdentitySnapshot identity) =>
+            TryGet(null, slot, globalId, out identity);
+
+        internal bool TryGetLiveAny(int slot, uint globalId, out UnitIdentitySnapshot identity) =>
+            TryGetLive(null, slot, globalId, out identity);
         private static UnitIdentityProbe Read(int slot)
         {
             if (!UnitAccess.TryGetById(slot, out GameUnit* unit, out _) || unit == null) return default;

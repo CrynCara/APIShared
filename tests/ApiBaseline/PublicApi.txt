@@ -4823,6 +4823,7 @@ APIShared.Units.TroopCommandInputEvents | public static bool TryRegister(string 
 APIShared.Units.UnitCatalog | public static class APIShared.Units.UnitCatalog
 APIShared.Units.UnitCatalog | public const char Separator = ':'
 APIShared.Units.UnitCatalog | public static System.Collections.Generic.IReadOnlyList<APIShared.Units.UnitCatalogEntry> Entries { get; }
+APIShared.Units.UnitCatalog | public static bool TryFind(string ownerGuid, string variantId, out APIShared.Units.UnitCatalogEntry entry)
 APIShared.Units.UnitCatalog | public static bool TryGet(int unitId, uint globalId, out APIShared.Units.UnitIdentitySnapshot identity)
 APIShared.Units.UnitCatalog | public static bool TryGetLive(int unitId, uint globalId, out APIShared.Units.UnitIdentitySnapshot identity)
 APIShared.Units.UnitCatalog | public static bool TryResolve(string name, out APIShared.Units.UnitCatalogEntry entry, out string reason)

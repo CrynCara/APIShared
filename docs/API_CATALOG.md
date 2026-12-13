@@ -1048,6 +1048,8 @@ world retirement and one versioned simulation save record are shared. See
 [identity ownership, authority and persistence](UNIT_IDENTITIES.md).
 `UnitVariantRegistration.MarkAfter` checks save capacity before running a
 [consumer-owned acquisition](UNIT_IDENTITIES.md#check-identity-capacity-before-a-purchase).
+`UnitCatalog` lets other mods name these troops by key and read any owner's marks
+([naming another mod's troops](UNIT_IDENTITIES.md#naming-another-mods-troops)).
 
 ## Native gold and virtual goods
 
