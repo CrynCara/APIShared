@@ -72,10 +72,51 @@ LordVariantPackages/
       atlas.png
       atlas.json
       atlas_m.png
+    body_archer/               block-compressed images: atlas.dds / atlas_m.dds
+      atlas.dds                instead of the PNGs (see Block-compressed DDS)
+      atlas.json
+      atlas_m.dds
 ```
 
 `TryRegisterPackageFolder` accepts a folder containing `package.json` or a parent folder with
 one package per direct subfolder.
+
+### Block-compressed DDS
+
+Each image slot of a group, the colour atlas and the team-colour mask, may be a PNG or a
+block-compressed DDS. The slots are chosen independently:
+
+| Files in the group folder | Image that is loaded |
+|---|---|
+| `atlas.png` only | `atlas.png` |
+| `atlas.dds` only | `atlas.dds` |
+| both | `atlas.png`; the DDS is not read |
+
+`atlas_m.png` and `atlas_m.dds` follow the same rule, so a group can combine a DDS colour atlas
+with a lossless PNG mask. The PNG wins like in the Script Extender's own folder loader: a package
+opts into DDS per slot by shipping only the DDS, and a stale or unsupported DDS left beside a
+working PNG changes nothing. `atlas.json` stays the same for both formats.
+
+The DDS goes through the Script Extender's `TextureExtensions.LoadDds` and must meet its rules:
+
+- Format BC1 (DXT1), BC3 (DXT5) or BC7. Other DDS formats are rejected; the group is skipped
+  with a note and the Script Extender logs the format.
+- Rows are stored bottom-up, the way Unity uploads textures. Tools that write top-down DDS need
+  a vertical flip (texconv: `-vflip`); `atlas.json` rectangles keep their bottom-left origin.
+- Alpha is straight (not premultiplied), as in the PNG.
+- Mipmaps: a complete chain is used, an incomplete one is dropped to the base level. Atlases
+  need none (texconv: `-m 1`).
+- Block alignment: the formats compress 4x4 pixel blocks. Use a width and height divisible
+  by 4. Frame rectangles need no alignment, but frames that share a block are compressed
+  together; transparent padding between frames (or a 4-pixel grid) keeps colours from
+  bleeding across their edges.
+- The mask must have the atlas's size. Its colour channels mark the team-colour areas like in
+  `atlas_m.png`; BC7 keeps them close enough, BC1 can shift soft edges. Keep `atlas_m.png` when
+  the mask must stay exact.
+
+The game keeps no CPU copy of a DDS texture. A BC7 atlas uses a quarter of the graphics memory of
+the same PNG, which is decoded to 32 bits per pixel. Example conversion with texconv:
+`texconv -f BC7_UNORM -m 1 -vflip -o <group folder> atlas.png`.
 
 ### package.json
 
@@ -125,7 +166,7 @@ sprites by slot, or build the package from a folder, where frame names are trans
 
 The subfolder name is the Script Extender's graphics group name (for example `tile_churches`,
 `tile_buildings2`, `body_pikeman`); the service maps it to the sprite file. An unknown group name
-is skipped with a note. `atlas.png` and `atlas.json` follow the Script Extender atlas format:
+is skipped with a note. `atlas.png` (or `atlas.dds`) and `atlas.json` follow the Script Extender atlas format:
 `pixelsPerUnit` (default 64) and `frames` with `name`, `rect` (`x`, `y`, `w`, `h`, origin at the
 bottom left) and `pivot` (`x`, `y`, default 0.5). Include the group name in the frame name, then
 a space or dash and its local image number. The service resolves that combination to a live
@@ -145,14 +186,14 @@ A replacement sprite is used for both the normal and the alternate frame of its 
 `x` and leading zeroes in the frame number are ignored. If the atlas supplies both names, the
 first valid frame takes precedence.
 
-Unit groups (`body_*`) need `atlas_m.png`, the team-colour mask. A unit group without one is
+Unit groups (`body_*`) need `atlas_m.png` (or `atlas_m.dds`), the team-colour mask. A unit group without one is
 skipped with a warning, as is a mask that cannot be read or differs in size from the atlas.
 
-Other groups need `atlas_m.png` when the game draws their file with team colour. That covers
+Other groups need `atlas_m.png` (or `atlas_m.dds`) when the game draws their file with team colour. That covers
 many building animations (for example `anim_windmill`, `anim_stables`, `anim_inn`,
 `anim_market`, `anim_baker`, `anim_flags`, `anim_woodcutter`, `anim_quarry`) and the flags
 `anim_crusader_flag` and `anim_arab_flag`. Such a group without a mask is kept but noted
-("uses team colour; add atlas_m.png or the images are skipped"); its images stay vanilla. A
+("uses team colour; add atlas_m.png (or atlas_m.dds) or the images are skipped"); its images stay vanilla. A
 mask beside a group drawn without team colour (building and ground tiles, chevrons, walls,
 `anim_castle`, `anim_buildings2`, `anim_goods` and other plain animations) is ignored with a
 note. The classification follows the game's sprite loader (`plainShader` per file). Trees use a
@@ -171,8 +212,17 @@ package:
 | `package.json` selects no player | `package.json selects no player; set customLords, aiLords, lordGraphicsTypes, cultures or allAi.` |
 | Legacy field names in `package.json` | Lists each field with its replacement, for example `"lord" (use "aiLords")`; the fields stay unread |
 | Folder with `gebaeude.json` but no `package.json` | `gebaeude.json is no longer read; rename it to package.json and rename its fields (...)`; the folder is skipped |
-| Team-colour group or file without a mask | `... uses team colour; add atlas_m.png or the images are skipped.` |
-| Mask beside a group drawn without team colour | `atlas_m.png ignored, the game draws this group without team colour.` |
+| Team-colour group or file without a mask | `... uses team colour; add atlas_m.png (or atlas_m.dds) or the images are skipped.` |
+| Mask beside a group drawn without team colour | `atlas_m.png ignored, the game draws this group without team colour.` (names the mask file that was found) |
+
+These notes skip a single group and name the file that was actually chosen, PNG or DDS:
+
+| Situation | Note |
+|---|---|
+| No colour atlas or no `atlas.json` | `<group>: atlas.png (or atlas.dds) or atlas.json missing, skipped.` |
+| Unit group without a mask | `<group>: unit group without team-colour mask atlas_m.png (or atlas_m.dds) skipped.` |
+| Colour atlas unreadable, or no frame fits | `<group>: no sprite could be loaded from atlas.dds (a DDS must be BC1, BC3 or BC7; see the Script Extender log for the reason)`; the hint is added for DDS files only |
+| Mask unreadable or of another size | `<group>: atlas_m.dds must be readable and match the atlas size (atlas.dds is 4096x4096, the mask 2048x2048); group skipped.` |
 
 ## Selection order
 
@@ -290,7 +340,7 @@ The service is conservative about what it replaces:
 - Units already on screen when a game is loaded stay vanilla until their next frame change: the
   service learns renderer-to-unit bindings from unit visual events and does not repaint from
   inside an event.
-- Unit groups without `atlas_m.png` are skipped; unit files without a mask are skipped at paint
+- Unit groups without `atlas_m.png` or `atlas_m.dds` are skipped; unit files without a mask are skipped at paint
   time with one warning per package and file. Team-colour animation files without a mask are
   warned about once per package and file at registration and stay vanilla.
 - Plain unit files (for example `body_siege_tower`, `body_fire`) still need a mask, because the

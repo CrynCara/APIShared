@@ -163,7 +163,11 @@ namespace APIShared.Presentation
         /// Loads and registers lord variant packages from a folder: the folder itself when it contains
         /// <c>package.json</c>, otherwise each subfolder that does. A package holds
         /// one subfolder per graphics group, named like the Script Extender's groups (e.g. <c>tile_churches</c>), with
-        /// <c>atlas.png</c>, <c>atlas.json</c> and optionally the team-colour mask <c>atlas_m.png</c>. Unit groups
+        /// <c>atlas.png</c>, <c>atlas.json</c> and optionally the team-colour mask <c>atlas_m.png</c>. Each image may
+        /// instead be a block-compressed DDS (<c>atlas.dds</c>, <c>atlas_m.dds</c>: BC1, BC3 or BC7, rows stored
+        /// bottom-up, straight alpha, size divisible by 4) loaded through the Script Extender. The PNG wins when both
+        /// exist, decided separately for the atlas and the mask, so a DDS is used only where it is the slot's sole
+        /// image; see docs/LORD_GRAPHIC_VARIANTS.md. Unit groups
         /// (<c>body_*</c>) without a mask are skipped with a warning; other groups whose file the game draws with team
         /// colour (for example <c>anim_windmill</c>) need the mask too and are noted without one, and a mask beside a
         /// group drawn without team colour is ignored with a note. Unity main thread only.
