@@ -4854,6 +4854,19 @@ APIShared.Units.TroopCommandInput | public int X { get; }
 APIShared.Units.TroopCommandInput | public int Y { get; }
 APIShared.Units.TroopCommandInputEvents | public static class APIShared.Units.TroopCommandInputEvents
 APIShared.Units.TroopCommandInputEvents | public static bool TryRegister(string ownerGuid, string registrationId, System.Action<APIShared.Units.TroopCommandInput> callback, out string reason, int order = 0)
+APIShared.Units.UnitCatalog | public static class APIShared.Units.UnitCatalog
+APIShared.Units.UnitCatalog | public const char Separator = ':'
+APIShared.Units.UnitCatalog | public static System.Collections.Generic.IReadOnlyList<APIShared.Units.UnitCatalogEntry> Entries { get; }
+APIShared.Units.UnitCatalog | public static bool TryGet(int unitId, uint globalId, out APIShared.Units.UnitIdentitySnapshot identity)
+APIShared.Units.UnitCatalog | public static bool TryGetLive(int unitId, uint globalId, out APIShared.Units.UnitIdentitySnapshot identity)
+APIShared.Units.UnitCatalog | public static bool TryResolve(string name, out APIShared.Units.UnitCatalogEntry entry, out string reason)
+APIShared.Units.UnitCatalog | public static int Count { get; }
+APIShared.Units.UnitCatalog | public static string KeyOf(string ownerGuid, string variantId)
+APIShared.Units.UnitCatalogEntry | public struct APIShared.Units.UnitCatalogEntry
+APIShared.Units.UnitCatalogEntry | public int NativeType { get; }
+APIShared.Units.UnitCatalogEntry | public string Key { get; }
+APIShared.Units.UnitCatalogEntry | public string OwnerGuid { get; }
+APIShared.Units.UnitCatalogEntry | public string VariantId { get; }
 APIShared.Units.UnitIdentityAcquisition | public delegate bool APIShared.Units.UnitIdentityAcquisition(out int unitId, out uint globalId, out string reason)
 APIShared.Units.UnitIdentityAcquisitionResult | public enum APIShared.Units.UnitIdentityAcquisitionResult : int
 APIShared.Units.UnitIdentityAcquisitionResult | IdentityRejected = 2
