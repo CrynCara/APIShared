@@ -25,21 +25,20 @@ namespace APIShared
         internal bool Ready => expected.SetEquals(accepted);
         /// <summary>Expected peers that have not confirmed yet, ascending.</summary>
         internal IEnumerable<ulong> Unconfirmed => expected.Where(x => !accepted.Contains(x)).OrderBy(x => x);
+        internal bool CanAccept(ulong sender, string token, string fingerprint) =>
+            expected.Contains(sender) && !accepted.Contains(sender) && Token == token && FingerprintValue == fingerprint;
 
-        /// <summary>Accepts a current peer's confirmation only when its declared simulation records
-        /// match the host's. A stale or foreign confirmation is ignored without a mismatch; a current
-        /// one with different records returns false and the explanation to show every player.
-        /// The digest details belong only in the host's local log.</summary>
+        /// <summary>Accepts a current peer's valid confirmation. The explanation is advisory when
+        /// accepted, an error for an invalid manifest, and null for a stale or duplicate confirmation.</summary>
         internal bool Accept(ulong sender, string token, string fingerprint,
             IReadOnlyList<Savegames.SavegameRecordDigest> peerRecords, string peerName, out string mismatch,
             List<string> logDetails = null)
         {
             mismatch = null;
-            if (!expected.Contains(sender) || Token != token || FingerprintValue != fingerprint) return false;
+            if (!CanAccept(sender, token, fingerprint)) return false;
             if (!Savegames.SavegameRecordComparison.IsValid(peerRecords))
             { mismatch = peerName + " sent an invalid list of saved simulation records."; return false; }
             mismatch = Savegames.SavegameRecordComparison.Describe(records, peerRecords, peerName, logDetails);
-            if (mismatch != null) return false;
             accepted.Add(sender); return true;
         }
         internal static bool MatchesSaveIdentity(string localName, int localChecksum, int localTime,

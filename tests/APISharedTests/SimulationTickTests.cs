@@ -245,6 +245,29 @@ namespace APISharedTests
         }
 
         [TestMethod]
+        public void CheckpointObservesThePublishedNativeTickAfterItsSubscribers()
+        {
+            int value = 0, checkpoints = 0;
+            var registry = new SimulationTickRegistry((out long session, out int tick) =>
+            {
+                session = 4;
+                tick = 200;
+                return true;
+            }, _ => { }, afterPublication: (session, tick) =>
+            {
+                Assert.AreEqual(4L, session);
+                Assert.AreEqual(200, tick);
+                Assert.AreEqual(1, value);
+                checkpoints++;
+            });
+            registry.TryRegister("mod", "writer", _ => value++, int.MaxValue, out _);
+            registry.OnSourceTick(13);
+            registry.OnSourceTick(14);
+            Assert.AreEqual(1, value);
+            Assert.AreEqual(1, checkpoints);
+        }
+
+        [TestMethod]
         public void ReadFailureDoesNotTurnIntoTickZeroAndCallbackPathHasNoSteadyStateAllocations()
         {
             var failing = new SimulationTickRegistry((out long session, out int tick) => {

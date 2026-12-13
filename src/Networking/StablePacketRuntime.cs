@@ -101,16 +101,16 @@ namespace APIShared.Networking
             return closed;
         }
 
-        internal static void Register(StablePacketKey key, Action<byte[], ulong?> receive)
+        internal static void Register(StablePacketKey key, Action<byte[], ulong?> receive, bool required = true)
         {
             if (!IsReady || !Internal.UnityMainThreadDispatch.IsMainThread)
                 throw new InvalidOperationException("Stable packet registration requires the initialized carrier on the Unity thread.");
             if (key.IsValid && key.Transport != StablePacketTransport.Message)
                 NativeChoreDispatch.AddDemand(CarrierPacketId);
-            Routes.Register(key, receive);
+            Routes.Register(key, receive, required);
         }
 
-        internal static string[] CaptureAgreementKeys() => Routes.CaptureAgreementKeys();
+        internal static PacketRouteKeys CaptureAgreementKeys() => Routes.CaptureAgreementKeys();
 
         internal static byte[] Encode(StablePacketKey key, byte[] body) =>
             GameNetworkAPI.Serialize(new StablePacketEnvelope(key, body));
@@ -177,11 +177,18 @@ namespace APIShared.Networking
 
     internal sealed class StablePacketRoutes
     {
-        private readonly object registrationGate = new object();
-        private Dictionary<StablePacketKey, Action<byte[], ulong?>> routes =
-            new Dictionary<StablePacketKey, Action<byte[], ulong?>>();
+        private readonly struct Route
+        {
+            internal Route(Action<byte[], ulong?> receive, bool required)
+            { Receive = receive; Required = required; }
+            internal readonly Action<byte[], ulong?> Receive;
+            internal readonly bool Required;
+        }
 
-        internal void Register(StablePacketKey key, Action<byte[], ulong?> receive)
+        private readonly object registrationGate = new object();
+        private Dictionary<StablePacketKey, Route> routes = new Dictionary<StablePacketKey, Route>();
+
+        internal void Register(StablePacketKey key, Action<byte[], ulong?> receive, bool required = true)
         {
             if (!key.IsValid) throw new ArgumentException("Invalid stable packet route.", nameof(key));
             if (receive == null) throw new ArgumentNullException(nameof(receive));
@@ -192,27 +199,44 @@ namespace APIShared.Networking
                     throw new InvalidOperationException("Stable packet route already exists: " + key.OwnerGuid + "/" +
                         key.RegistrationId + " (" + key.Transport + " v" + key.ProtocolVersion + ").");
 
-                var next = new Dictionary<StablePacketKey, Action<byte[], ulong?>>(routes) { { key, receive } };
+                var next = new Dictionary<StablePacketKey, Route>(routes)
+                {
+                    { key, new Route(receive, required || key.Transport != StablePacketTransport.Message) }
+                };
                 Volatile.Write(ref routes, next);
             }
         }
 
-        internal string[] CaptureAgreementKeys() => Volatile.Read(ref routes).Keys
-            .Select(key => key.AgreementKey).OrderBy(identity => identity, StringComparer.Ordinal).ToArray();
+        internal PacketRouteKeys CaptureAgreementKeys()
+        {
+            var snapshot = Volatile.Read(ref routes);
+            return new PacketRouteKeys(CaptureKeys(snapshot.Keys),
+                CaptureKeys(snapshot.Where(pair => pair.Value.Required).Select(pair => pair.Key)));
+        }
+
+        private static string[] CaptureKeys(IEnumerable<StablePacketKey> keys) => keys.Select(key => key.AgreementKey)
+            .OrderBy(identity => identity, StringComparer.Ordinal).ToArray();
 
         internal bool HasChoreRoutes => Volatile.Read(ref routes).Keys.Any(key => key.Transport != StablePacketTransport.Message);
 
         internal bool TryDispatch(StablePacketEnvelope packet, ulong? sender, Func<bool> hasChoreContext)
         {
             if (packet == null || sender == 0 ||
-                !Volatile.Read(ref routes).TryGetValue(packet.Key, out var receive))
+                !Volatile.Read(ref routes).TryGetValue(packet.Key, out var route))
                 return false;
 
             bool requiresSteam = packet.Key.Transport == StablePacketTransport.Message;
             if (requiresSteam != sender.HasValue || !requiresSteam && !hasChoreContext()) return false;
 
-            receive(packet.Body, sender);
+            route.Receive(packet.Body, sender);
             return true;
         }
+    }
+
+    internal readonly struct PacketRouteKeys
+    {
+        internal PacketRouteKeys(string[] all, string[] required) { All = all; Required = required; }
+        internal readonly string[] All;
+        internal readonly string[] Required;
     }
 }

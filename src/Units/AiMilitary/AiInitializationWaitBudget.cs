@@ -8,6 +8,14 @@ namespace APIShared.Units.AiMilitary
     {
         private bool started;
         private int firstTick;
+        internal AiInitializationWaitBudget(int? firstObservedTick)
+        {
+            started = firstObservedTick.HasValue;
+            firstTick = firstObservedTick.GetValueOrDefault();
+        }
+
+        internal int? FirstObservedTick => started ? firstTick : (int?)null;
+
         internal bool IsExpired(int currentTick, int maximumTicks)
         {
             if (!started) { firstTick = currentTick; started = true; return false; }

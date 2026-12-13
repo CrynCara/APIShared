@@ -12,11 +12,12 @@ namespace APIShared.Savegames
     internal sealed class SavegameRecordDigest
     {
         internal const int HashBytes = 32;
+        private const string ComparisonPrefix = "record-comparison-v1:";
         private static readonly byte[] NoHash = new byte[0];
 
-        internal SavegameRecordDigest(string owner, string identifier, SavegameRecordState state, byte[] hash)
+        internal SavegameRecordDigest(string owner, string identifier, SavegameRecordState state, byte[] hash, string comparableHash = null)
         {
-            Owner = owner; Identifier = identifier; State = state; Hash = hash ?? NoHash;
+            Owner = owner; Identifier = identifier; State = state; Hash = hash ?? NoHash; ComparableHash = comparableHash;
         }
 
         internal string Owner { get; }
@@ -24,14 +25,17 @@ namespace APIShared.Savegames
         internal SavegameRecordState State { get; }
         /// <summary>32 bytes when Present, otherwise empty.</summary>
         internal byte[] Hash { get; }
+        internal string ComparableHash { get; }
 
         internal bool SameStoredData(SavegameRecordDigest other) =>
-            State == other.State && State != SavegameRecordState.Unreadable && Hash.SequenceEqual(other.Hash);
+            State != SavegameRecordState.Unreadable && other.State != SavegameRecordState.Unreadable &&
+            (State == other.State && Hash.SequenceEqual(other.Hash) ||
+                Owner == other.Owner && ComparableHash != null && ComparableHash == other.ComparableHash);
 
         // read returns the stored entry bytes or null when the save has none; an exception marks the
         // record unreadable without stopping the other records.
         internal static List<SavegameRecordDigest> Capture(IEnumerable<KeyValuePair<string, string>> declared,
-            Func<string, byte[]> read)
+            Func<string, byte[]> read, Func<KeyValuePair<string, string>, byte[], byte[]> normalize = null)
         {
             var result = new List<SavegameRecordDigest>();
             using (var sha = SHA256.Create())
@@ -40,18 +44,50 @@ namespace APIShared.Savegames
                     byte[] stored;
                     try { stored = read(record.Value); }
                     catch { result.Add(new SavegameRecordDigest(record.Key, record.Value, SavegameRecordState.Unreadable, null)); continue; }
-                    result.Add(stored == null
-                        ? new SavegameRecordDigest(record.Key, record.Value, SavegameRecordState.Absent, null)
-                        : new SavegameRecordDigest(record.Key, record.Value, SavegameRecordState.Present, sha.ComputeHash(stored)));
+                    byte[] comparable = normalize?.Invoke(record, stored);
+                    result.Add(new SavegameRecordDigest(record.Key, record.Value,
+                        stored == null ? SavegameRecordState.Absent : SavegameRecordState.Present,
+                        stored == null ? null : sha.ComputeHash(stored),
+                        comparable == null ? null : Sha256Hex.Format(sha.ComputeHash(comparable))));
                 }
             return result;
+        }
+
+        // The reason field of proposals and acknowledgements was unused in protocol 2.
+        // Keep the original digests in their existing fields for older peers.
+        internal static string ComparisonHint(IReadOnlyList<SavegameRecordDigest> records)
+        {
+            if (records == null) return null;
+            string values = string.Join(";", records.Where(record => record.ComparableHash != null)
+                .Select(record => record.Identifier + "=" + record.ComparableHash));
+            return values.Length == 0 ? null : ComparisonPrefix + values;
+        }
+
+        internal static IReadOnlyList<SavegameRecordDigest> WithComparisonHint(
+            IReadOnlyList<SavegameRecordDigest> records, string hint)
+        {
+            if (records == null || hint == null || !hint.StartsWith(ComparisonPrefix, StringComparison.Ordinal))
+                return records;
+            var hashes = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+            foreach (string entry in hint.Substring(ComparisonPrefix.Length).Split(';'))
+            {
+                int separator = entry.IndexOf('=');
+                if (separator <= 0 || entry.Length - separator != 65) return records;
+                string hash = entry.Substring(separator + 1);
+                if (hash.Any(c => !(c >= '0' && c <= '9' || c >= 'A' && c <= 'F'))) return records;
+                string id = entry.Substring(0, separator);
+                if (hashes.ContainsKey(id)) return records;
+                hashes.Add(id, hash);
+            }
+            return records.Select(record => record?.Identifier != null && hashes.TryGetValue(record.Identifier, out string hash)
+                ? new SavegameRecordDigest(record.Owner, record.Identifier, record.State, record.Hash, hash) : record).ToArray();
         }
     }
 
     // The comparison boundary of multiplayer save loading: the stored bytes of explicitly declared
     // simulation-relevant records in each player's own copy of the selected save. Settings, in-memory
-    // state of an earlier mission and undeclared records are not part of it. Detection only: nothing
-    // is copied or repaired. Pure rules, tested without Unity, Steam or the Extender.
+    // state of an earlier mission and undeclared records are not part of it. Known equivalent
+    // representations can share a comparison hash; this comparison never mutates the selected file.
     internal static class SavegameRecordComparison
     {
         internal const int MaximumRecords = 64;
@@ -105,11 +141,10 @@ namespace APIShared.Savegames
                         " peerRecordSha256=" + DescribeHash(p));
             }
             if (differences.Count == 0) return null;
-            var text = new StringBuilder("Saved simulation data differs between players, so loading would desynchronize the game: ");
+            var text = new StringBuilder("The players reported different saved simulation data for ");
             text.Append(string.Join("; ", differences.Take(ListedDifferences)));
             if (differences.Count > ListedDifferences) text.Append("; and ").Append(differences.Count - ListedDifferences).Append(" more");
-            text.Append(". Every player needs the same mod and APIShared versions and a copy of the same saved game;" +
-                " if that is the case, report this to the mod's author.");
+            text.Append(". For a multiplayer save, each player should use their own file from the same save event.");
             return text.ToString();
         }
 

@@ -94,6 +94,15 @@ No simulation, AI, pathing, market or unit-speech code has run at that point, an
 the Script Extender writes its own detours there without suspension. Every other
 installation keeps suspension; scheme, jump and chaining options never change.
 
+APIShared prepares RedBird's Windows thread-patch imports once per process
+during managed startup, covering later hooks that use thread suspension.
+It resolves the imports and warms the wrappers used while peers are suspended
+with calls that leave thread and memory state untouched. This avoids first-use
+wrapper setup inside the suspended region. An unavailable or incompatible
+import is logged and startup continues. The log confirms whether preparation
+completed. It does not establish that every suspend-related hang is prevented
+under Unity Mono.
+
 RedBird inline-hook size is a minimum: actual displacement is instruction-aligned
 and can exceed the requested size. Function detours have a separate scheme-dependent
 contract. Validate the real backend, complete displaced range, incoming branches,

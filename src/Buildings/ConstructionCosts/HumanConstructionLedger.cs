@@ -11,6 +11,7 @@ namespace APIShared.Buildings
     {
         internal const int MaximumReceipts = 32768;
         internal const int ChunkSize = 1000;
+        internal const int MaximumChunkBytes = 1024 * 1024;
         private readonly Dictionary<ConstructionObjectIdentity, Receipt> records = new Dictionary<ConstructionObjectIdentity, Receipt>();
         internal int Count => records.Count;
         internal bool Contains(ConstructionObjectIdentity identity) => records.ContainsKey(identity);
@@ -60,9 +61,12 @@ namespace APIShared.Buildings
             refund = new ReadOnlyDictionary<eGoods, int>(result);
             return true;
         }
-        internal IReadOnlyList<byte[]> Encode()
+        internal IReadOnlyList<byte[]> Encode(Func<ConstructionObjectIdentity, int?> currentOwner = null)
         {
-            var sorted = new List<Receipt>(records.Values);
+            var sorted = new List<Receipt>(records.Count);
+            foreach (var receipt in records.Values)
+                if (currentOwner == null || currentOwner(receipt.Identity) == receipt.Payer)
+                    sorted.Add(receipt);
             sorted.Sort((a, b) => { int n = a.Identity.Kind.CompareTo(b.Identity.Kind); if (n == 0) n = a.Identity.Slot.CompareTo(b.Identity.Slot); return n != 0 ? n : a.Identity.GlobalId.CompareTo(b.Identity.GlobalId); });
             var chunks = new List<byte[]>();
             for (int start = 0; start < sorted.Count; start += ChunkSize)
@@ -83,13 +87,25 @@ namespace APIShared.Buildings
             }
             return chunks;
         }
+        internal bool OwnersMatch(Func<ConstructionObjectIdentity, int?> currentOwner)
+        {
+            foreach (var receipt in records.Values)
+                if (currentOwner(receipt.Identity) != receipt.Payer) return false;
+            return true;
+        }
+        internal bool HasPayableReceipt(Func<ConstructionObjectIdentity, int?> currentOwner)
+        {
+            foreach (var receipt in records.Values)
+                if (currentOwner(receipt.Identity) == receipt.Payer) return true;
+            return false;
+        }
         internal void Restore(IEnumerable<byte[]> chunks)
         {
             // Parse into a separate candidate: a malformed tail must never leave a partial refund ledger.
             var candidate = new HumanConstructionLedger();
             foreach (byte[] bytes in chunks)
             {
-                if (bytes == null || bytes.Length > 1024 * 1024) throw new InvalidDataException("Invalid payment chunk.");
+                if (bytes == null || bytes.Length > MaximumChunkBytes) throw new InvalidDataException("Invalid payment chunk.");
                 using (var stream = new MemoryStream(bytes, false)) using (var reader = new BinaryReader(stream))
                 {
                     int count = reader.ReadInt32(); if (count < 0 || count > ChunkSize) throw new InvalidDataException("Invalid payment count.");

@@ -31,9 +31,9 @@ namespace APIShared.Units.AiMilitary.Engineering
         private static readonly AiEngineeringNativeGate[] Gates = new AiEngineeringNativeGate[6];
         private static readonly NativeDetourBackend Backend = new NativeDetourBackend(new NativeDetourOptions { AllowedSchemes = DetourScheme.Indirect, FollowJumps = false });
         private static readonly NativeHookPublicationState Publication = new NativeHookPublicationState();
-        private static readonly Dictionary<BuildingRef, AiBuildProvenance> Builds = new Dictionary<BuildingRef, AiBuildProvenance>();
-        private static readonly Dictionary<AiUnitRef, ProductHistory> Products = new Dictionary<AiUnitRef, ProductHistory>();
-        private static readonly Dictionary<AiUnitRef, ReplacementCandidate> Candidates = new Dictionary<AiUnitRef, ReplacementCandidate>();
+        private static Dictionary<BuildingRef, AiBuildProvenance> Builds = new Dictionary<BuildingRef, AiBuildProvenance>();
+        private static Dictionary<AiUnitRef, ProductHistory> Products = new Dictionary<AiUnitRef, ProductHistory>();
+        private static Dictionary<AiUnitRef, ReplacementCandidate> Candidates = new Dictionary<AiUnitRef, ReplacementCandidate>();
         private static readonly List<AiUnitRef> RemoveCandidates = new List<AiUnitRef>();
         private static readonly List<AiUnitRef> RemoveProducts = new List<AiUnitRef>();
         private static readonly List<BuildingRef> RemoveBuilds = new List<BuildingRef>();
@@ -53,7 +53,7 @@ namespace APIShared.Units.AiMilitary.Engineering
             for (int i = 0; i < result.Length; i++) result[i] = new NativeSiteSpan(Rvas[i], EntryHex[i].Length / 2, NativeSiteMode.Exclusive);
             return result;
         }
-        private readonly struct BuildingRef : IEquatable<BuildingRef>
+        internal readonly struct BuildingRef : IEquatable<BuildingRef>
         {
             internal BuildingRef(int id, uint global) { Id = id; Global = global; }
             internal int Id { get; } internal uint Global { get; }
@@ -61,7 +61,7 @@ namespace APIShared.Units.AiMilitary.Engineering
             public override bool Equals(object other) => other is BuildingRef value && Equals(value);
             public override int GetHashCode() => unchecked(Id * 397 ^ (int)Global);
         }
-        private readonly struct ProductHistory
+        internal readonly struct ProductHistory
         {
             internal ProductHistory(int type, int owner, bool additional, AiUnitRef[] crew)
             { Type = type; Owner = owner; Additional = additional; Crew = crew; }
@@ -82,7 +82,7 @@ namespace APIShared.Units.AiMilitary.Engineering
             internal AiUnitRef[] Crew;
             internal bool Ambiguous;
         }
-        private readonly struct ReplacementCandidate
+        internal readonly struct ReplacementCandidate
         {
             internal ReplacementCandidate(AiUnitRef source, int type, int owner, AiUnitRef[] crew)
             { Source = source; Type = type; Owner = owner; Crew = crew; }

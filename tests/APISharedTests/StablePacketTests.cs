@@ -95,7 +95,7 @@ namespace APISharedTests
                     });
             }
 
-            CollectionAssert.AreEqual(left.CaptureAgreementKeys(), right.CaptureAgreementKeys());
+            CollectionAssert.AreEqual(left.CaptureAgreementKeys().All, right.CaptureAgreementKeys().All);
             foreach (var side in new[] { left, right })
             {
                 Assert.IsTrue(side.TryDispatch(Decode(nextVersion, new byte[] { 41, 42 }), 73,
@@ -105,6 +105,23 @@ namespace APISharedTests
                 Assert.ThrowsExactly<InvalidOperationException>(() => side.Register(nextVersion, (_, _) => Assert.Fail("duplicate")));
             }
             Assert.AreEqual(2, delivered);
+        }
+
+        [TestMethod]
+        public void OptionalSteamRoutesStayDispatchableWithoutEnteringTheRequiredDigest()
+        {
+            var message = Key("OptionalMessage");
+            var chore = Key("Chore", transport: StablePacketTransport.Chore);
+            var routes = new StablePacketRoutes();
+            bool delivered = false;
+            routes.Register(message, (_, _) => delivered = true, required: false);
+            routes.Register(chore, (_, _) => Assert.Fail("Unexpected Chore"), required: false);
+
+            var keys = routes.CaptureAgreementKeys();
+            CollectionAssert.Contains(keys.All, message.AgreementKey);
+            CollectionAssert.AreEqual(new[] { chore.AgreementKey }, keys.Required);
+            Assert.IsTrue(routes.TryDispatch(Decode(message, new byte[] { 1 }), 42, () => false));
+            Assert.IsTrue(delivered);
         }
 
         [TestMethod]

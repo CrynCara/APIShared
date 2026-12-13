@@ -6,6 +6,20 @@ namespace APIShared.Core.Tests;
 [TestClass]
 public class SavegameRecordComparisonTests
 {
+    [TestMethod]
+    public void ComparableHintPreservesRawHashesForAnOlderPeer()
+    {
+        var host = SavegameRecordDigest.Capture(Declared, _ => null, (_, _) => Array.Empty<byte>());
+        var peer = SavegameRecordDigest.Capture(Declared, _ => new byte[] { 1 }, (_, _) => Array.Empty<byte>());
+        var rawPeer = peer.Select(record => new SavegameRecordDigest(record.Owner, record.Identifier, record.State, record.Hash)).ToArray();
+
+        Assert.IsNotNull(SavegameRecordComparison.Describe(host, rawPeer, "Bob"));
+        Assert.IsNull(SavegameRecordComparison.Describe(host,
+            SavegameRecordDigest.WithComparisonHint(rawPeer, SavegameRecordDigest.ComparisonHint(peer)), "Bob"));
+        Assert.IsNotNull(SavegameRecordComparison.Describe(host,
+            SavegameRecordDigest.WithComparisonHint(rawPeer, "record-comparison-v1:invalid"), "Bob"));
+    }
+
     private static readonly KeyValuePair<string, string>[] Declared =
     {
         new("Author.Garrison", "Author.Garrison.Data"),
@@ -44,7 +58,7 @@ public class SavegameRecordComparisonTests
         string differs = SavegameRecordComparison.Describe(Digests(full), Digests(changed), "Bob");
         StringAssert.Contains(differs, "record 'Author.Garrison.Data' of mod 'Author.Garrison' differs between the host's save and Bob's");
         Assert.IsFalse(differs.Contains("Author.Navy.Ships"), "Matching records are not reported.");
-        StringAssert.Contains(differs, "desynchronize");
+        StringAssert.Contains(differs, "each player should use their own file from the same save event");
 
         var oneDeclared = new[] { Declared[0] };
         StringAssert.Contains(SavegameRecordComparison.Describe(Digests(full), Digests(full, oneDeclared), "Bob"),
@@ -110,9 +124,6 @@ public class SavegameRecordComparisonTests
         Assert.IsFalse(agreement.Accept(999, "load-3", "values", other, "Eve", out string foreign));
         Assert.IsNull(foreign);
 
-        Assert.IsFalse(agreement.Accept(102, "load-3", "values", other, "Carol", out string mismatch));
-        StringAssert.Contains(mismatch, "Carol");
-        StringAssert.Contains(mismatch, "Author.Garrison.Data");
         Assert.IsFalse(agreement.Accept(102, "load-3", "values", null, "Carol", out string invalid));
         StringAssert.Contains(invalid, "invalid");
 
@@ -120,7 +131,11 @@ public class SavegameRecordComparisonTests
         Assert.IsNull(none);
         Assert.IsFalse(agreement.Ready);
         CollectionAssert.AreEqual(new ulong[] { 102 }, agreement.Unconfirmed.ToArray());
-        Assert.IsTrue(agreement.Accept(102, "load-3", "values", Digests(new(stored)), "Carol", out _));
+        Assert.IsTrue(agreement.Accept(102, "load-3", "values", other, "Carol", out string mismatch));
+        StringAssert.Contains(mismatch, "Carol");
+        StringAssert.Contains(mismatch, "Author.Garrison.Data");
+        Assert.IsFalse(agreement.Accept(102, "load-3", "values", other, "Carol", out string duplicate));
+        Assert.IsNull(duplicate);
         Assert.IsTrue(agreement.Ready);
         Assert.AreEqual(0, agreement.Unconfirmed.Count());
 

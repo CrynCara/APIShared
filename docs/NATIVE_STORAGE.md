@@ -744,6 +744,12 @@ AI, ally transfers and custom art. These paths refuse the stockpile kind.
 
 ## Public limits
 
+Ordinary Granary and Armory allocations participate in the common multiplayer
+repair. The host captures the allocation index and private ledger together,
+including transaction receipts. Each peer checks the prepared allocations against
+the repaired building identities before the common release. Protected storage,
+production cargo and Stockpile sectors keep their existing mode restrictions.
+
 This is a storage/payment backend. It adds no rack art, food consumption, workshop
 recipes, hauling policy, native unit recruitment, sound or market statistics.
 The consumer must verify a real delivery or payment trigger before exchanging.

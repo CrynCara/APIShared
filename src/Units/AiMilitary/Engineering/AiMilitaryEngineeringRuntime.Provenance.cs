@@ -85,17 +85,9 @@ namespace APIShared.Units.AiMilitary.Engineering
             foreach (var pending in Candidates)
             {
                 AiUnitRef candidate = pending.Key; ReplacementCandidate origin = pending.Value;
-                if (!TryUnit(candidate, out byte* raw) || *(ushort*)(raw + 0x6E4) == 0 || *(ushort*)(raw + 0x6E4) == 3)
+                if (!TryReplacementCandidate(candidate, origin, out byte* raw))
                 { RemoveCandidates.Add(candidate); continue; }
-                int type = *(ushort*)(raw + 0x6E6), owner = *(ushort*)(raw + 0x6EE), need = RequiredCrew(type);
-                if (origin.Type != type || origin.Owner != owner || origin.Crew.Length != need) { RemoveCandidates.Add(candidate); continue; }
-                bool validCrew = true;
-                foreach (var worker in origin.Crew)
-                    if (!TryUnit(worker, out byte* person) || !UnitAccess.IsReallyAlive((GameUnit*)(person + 0x65C)) ||
-                        *(ushort*)(person + 0x6EE) != owner || *(ushort*)(person + 0x6E6) != (int)eChimps.CHIMP_TYPE_ENGINEER)
-                    { validCrew = false; break; }
-                if (!validCrew) { RemoveCandidates.Add(candidate); continue; }
-                if (*(ushort*)(raw + 0xA0C) != need) continue;
+                if (*(ushort*)(raw + 0xA0C) != origin.Crew.Length) continue;
                 if (SameCrew(raw, origin.Crew)) markProduct(candidate, true);
                 RemoveCandidates.Add(candidate);
             }
@@ -108,29 +100,50 @@ namespace APIShared.Units.AiMilitary.Engineering
                     ReplaceProductHistory(done, new ProductHistory(type, *(ushort*)(raw + 0x6EE), isAdditional(done), ReadCrew(raw, need))); }
             }
         }
+        private static bool TryReplacementCandidate(AiUnitRef unit, ReplacementCandidate origin, out byte* raw)
+        {
+            if (!TryUnit(unit, out raw) || *(ushort*)(raw + 0x6E4) == 0 || *(ushort*)(raw + 0x6E4) == 3)
+                return false;
+            int type = *(ushort*)(raw + 0x6E6), owner = *(ushort*)(raw + 0x6EE);
+            if (origin.Type != type || origin.Owner != owner || origin.Crew.Length != RequiredCrew(type))
+                return false;
+            foreach (var worker in origin.Crew)
+                if (!TryUnit(worker, out byte* person) || !UnitAccess.IsReallyAlive((GameUnit*)(person + 0x65C)) ||
+                    *(ushort*)(person + 0x6EE) != owner ||
+                    *(ushort*)(person + 0x6E6) != (int)eChimps.CHIMP_TYPE_ENGINEER)
+                    return false;
+            return true;
+        }
+        private static bool IsCurrentBuild(BuildingRef key)
+        {
+            if (module == IntPtr.Zero) return false;
+            byte* raw = (byte*)(module + BuildingManager + key.Id * BuildingStride);
+            return *(uint*)(raw + 0x134) == key.Global && *(ushort*)(raw + 0x12C) != 0 && *(ushort*)(raw + 0x12C) != 3;
+        }
         private static void PruneBuilds()
         {
             if (Builds.Count == 0) return;
             RemoveBuilds.Clear();
-            foreach (var pair in Builds)
-            {
-                byte* raw = (byte*)(module + BuildingManager + pair.Key.Id * BuildingStride);
-                if (*(uint*)(raw + 0x134) != pair.Key.Global || *(ushort*)(raw + 0x12C) == 0 || *(ushort*)(raw + 0x12C) == 3)
-                    RemoveBuilds.Add(pair.Key);
-            }
+            foreach (BuildingRef key in Builds.Keys)
+                if (!IsCurrentBuild(key)) RemoveBuilds.Add(key);
             foreach (var key in RemoveBuilds)
             { Builds.Remove(key); if (((uint*)trackedBuildings)[key.Id] == key.Global) ((uint*)trackedBuildings)[key.Id] = 0; }
+        }
+        private static bool RetainProductHistory(AiUnitRef product, ProductHistory history)
+        {
+            if (TryUnit(product, out byte* raw) && *(ushort*)(raw + 0x6E4) != 0 && *(ushort*)(raw + 0x6E4) != 3)
+                return true;
+            // A dead product can still explain the lineage of an existing crew.
+            foreach (var crew in history.Crew)
+                if (TryUnit(crew, out _)) return true;
+            return false;
         }
         private static void PruneProducts()
         {
             if (Products.Count == 0) return;
             RemoveProducts.Clear();
             foreach (var pair in Products)
-            {
-                if (TryUnit(pair.Key, out byte* raw) && *(ushort*)(raw + 0x6E4) != 0 && *(ushort*)(raw + 0x6E4) != 3) continue;
-                bool anyCrew = false; foreach (var crew in pair.Value.Crew) if (TryUnit(crew, out _)) { anyCrew = true; break; }
-                if (!anyCrew) RemoveProducts.Add(pair.Key);
-            }
+                if (!RetainProductHistory(pair.Key, pair.Value)) RemoveProducts.Add(pair.Key);
             foreach (var key in RemoveProducts) Products.Remove(key);
         }
         private static void ReplaceProductHistory(AiUnitRef product, ProductHistory history)

@@ -336,7 +336,7 @@ Opt-in [Script Extender replacements](../src/ScriptExtenderReplacements/DOCUMENT
 provide the corrected `APIShared.ScriptExtenderReplacements.GamePathingManagerAPI`
 table methods. These require explicit caller migration and do not hook SE methods.
 
-APIShared also provides internal, binary-validated [Script Extender bugfixes](SCRIPT_EXTENDER_FIXES.md).
+APIShared also provides internal [Script Extender fixes and installation diagnostics](SCRIPT_EXTENDER_FIXES.md).
 They require no capability acquisition or consumer registration and are implemented
 separately in `src/ScriptExtenderFixes`. Unsupported dependency implementations are
 skipped without disabling the public services below. The popularity display correction
@@ -425,8 +425,10 @@ Register through `ApiShared.ForMod(ownerGuid).Network`. For new multiplayer
 protocols use APIShared 0.79.4 or later and choose `RegisterStableMessage<T>`,
 `RegisterStableChore<T>` or
 `RegisterStableAuthenticatedChore<T>`. These channels address a route by the
-owner GUID, registration name, transport and protocol version. Every peer must
-register the same routes. Registration order can vary across peers.
+owner GUID, registration name, transport and protocol version. Stable Chores and
+required messages must match across peers. Stable Steam messages with functionality
+that can safely be absent can opt out using `MessageChannelOptions<T>.RequiresPeerAgreement`.
+Registration order can vary across peers.
 See the [selection and migration guide](THIRD_PARTY_GUIDE.md#stable-network-channels).
 
 Existing `RegisterChore<T>` and `RegisterMessage<T>` channels (0.7.0 or later)
@@ -457,9 +459,9 @@ See the [networking guide](THIRD_PARTY_GUIDE.md#multiplayer-actions-and-messages
 
 `APIShared.Multiplayer.SimulationAgreement` (0.58.2) agrees on whether all peers can
 use each registered simulation feature before the native map load. Required features
-block unequal readiness. Optional features use the Vanilla path for the whole match
-unless every peer is ready. Its runtime fault report can attach stable owner, feature
-and cause identifiers so peer logs can be matched to the originating report.
+block unequal readiness or missing registrations. Optional features use the Vanilla
+path unless every peer registers them and is ready. Its runtime fault report can
+attach stable owner, feature and cause identifiers to correlate peer logs.
 See the [registration contract](THIRD_PARTY_GUIDE.md#agreeing-on-simulation-features).
 
 `MultiplayerResyncEvents` (0.62.0) exposes common repair start/completion boundaries.
@@ -467,7 +469,9 @@ It supplies no state transport: consumers decide whether to restore or determini
 reset their extra state. See [repair boundaries](THIRD_PARTY_GUIDE.md#multiplayer-repair-boundaries).
 
 `MultiplayerResyncData` (0.65.0) registers versioned simulation records for
-host-authoritative restoration before Vanilla releases a repair. Matching
+host-authoritative restoration before Vanilla releases a repair. Registration
+options support periodic state comparisons and a deterministic rebuild selected
+by the host. Matching
 local records are reused and changed records are transferred in bounded
 windows. See [the provider contract](THIRD_PARTY_GUIDE.md#host-authoritative-mod-data-during-repair).
 
@@ -1045,7 +1049,8 @@ should subscribe here rather than detour CEB10/CEB90 independently.
 `ModApiClient.UnitIdentities` registers owner-local variants on existing native
 carriers and marks exact slot/UInt32 GlobalId instances, including native-confirmed
 pending peasants. Live simulation reads, immutable presentation/member snapshots,
-world retirement and one versioned simulation save record are shared. See
+world retirement, one versioned save record and host recovery during native
+multiplayer resync are shared. See
 [identity ownership, authority and persistence](UNIT_IDENTITIES.md).
 `UnitVariantRegistration.MarkAfter` checks save capacity before running a
 [consumer-owned acquisition](UNIT_IDENTITIES.md#check-identity-capacity-before-a-purchase).

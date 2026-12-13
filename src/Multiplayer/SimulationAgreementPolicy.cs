@@ -97,6 +97,7 @@ namespace APIShared.Multiplayer
                 reason = "The required multiplayer resync data service is unavailable.";
                 return false;
             }
+            var required = own.Where(pair => pair.Value[0] == 'r').ToArray();
             var states = new List<Dictionary<string, string>>();
             string aiBuildingAccess = FindAiBuildingAccessKey(own);
             bool missing = false;
@@ -109,13 +110,12 @@ namespace APIShared.Multiplayer
                     reason = AiBuildingAccessMismatch;
                     return false;
                 }
-                if (state.Count != own.Count ||
-                    own.Any(pair => !state.TryGetValue(pair.Key, out string value) || value[0] != pair.Value[0]))
+                if (state.Count(pair => pair.Value[0] == 'r') != required.Length ||
+                    required.Any(pair => !state.TryGetValue(pair.Key, out string value) || value[0] != 'r'))
                     return false;
                 states.Add(state);
             }
 
-            var required = own.Where(pair => pair.Value[0] == 'r');
             foreach (var pair in required.OrderBy(item => item.Key, StringComparer.Ordinal))
             {
                 if (!states.Any(state => state[pair.Key] != pair.Value)) continue;
@@ -132,7 +132,8 @@ namespace APIShared.Multiplayer
             if (!missing)
             {
                 var accepted = own.Where(pair => pair.Value[1] == '1' &&
-                    states.All(state => state[pair.Key][1] == '1')).Select(pair => pair.Key).ToList();
+                    states.All(state => state.TryGetValue(pair.Key, out string value) &&
+                        value[0] == pair.Value[0] && value[1] == '1')).Select(pair => pair.Key).ToList();
                 // Keep the agreed identity even when a peer cannot apply the rules. A stale
                 // local list must not be accepted just because the effective rule was Vanilla.
                 if (aiBuildingAccess != null && !accepted.Contains(aiBuildingAccess))

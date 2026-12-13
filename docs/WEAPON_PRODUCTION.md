@@ -137,9 +137,27 @@ Legacy Tanner recipes remain
 available under their existing compatibility rules.
 
 Stored-output workshops currently support confirmed offline and editor worlds.
-Real multiplayer is rejected before launch/activation because native worker repair
-and private storage repair have not been qualified as one state transfer. Matching
-catalogue hashes alone do not establish that guarantee.
+Real multiplayer remains gated until workshop and private-storage custody can be
+qualified together. The Chore 56 and 57 extensions already repair worker and
+workshop rows. The ordinary NativeStorage provider already prepares its pooled
+allocations and ledger, including transaction receipts. A stored-output world
+needs a shared release check across both before the first production tick.
+
+That check must bind each active output to its admitted recipe, worker, workshop,
+and any selected destination by native slot and Global ID. It must distinguish a
+paid manufacturing batch from a buffered local product and the worker's carried
+quantity. One workshop can retain buffered output while its worker delivers a
+different piece of that output. The repair must preserve both claims and the
+matching private ledger sequence without replaying delivery or charging the
+ingredient again. Prepare all work before release, and publish the prepared
+replacement without entering a delivery callback. Independent external-production
+cargo receipts have their own storage contract.
+
+Qualification needs a real two-peer repair with an already paid batch, buffered
+output and a carrier in transit, followed by exactly one accepted delivery. It
+also needs cases for a full or recycled destination and a missing or inconsistent
+worker/workshop companion. Match the first resumed tick's carrier quantity,
+allocated stock and ledger receipt on both peers.
 
 ### Stored-output persistence
 

@@ -18,6 +18,11 @@ namespace APIShared.Savegames
             object gate = WorkerProductionWorldSafety.EngineGate;
             if (gate == null || !WorkerProductionCriticalSaveRuntime.IsAvailable)
             { reason = "The qualified shared critical writer is unavailable."; return false; }
+            // An enrolled participant makes every SP/editor save require the normal save context.
+            // Without it enrollment would refuse all of those saves, so refuse enrollment instead.
+            if (!WorkerProductionCriticalSaveRuntime.ContextSupport.Supports(VersionedSaveScope.SaveGamesAndMaps))
+            { reason = "No normal/editor save context is available: " +
+                (WorkerProductionCriticalSaveRuntime.ContextSupport.MissingRoutes() ?? "unknown") + "."; return false; }
             lock (gate)
             {
                 if (MissionLifecycleService.NativeWorld != null || MissionLifecycleService.ActiveContext != null)

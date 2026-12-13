@@ -29,9 +29,9 @@ namespace APISharedTests
             internal readonly List<string> Events = new List<string>();
             internal Func<Envelope, bool> Withhold;
             internal long Now = 1000;
-            internal Mesh(bool allEarly = false, int lateBytes = 0)
+            internal Mesh(bool allEarly = false, int lateBytes = 0, bool resetPolicy = false)
             {
-                for (int i = 1; i <= 3; i++) Nodes.Add(new Node(this, i, allEarly, lateBytes));
+                for (int i = 1; i <= 3; i++) Nodes.Add(new Node(this, i, allEarly, lateBytes, resetPolicy));
             }
             internal Node Host => Nodes[0];
             internal void Start() { foreach (var node in Nodes) node.Engine(node.Session.OnNativeStart); }
@@ -87,7 +87,7 @@ namespace APISharedTests
             internal World World;
             internal int NativeState = 10, NativeCompletions, Captures, Prepares, Commits, Chunks, ChunksReceived, Requests;
             internal bool EngineHeld, Faulted, Dispatcher = true, Transport = true, Roster = true, QueueFree = true;
-            internal bool InactiveEarly, OversizeEarly;
+            internal bool InactiveEarly, OversizeEarly, ResetEarly;
             internal Broken Break;
             internal MultiplayerResyncDataSession.Fault FaultDetails;
             internal string Fault => FaultDetails?.Diagnostic;
@@ -96,7 +96,7 @@ namespace APISharedTests
             internal readonly List<byte[]> Published = new List<byte[]>();
             private ulong nonce;
             internal ulong Nonce => nonce;
-            internal Node(Mesh mesh, int id, bool allEarly, int lateBytes)
+            internal Node(Mesh mesh, int id, bool allEarly, int lateBytes, bool resetPolicy)
             {
                 this.mesh = mesh; Id = id; Steam = (ulong)(1000 + id); nonce = Steam;
                 if (lateBytes > 0) Late = Enumerable.Repeat((byte)29, lateBytes).ToArray();
@@ -109,6 +109,15 @@ namespace APISharedTests
                         Prepare, Commit, true),
                     new Record("mod", "late", 1, Late.Length, () => Capture(Late), Prepare, Commit, allEarly)
                 };
+                if (resetPolicy)
+                    Assert.IsTrue(MultiplayerResyncData.TryCreateRecord("mod", "early", 1, 2,
+                        () => Capture(ResetEarly ? null : new[] { Early }), Prepare, Commit,
+                        new MultiplayerResyncRecordOptions<object>
+                        {
+                            CaptureAtStart = true,
+                            RepairPolicy = MultiplayerResyncRepairPolicy.ResetOrRebuild,
+                            PrepareReset = () => Prepare(new byte[] { 70 })
+                        }, out records[0], out var reason), reason);
                 Session = new MultiplayerResyncDataSession(records, new MultiplayerResyncDataSession.Services
                 {
                     GetWorld = () => Faulted ? null : World,
@@ -175,6 +184,18 @@ namespace APISharedTests
                 mesh.Wire.Add(new Envelope { From = this, To = mesh.Nodes.Single(n => n.Steam == target), Packet = copy });
                 return new NetworkSendResult(NetworkSendStatus.Submitted, "", null);
             }
+        }
+
+        [TestMethod]
+        public void OneHostResetIsPreparedAndPublishedByEveryPeer()
+        {
+            var mesh = new Mesh(resetPolicy: true);
+            mesh.Host.ResetEarly = true;
+            mesh.Start(); mesh.PrepareAll();
+            Assert.IsTrue(mesh.Nodes.All(n => n.Commits == 0 && n.Prepares == 2));
+            Assert.AreEqual(1, mesh.Nodes[1].ChunksReceived, "The local snapshot differed from the host reset selection.");
+            Assert.IsTrue(mesh.ReleaseHost()); mesh.ReleaseClients();
+            foreach (var node in mesh.Nodes) CollectionAssert.AreEqual(new byte[] { 70 }, node.Published[0]);
         }
 
         [TestMethod]

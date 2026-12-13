@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.IO;
 using System.Reflection;
 using System.Linq;
 using System.Text;
@@ -23,6 +24,9 @@ internal static class Boundary
     internal static Action DuringCapture, DuringPrepare;
     internal static IReadOnlyList<SavegameRecordDigest> Records = Array.Empty<SavegameRecordDigest>();
     internal static IReadOnlyList<SavegameRecordDigest> SaveRecords = Array.Empty<SavegameRecordDigest>();
+    internal static IReadOnlyList<string> UnknownSaveRecords = Array.Empty<string>();
+    internal static byte[] HostSaveRecord;
+    internal static byte[] AutoTradeSaveRecord;
     internal static readonly Dictionary<Type, Action<object, ulong>> Receivers = new Dictionary<Type, Action<object, ulong>>();
     internal static readonly List<object> Sent = new List<object>();
     internal static readonly List<string> Logs = new List<string>();
@@ -219,6 +223,12 @@ namespace APIShared.Lobby
             if (broadcast) Boundary.Broadcast.Add(text);
             if (showLocal) Boundary.LocalChat.Add(text);
         }
+        internal static void ReportPreparationWarning(BepInEx.Logging.ManualLogSource fallback, string text, string detail,
+            ulong lobbyId, bool broadcast)
+        {
+            Boundary.Logs.Add(detail + ": " + text);
+            if (broadcast) Boundary.Broadcast.Add(text);
+        }
     }
     internal static class LobbyLaunchGuards
     {internal static LobbyLaunchGuardDecision EvaluatePreparedMultiplayerLoad(int humans)=>default;}
@@ -244,6 +254,12 @@ namespace APIShared.Savegames
         internal static IReadOnlyList<SavegameRecordDigest> CaptureMapSimulationDigests(string path)
         { Boundary.Captures++; Boundary.DuringCapture?.Invoke(); return Boundary.Records; }
         internal static IReadOnlyList<SavegameRecordDigest> CaptureSimulationDigests(string path) => Boundary.SaveRecords;
+        internal static byte[] ReadHostSaveRecord(string path, string identifier, int maximumBytes) =>
+            identifier == SavegameLoadCoordinator.AutoTradeHostRecordIdentifier ? Boundary.AutoTradeSaveRecord : Boundary.HostSaveRecord;
+        internal static void ValidateAiHostSaveRecord(byte[] bytes) { }
+        internal static bool DecodeAutoTradeHostSaveRecord(byte[] bytes) => bytes.Length == 1 && bytes[0] <= 1
+            ? bytes[0] == 1 : throw new InvalidDataException("Invalid AutoTrade stub record.");
+        internal static IReadOnlyList<string> FindUnknownSaveRecords(string path) => Boundary.UnknownSaveRecords;
     }
 }
 namespace APIShared

@@ -13,7 +13,7 @@ namespace APIShared.Economy
     internal sealed class AutoTradeArchive
     {
         private const string Entry = "allowed";
-        private const string Identifier = "APIShared_AutoTrade";
+        private const string Identifier = SavegameLoadCoordinator.AutoTradeHostRecordIdentifier;
         // The current game's header reader rejects saves above this size.
         private const int MaximumLegacySaveBytes = 9000000;
         private readonly Func<bool?> capture;
@@ -118,6 +118,8 @@ namespace APIShared.Economy
         // a metadata recheck here; their bounded byte read happened before loading.
         internal bool? Resolve(long sessionId, string filePath, bool multiplayer)
         {
+            if (multiplayer && SavegameLoadCoordinator.TryGetAutoTradeHostRecordForLoad(sessionId, filePath, out bool? permission))
+                return permission;
             var candidate = Volatile.Read(ref completed);
             var kind = multiplayer ? VersionedSaveLoadSource.MultiplayerSave : VersionedSaveLoadSource.SaveGame;
             if (candidate == null || !candidate.Matches(sessionId, NormalizePath(filePath), kind) ||
@@ -135,10 +137,25 @@ namespace APIShared.Economy
             allowed = null;
             if (load.Status == VersionedSaveLoadStatus.NoRecord) return !origin.HasRecord;
             if (load.Status != VersionedSaveLoadStatus.Restored || load.RecordVersion != 1 ||
-                !load.Entries.TryGetValue(Entry, out byte[] value) || value.Length != 1 || value[0] > 1)
+                !load.Entries.TryGetValue(Entry, out byte[] value) || !TryReadPermission(value, out bool permission))
                 return false;
-            allowed = value[0] == 1;
+            allowed = permission;
             return true;
+        }
+
+        internal static bool DecodeHostRecord(byte[] bytes)
+        {
+            var record = VersionedSaveRecordCodec.Decode(bytes, 1);
+            if (record.Status != VersionedSaveRecordCodec.DecodeStatus.Valid || record.RecordVersion != 1 ||
+                !record.Entries.TryGet(Entry, out byte[] value) || !TryReadPermission(value, out bool permission))
+                throw new InvalidDataException("The AutoTrade save record has no valid binary permission.");
+            return permission;
+        }
+
+        private static bool TryReadPermission(byte[] bytes, out bool permission)
+        {
+            permission = bytes.Length == 1 && bytes[0] == 1;
+            return bytes.Length == 1 && bytes[0] <= 1;
         }
 
         internal static bool TryReadLegacyRule(byte[] bytes, out bool allowed)

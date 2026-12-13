@@ -13,6 +13,80 @@ namespace APISharedTests
     public sealed class MultiplayerResyncTests
     {
         [TestMethod]
+        public void ResetManifestCannotHaveTheWireIdentityOfAnExtraLegacyProvider()
+        {
+            var extended = new List<MultiplayerResyncDataRuntime.Record>();
+            var legacy = new List<MultiplayerResyncDataRuntime.Record>();
+            const uint early = 0x41014101;
+            for (int i = 0; i < 31; i++)
+            {
+                string owner = i.ToString("D2");
+                extended.Add(new MultiplayerResyncDataRuntime.Record(owner, "id", 1, 1, null, null, null,
+                    (early & (1u << i)) != 0, i == 0 ? (Func<byte[]>)(() => Array.Empty<byte>()) : null, i == 0));
+                legacy.Add(new MultiplayerResyncDataRuntime.Record(owner, "id", 1, 1, null, null, null, false));
+            }
+            legacy.Add(new MultiplayerResyncDataRuntime.Record("A", "A", 1, 1, null, null, null, false));
+
+            byte[] Encode(List<MultiplayerResyncDataRuntime.Record> providers)
+            {
+                using var stream = new System.IO.MemoryStream();
+                using var writer = new System.IO.BinaryWriter(stream);
+                MultiplayerResyncDataRuntime.WriteManifest(writer, providers);
+                return stream.ToArray();
+            }
+            byte[] legacyBytes = Encode(legacy);
+            byte[] extendedBytes = Encode(extended);
+            Assert.AreEqual(0, extendedBytes[sizeof(int)]);
+            Assert.AreEqual(2, legacyBytes[sizeof(int)]);
+            CollectionAssert.AreNotEqual(legacyBytes, extendedBytes);
+        }
+
+        [TestMethod]
+        public void ExplicitResetHasDifferentWireMeaningFromEmptyStateAndFailure()
+        {
+            byte[] snapshot = Array.Empty<byte>();
+            Func<byte[]> capture = () => snapshot;
+            string published = null;
+            var options = new MultiplayerResyncRecordOptions<string>
+            {
+                RepairPolicy = MultiplayerResyncRepairPolicy.ResetOrRebuild,
+                PrepareReset = () => "reset",
+                CaptureCheckpoint = () => new byte[] { 9 }
+            };
+            Assert.IsTrue(MultiplayerResyncData.TryCreateRecord("mod", "state", 1, 3, capture,
+                state => "length=" + state.Length, replacement => published = replacement, options,
+                out var record, out var reason), reason);
+            options.PrepareReset = null;
+            options.CaptureCheckpoint = null;
+            CollectionAssert.AreEqual(new byte[] { 9 }, record.CaptureCheckpoint());
+            Assert.AreEqual(MultiplayerResyncDataPacket.DigestBytes,
+                MultiplayerResyncDataRuntime.CaptureCheckpointDigest(record).Length);
+
+            var empty = record.Capture();
+            snapshot = null;
+            var reset = record.Capture();
+            CollectionAssert.AreEqual(new byte[] { 1 }, empty);
+            CollectionAssert.AreEqual(new byte[] { 0 }, reset);
+            Assert.AreEqual("length=0", record.Prepare(empty));
+            Assert.IsNull(published);
+            record.Commit(record.Prepare(reset));
+            Assert.AreEqual("reset", published);
+            Assert.ThrowsExactly<System.IO.InvalidDataException>(() => record.Prepare(Array.Empty<byte>()));
+            Assert.ThrowsExactly<System.IO.InvalidDataException>(() => record.Prepare(new byte[] { 0, 1 }));
+            snapshot = new byte[3];
+            Assert.ThrowsExactly<InvalidOperationException>(() => record.Capture());
+
+            Assert.IsFalse(MultiplayerResyncData.TryCreateRecord("mod", "state", 1, 3, capture,
+                state => state.Length.ToString(), _ => { }, options, out _, out _));
+            Assert.IsTrue(MultiplayerResyncData.TryCreateRecord("mod", "state", 1, 3, capture,
+                state => state.Length.ToString(), _ => { }, new MultiplayerResyncRecordOptions<string>(), out var required, out reason), reason);
+            Assert.AreSame(snapshot, required.Capture());
+            snapshot = null;
+            var failure = Assert.Throws<Exception>(() => MultiplayerResyncDataRuntime.CaptureRecords(new[] { required }, new byte[1][], false));
+            Assert.IsInstanceOfType<System.IO.InvalidDataException>(failure.InnerException);
+        }
+
+        [TestMethod]
         public void HunterHistoryUsesTheRepairedHuntersTargetEvenAfterTheCorpseIsGone()
         {
             byte[] bytes;
@@ -77,6 +151,42 @@ namespace APISharedTests
                 "A declared large record uses the same bounded chunks beyond the old record ceiling.");
             Assert.ThrowsExactly<MessagePackSerializationException>(() =>
                 MessagePackSerializer.Deserialize<MultiplayerResyncDataPacket>(RawChunk(MultiplayerResyncDataPacket.MaxRecordBytes + bound, bound)));
+        }
+
+        [TestMethod]
+        public void EarlyAndEvictedPeerCheckpointsCannotDisplaceHostHistory()
+        {
+            var history = new MultiplayerResyncDataRuntime.CheckpointHistory();
+            byte[] host = { 1 }, peer = { 2 };
+            Assert.IsNull(history.Observe(200, 17, peer));
+            Assert.AreSame(peer, history.Capture(200, host, out _).Peers[17]);
+            for (int tick = 400; tick <= 1600; tick += 200) history.Capture(tick, host, out _);
+            history.Capture(1800, host, out var expired);
+            Assert.AreEqual(200, expired.Value.Key);
+            Assert.IsNull(history.Observe(200, 17, peer));
+            for (int tick = 4000; tick < 6000; tick += 200)
+                Assert.IsNull(history.Observe(tick, 17, peer));
+            Assert.IsNull(history.Observe(2000, 17, peer));
+            Assert.AreSame(host, history.Observe(400, 18, peer));
+            Assert.IsNull(history.Observe(400, 18, peer));
+            Assert.AreSame(peer, history.Capture(2000, host, out _).Peers[17]);
+        }
+
+        [TestMethod]
+        public void DiagnosticCheckpointKeepsTheSignedMapTickAndRequiresWholeDigests()
+        {
+            var packet = new MultiplayerResyncDataPacket(MultiplayerResyncDataPacket.Kind.Checkpoint,
+                10, 11, 12, 2, 1, -200, 0, new byte[32]);
+            var copy = MessagePackSerializer.Deserialize<MultiplayerResyncDataPacket>(MessagePackSerializer.Serialize(packet));
+            Assert.AreEqual(-200, copy.Index);
+            Assert.AreEqual(2L, copy.Repair);
+            byte[] RawCheckpoint(int tick, int size) => MessagePackSerializer.Serialize(new object[] {
+                MultiplayerResyncDataPacket.Protocol, (int)packet.Operation, 10UL, 11L, 12L, 2L, 1UL, tick, 0, new byte[size]
+            });
+            Assert.ThrowsExactly<MessagePackSerializationException>(() =>
+                MessagePackSerializer.Deserialize<MultiplayerResyncDataPacket>(RawCheckpoint(201, 32)));
+            Assert.ThrowsExactly<MessagePackSerializationException>(() =>
+                MessagePackSerializer.Deserialize<MultiplayerResyncDataPacket>(RawCheckpoint(200, 33)));
         }
 
         [TestMethod]

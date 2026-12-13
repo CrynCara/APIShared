@@ -38,7 +38,7 @@ namespace APIShared.Networking
                         Internal.UnityMainThreadDispatch.TryEnqueue, validate, receive);
                 }
                 catch (Exception error) { report("Stable message could not be decoded.", error); }
-            });
+            }, options.RequiresPeerAgreement);
         }
 
         /// <summary>Sends to the current game's other peers on the Unity thread.</summary>

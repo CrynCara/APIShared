@@ -56,6 +56,64 @@ namespace APISharedTests
         }
 
         [TestMethod]
+        public void MissingHostOnlyMemoryDiagnosticsIsOmittedAlongsideAGameplayDifference()
+        {
+            var report = Report(Host(
+                Mod("WindowsMemoryDiagnostics_Serp", "0.1.0", clientside: true, name: "Windows Memory Diagnostics"),
+                Mod("gameplay", "2")), Mod("gameplay"));
+            Assert.AreEqual(1, report.Differences.Count);
+            Assert.AreEqual("gameplay", report.Differences[0].Host.Guid);
+            string text = report.PopupText("reason", false);
+            StringAssert.Contains(text, "gameplay: local 1 / Host 2");
+            Assert.IsFalse(text.Contains("Windows Memory Diagnostics"));
+        }
+
+        [TestMethod]
+        public void AggregateHashRejectionDoesNotReadEvenUsableMetadataOrLogModRows()
+        {
+            const string reason = "legacy mod hash differs";
+            string json = Host(Mod("would-be-listed"));
+            int comparisons = 0;
+            LobbyMismatchReport Compare()
+            {
+                comparisons++;
+                return Report(json);
+            }
+            Assert.AreEqual(1, LobbyMismatchReport.ForRejection("a detailed reason", Compare).Differences.Count);
+            var report = LobbyMismatchReport.ForRejection(reason, Compare);
+            Assert.AreEqual(1, comparisons);
+            Assert.AreEqual(0, report.Differences.Count);
+            string text = report.PopupText(reason, false);
+            StringAssert.Contains(text, reason);
+            Assert.IsFalse(text.Contains("would-be-listed"));
+            var messages = new List<string>();
+            using (var log = new BepInEx.Logging.ManualLogSource("Lobby mismatch test"))
+            {
+                log.LogEvent += (_, args) => messages.Add(args.Data.ToString());
+                LobbyMismatchRuntime.WriteReport(log, 123, reason, report);
+            }
+            StringAssert.Contains(messages[0], reason);
+            StringAssert.Contains(messages[0], "differences=0");
+            Assert.IsFalse(messages.Any(message => message.Contains("would-be-listed")));
+        }
+
+        [TestMethod]
+        public void DifferencesBeyondExtenderFieldLimitsDoNotAddModRows()
+        {
+            string guid = new string('g', 200), version = new string('1', 80);
+            // Use raw JSON to exercise the receiver as well as local metadata normalization.
+            string json = "[{\"g\":\"" + guid + "host\",\"v\":\"" + version + "host\"},{\"g\":\"gameplay\",\"v\":\"2\"}]";
+            var report = Report(json, Mod(guid + "local", version + "local"), Mod("gameplay"));
+            Assert.IsNull(report.MetadataIssue);
+            Assert.AreEqual(1, report.Differences.Count);
+            Assert.AreEqual("gameplay", report.Differences[0].Host.Guid);
+
+            var duplicate = Report("[{\"g\":\"" + guid + "a\"},{\"g\":\"" + guid + "b\"}]", Mod("gameplay"));
+            Assert.IsNotNull(duplicate.MetadataIssue);
+            Assert.AreEqual(0, duplicate.Differences.Count);
+        }
+
+        [TestMethod]
         public void AssetMetadataOverridesBarePluginsAndGuidComparisonIgnoresCase()
         {
             var report = LobbyMismatchReport.Create(Host(Mod("case", "1")),
@@ -89,9 +147,9 @@ namespace APISharedTests
         }
 
         [TestMethod]
-        public void LongFieldsAreBoundedOnlyForPresentationAndNeverHideTheLogHint()
+        public void PopupKeepsTheLogHintAndShortensFieldsThatFitInExtenderMetadata()
         {
-            string name = new string('N', 320), local = new string('L', 160), remote = new string('H', 160);
+            string name = new string('N', 160), local = new string('L', 80), remote = new string('H', 80);
             var report = Report(Host(Mod("long", remote, name: name)), Mod("long", local, name: name));
             string text = report.PopupText("reason", true);
             Assert.IsFalse(text.Contains(name));
@@ -125,7 +183,8 @@ namespace APISharedTests
         public void MissingMalformedOrDuplicateMetadataCannotClaimACompleteComparison()
         {
             foreach (string json in new[] { null, "", "{}", "[null]", "broken", "[{\"g\":\"a\",\"c\":1}]",
-                "[{\"g\":\"a\",\"n\":1}]", "[{\"g\":\"a\"},{\"g\":\"A\"}]", "[{\"g\":\" \"}]" })
+                "[{\"g\":\"a\",\"n\":1}]", "[{\"g\":\"a\",\"w\":1}]",
+                "[{\"g\":\"a\"},{\"g\":\"A\"}]", "[{\"g\":\" \"}]" })
             {
                 var report = Report(json, Mod("local"));
                 Assert.IsNotNull(report.MetadataIssue, json);

@@ -38,6 +38,7 @@ namespace SHCDESE.Interop
     {
         [FieldOffset(0xCC)] internal AliveState r_AliveState;
         [FieldOffset(0xD6)] internal ushort r_PlayerIdOwner;
+        [FieldOffset(0xD8)] internal uint r_GlobalId;
     }
     [StructLayout(LayoutKind.Sequential, Pack = 1)] internal struct MoatWorkTask
     {

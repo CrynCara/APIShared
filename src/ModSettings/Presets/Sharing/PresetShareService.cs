@@ -102,12 +102,12 @@ namespace APIShared.ModSettings
                 return;
             log = logger;
             var api = ApiShared.ForMod(APISharedPlugin.PluginGuid);
-            // Reserve the Extender packet ID even when this machine cannot enable sharing.
             if (channel == null)
             {
                 channel = api.Network.RegisterStableMessage<PresetSharePacket>(RegistrationId, PresetSharePacket.ProtocolVersion, Receive,
                     new MessageChannelOptions<PresetSharePacket>
                     {
+                        RequiresPeerAgreement = false,
                         MaximumBodyBytes = PresetSharePacket.MaximumBodyBytes,
                         Snapshot = packet => packet,
                         IsEnabled = () => initialized

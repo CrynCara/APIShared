@@ -22,14 +22,14 @@ namespace APIShared.Units.AiMilitary
     internal sealed unsafe partial class AiMilitaryService
     {
         internal static readonly AiMilitaryService Instance = new AiMilitaryService();
-        private readonly Dictionary<int, Tracked> tracked = new Dictionary<int, Tracked>();
+        private Dictionary<int, Tracked> tracked = new Dictionary<int, Tracked>();
         private readonly List<Tracked> retired = new List<Tracked>();
-        private readonly List<Tracked> pendingWork = new List<Tracked>();
+        private List<Tracked> pendingWork = new List<Tracked>();
         private readonly Predicate<Tracked> retireFromWork;
         // Exclusive bound of tracked one-based unit IDs: the native unit array has 10000 records
         // (SE GameUnitManager.GameUnitArray; its capacity constant is internal to the extender).
         internal const int UnitIdLimit = 10000;
-        private readonly uint[] additional = new uint[UnitIdLimit + 1];
+        private uint[] additional = new uint[UnitIdLimit];
         private readonly Action process;
         private object engine;
         private ManualLogSource log;
@@ -52,11 +52,8 @@ namespace APIShared.Units.AiMilitary
         {
             var service = Instance;
             capability = service.ready ? new Binding(service, owner) : null;
-            // Observation starts with the first binding, also for a consumer that only asks the quota
-            // marker. Starting it at the first assignment instead would lose the group orders issued
-            // before that call, and an assignment decides on them; the observers fire per AI group
-            // order, not per unit or tick.
-            if (capability != null) service.EnableObservation();
+            // A local consumer needs the native orders issued before its first assignment.
+            if (capability != null) AiMilitaryNativeObservers.EnableMilitaryObservation();
             diagnostic = new NativeCapabilityDiagnostic("Units.AiMilitary", service.ready ? NativeCapabilityState.Available :
                 NativeCapabilityState.ValidationFailed, string.Empty, service.ready ? string.Empty : service.failure);
             return capability != null;
@@ -105,8 +102,12 @@ namespace APIShared.Units.AiMilitary
             return result.AsReadOnly();
         }
 
-        internal bool IsAdditional(AiUnitRef unit) => unit.UnitId > 0 && unit.UnitId < additional.Length &&
-            unit.GlobalId != 0 && Volatile.Read(ref additional[unit.UnitId]) == unit.GlobalId;
+        internal bool IsAdditional(AiUnitRef unit)
+        {
+            uint[] markers = Volatile.Read(ref additional);
+            return unit.UnitId > 0 && unit.UnitId < markers.Length && unit.GlobalId != 0 &&
+                Volatile.Read(ref markers[unit.UnitId]) == unit.GlobalId;
+        }
         internal void MarkAdditional(AiUnitRef unit, bool value)
         {
             if (unit.UnitId <= 0 || unit.UnitId >= UnitIdLimit || unit.GlobalId == 0) return;

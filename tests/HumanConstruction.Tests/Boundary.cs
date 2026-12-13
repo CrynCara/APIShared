@@ -73,3 +73,21 @@ namespace APIShared.Savegames
         { Saves.Add(registration); result = null; reason = ""; return true; }
     }
 }
+namespace APIShared.Multiplayer
+{
+    internal static class MultiplayerResyncData
+    {
+        internal static Func<byte[]> Capture;
+        internal static Func<ReadOnlyMemory<byte>, object> Prepare;
+        internal static Action<object> Commit;
+        internal static bool TryRegister<T>(string owner, string id, int schema, int maximumBytes,
+            Func<byte[]> capture, Func<ReadOnlyMemory<byte>, T> prepare, Action<T> commit, out string reason)
+        {
+            Capture = capture;
+            Prepare = bytes => prepare(bytes);
+            Commit = state => commit((T)state);
+            reason = null;
+            return true;
+        }
+    }
+}

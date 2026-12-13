@@ -101,8 +101,8 @@ namespace APIShared.Multiplayer
 
         /// <summary>
         /// Registers a process-lifetime feature on the Unity thread during plug-in startup.
-        /// A required feature rejects unequal readiness reports. An optional feature enables only
-        /// when all peers are ready. Distribute the same owner and feature identifiers to all peers.
+        /// A required feature rejects unequal readiness reports or missing registrations. An optional
+        /// feature enables only when all peers register it and report ready.
         /// The readiness callback must be side-effect free. The synchronous apply callback runs at
         /// native admission or retirement and must only publish the supplied logical activation.
         /// </summary>

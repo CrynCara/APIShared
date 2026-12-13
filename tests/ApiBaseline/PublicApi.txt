@@ -2705,6 +2705,7 @@ APIShared.Modifiers.ValueModifiers | public static bool TryGetStatus(APIShared.M
 APIShared.Multiplayer.MultiplayerResyncData | public static class APIShared.Multiplayer.MultiplayerResyncData
 APIShared.Multiplayer.MultiplayerResyncData | public static bool CheckIntegrity()
 APIShared.Multiplayer.MultiplayerResyncData | public static bool IsAvailable { get; }
+APIShared.Multiplayer.MultiplayerResyncData | public static bool TryRegister<TPrepared>(string ownerGuid, string recordId, int schemaVersion, int maximumBytes, System.Func<byte[]> capture, System.Func<System.ReadOnlyMemory<byte>, TPrepared> prepare, System.Action<TPrepared> commit, APIShared.Multiplayer.MultiplayerResyncRecordOptions<TPrepared> options, out string reason)
 APIShared.Multiplayer.MultiplayerResyncData | public static bool TryRegister<TPrepared>(string ownerGuid, string recordId, int schemaVersion, int maximumBytes, System.Func<byte[]> capture, System.Func<System.ReadOnlyMemory<byte>, TPrepared> prepare, System.Action<TPrepared> commit, out string reason)
 APIShared.Multiplayer.MultiplayerResyncData | public static bool TryRegisterEarlyCapture<TPrepared>(string ownerGuid, string recordId, int schemaVersion, int maximumBytes, System.Func<byte[]> capture, System.Func<System.ReadOnlyMemory<byte>, TPrepared> prepare, System.Action<TPrepared> commit, out string reason)
 APIShared.Multiplayer.MultiplayerResyncEvents | public static class APIShared.Multiplayer.MultiplayerResyncEvents
@@ -2712,6 +2713,15 @@ APIShared.Multiplayer.MultiplayerResyncEvents | public static bool CheckIntegrit
 APIShared.Multiplayer.MultiplayerResyncEvents | public static bool IsAvailable { get; }
 APIShared.Multiplayer.MultiplayerResyncEvents | public static bool IsInProgress { get; }
 APIShared.Multiplayer.MultiplayerResyncEvents | public static bool TryRegister(string ownerGuid, string registrationId, System.Action started, System.Action completed, out string reason, int order = 0)
+APIShared.Multiplayer.MultiplayerResyncRecordOptions<TPrepared> | public sealed class APIShared.Multiplayer.MultiplayerResyncRecordOptions<TPrepared>
+APIShared.Multiplayer.MultiplayerResyncRecordOptions<TPrepared> | public .ctor()
+APIShared.Multiplayer.MultiplayerResyncRecordOptions<TPrepared> | public APIShared.Multiplayer.MultiplayerResyncRepairPolicy RepairPolicy { get; set; }
+APIShared.Multiplayer.MultiplayerResyncRecordOptions<TPrepared> | public System.Func<TPrepared> PrepareReset { get; set; }
+APIShared.Multiplayer.MultiplayerResyncRecordOptions<TPrepared> | public System.Func<byte[]> CaptureCheckpoint { get; set; }
+APIShared.Multiplayer.MultiplayerResyncRecordOptions<TPrepared> | public bool CaptureAtStart { get; set; }
+APIShared.Multiplayer.MultiplayerResyncRepairPolicy | public enum APIShared.Multiplayer.MultiplayerResyncRepairPolicy : int
+APIShared.Multiplayer.MultiplayerResyncRepairPolicy | HostStateRequired = 0
+APIShared.Multiplayer.MultiplayerResyncRepairPolicy | ResetOrRebuild = 1
 APIShared.Multiplayer.SimulationAgreement | public static class APIShared.Multiplayer.SimulationAgreement
 APIShared.Multiplayer.SimulationAgreement | public static void Register(string ownerGuid, string featureId, bool required, System.Func<bool> isReady, System.Action<bool> apply)
 APIShared.Multiplayer.SimulationAgreement | public static void ReportFault(string message)
@@ -3057,6 +3067,7 @@ APIShared.Networking.MessageChannelOptions<T> | public System.Action<APIShared.N
 APIShared.Networking.MessageChannelOptions<T> | public System.Func<APIShared.Networking.NetworkMessage<T>, bool> Validate { get; set; }
 APIShared.Networking.MessageChannelOptions<T> | public System.Func<T, T> Snapshot { get; set; }
 APIShared.Networking.MessageChannelOptions<T> | public System.Func<bool> IsEnabled { get; set; }
+APIShared.Networking.MessageChannelOptions<T> | public bool RequiresPeerAgreement { get; set; }
 APIShared.Networking.MessageChannelOptions<T> | public int MaximumBodyBytes { get; set; }
 APIShared.Networking.ModNetworkClient | public sealed class APIShared.Networking.ModNetworkClient
 APIShared.Networking.ModNetworkClient | public APIShared.Networking.AuthenticatedChoreChannel<T> RegisterAuthenticatedChore<T>(string registrationId, System.Action<APIShared.Networking.AuthenticatedChoreMessage<T>> execute, APIShared.Networking.AuthenticatedChoreChannelOptions<T> options = null) where T : class

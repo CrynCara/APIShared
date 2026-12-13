@@ -29,7 +29,7 @@ namespace APISharedTests
                 Records = records, Reason = "why" };
             byte[] bytes = MessagePackSerializer.Serialize(packet);
             var copy = MessagePackSerializer.Deserialize<SavegameLoadPacket>(bytes);
-            Assert.AreEqual(2, copy.Version, "Map changes must preserve the published save readiness wire version.");
+            Assert.AreEqual(5, copy.Version, "The save readiness protocol identifies each chunk and confirms an aggregate selection.");
             Assert.AreEqual(1, copy.Operation);
             Assert.AreEqual("why", copy.Reason);
             Assert.AreEqual(2, copy.Records.Count);
@@ -40,6 +40,24 @@ namespace APISharedTests
             Assert.AreEqual(0, copy.Records[1].Hash.Length);
             Assert.IsNull(SavegameRecordComparison.Describe(records, copy.Records, "Bob"));
             Assert.AreEqual(12, MessagePackSerializer.Deserialize<object[]>(bytes).Length);
+        }
+
+        [TestMethod]
+        [DataRow(2)]
+        [DataRow(3)]
+        public void OlderSaveProposalsCanReceiveCancellationInTheirOwnProtocol(int version)
+        {
+            var proposal = MapProposal(version);
+            var copy = MessagePackSerializer.Deserialize<SavegameLoadPacket>(MessagePackSerializer.Serialize(proposal));
+            Assert.AreEqual(version, copy.Version);
+            Assert.AreEqual(0, copy.Operation);
+            Assert.AreEqual(Token, copy.Token);
+            Assert.AreEqual(123UL, copy.Lobby);
+            copy.Operation = 3;
+            var oldReader = new MessagePackReader(MessagePackSerializer.Serialize(copy));
+            var cancellation = SavegameLoadPacketFormatter.Read(ref oldReader, version);
+            Assert.AreEqual(3, cancellation.Operation);
+            Assert.AreEqual(Token, cancellation.Token);
         }
 
         [TestMethod]
@@ -66,8 +84,8 @@ namespace APISharedTests
         public void LaterProtocolsKeepOnlyTheirVersion()
         {
             var packet = MessagePackSerializer.Deserialize<SavegameLoadPacket>(
-                MessagePackSerializer.Serialize(new object[] { 3, "unknown layout", new byte[] { 9 } }));
-            Assert.AreEqual(3, packet.Version);
+                MessagePackSerializer.Serialize(new object[] { 6, "unknown layout", new byte[] { 9 } }));
+            Assert.AreEqual(6, packet.Version);
             Assert.AreEqual(-1, packet.Operation);
             Assert.IsNull(packet.Token);
         }

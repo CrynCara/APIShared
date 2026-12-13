@@ -25,8 +25,9 @@ namespace APIShared.ScriptExtenderFixes
         {
             var extender = context.LoadedType.Assembly;
             var identity = extender.GetName();
-            if (constructorHook != null || identity.Name != "SHCDESE" ||
-                (identity.Version != new Version(2, 15, 0, 0) && identity.Version != new Version(2, 15, 2, 0)))
+            // No Extender version gate: the registration/callback IL, register options and native spans are
+            // checked below, so unchanged later builds are corrected and changed or already fixed ones keep their original.
+            if (constructorHook != null || identity.Name != "SHCDESE")
                 return;
 
             var constructors = extender.GetType(BulkUnits)?.GetConstructors();

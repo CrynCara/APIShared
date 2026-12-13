@@ -13,7 +13,7 @@ namespace APIShared.Multiplayer
         // Full native-domain consumer snapshots can exceed one MiB. Records remain
         // individually declared, chunked, hashed and bounded; no eager max-size buffer.
         internal const int MaxRecords = 32, MaxRecordBytes = 16 * 1024 * 1024, MaxTotalBytes = 4 * MaxRecordBytes;
-        internal enum Kind { Hello, Manifest, Request, Chunk, Progress, Ready, Advance }
+        internal enum Kind { Hello, Manifest, Request, Chunk, Progress, Ready, Advance, Checkpoint }
 
         internal MultiplayerResyncDataPacket(Kind operation, ulong lobby, long round, long epoch, long repair,
             ulong nonce, int index, int offset, byte[] body)
@@ -92,6 +92,12 @@ namespace APIShared.Multiplayer
                     break;
                 case MultiplayerResyncDataPacket.Kind.Ready:
                     valid = index == -1 && offset == 0 && length == MultiplayerResyncDataPacket.DigestBytes;
+                    break;
+                case MultiplayerResyncDataPacket.Kind.Checkpoint:
+                    // This packet carries a signed map tick in Index and a completed repair generation in Repair.
+                    valid = index % MultiplayerResyncDataRuntime.CheckpointInterval == 0 && nonce == 1 && offset == 0 &&
+                        length > 0 && length <= MultiplayerResyncDataPacket.MaxRecords * MultiplayerResyncDataPacket.DigestBytes &&
+                        length % MultiplayerResyncDataPacket.DigestBytes == 0;
                     break;
                 default: valid = false; break;
             }

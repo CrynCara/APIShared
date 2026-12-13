@@ -13,18 +13,18 @@ namespace APIShared.ScriptExtenderFixes
         internal readonly bool Clientside;
         internal LobbyMismatchMod(string guid, string name, string version, bool clientside)
         {
-            Guid = Clean(guid);
-            Name = Clean(name);
-            if (Name.Length == 0) Name = Guid;
-            Version = Clean(version);
-            if (Version.Length == 0) Version = "0.0.0";
+            Guid = Clean(guid, 200);
+            Name = Clean(name, 160, Guid);
+            Version = Clean(version, 80, "0.0.0");
             Clientside = clientside;
         }
 
-        private static string Clean(string text)
+        private static string Clean(string text, int maximum, string fallback = "")
         {
-            // Keep diagnostic values complete; only popup presentation is shortened.
-            return (text ?? "").Replace('\r', ' ').Replace('\n', ' ').Trim();
+            // Match the Extender's metadata limits before comparing GUIDs or versions.
+            string value = (text ?? "").Replace('\r', ' ').Replace('\n', ' ').Trim();
+            if (value.Length > maximum) value = value.Substring(0, maximum);
+            return string.IsNullOrWhiteSpace(value) ? fallback : value;
         }
     }
 
@@ -52,6 +52,16 @@ namespace APIShared.ScriptExtenderFixes
         internal readonly string MetadataIssue;
         internal LobbyMismatchReport(List<LobbyMismatchDifference> differences, string metadataIssue)
         { Differences = differences; MetadataIssue = metadataIssue; }
+
+        internal static LobbyMismatchReport ForRejection(string reason, Func<LobbyMismatchReport> compare)
+        {
+            // CanJoinLobby used only the aggregate hash on this branch. A later metadata read
+            // cannot establish per-mod differences for the rejection that already happened.
+            if (string.Equals(reason, "legacy mod hash differs", StringComparison.Ordinal))
+                return new LobbyMismatchReport(new List<LobbyMismatchDifference>(),
+                    "The Extender rejected this join using only the aggregate mod hash.");
+            return compare();
+        }
 
         internal static LobbyMismatchReport Create(string json, IEnumerable<LobbyMismatchMod> assets,
             IEnumerable<LobbyMismatchMod> plugins)
@@ -89,7 +99,7 @@ namespace APIShared.ScriptExtenderFixes
                 {
                     if (!(item is Dictionary<string, object> fields) ||
                         !Text(fields, "g", out string guid) || !Text(fields, "n", out string name) ||
-                        !Text(fields, "v", out string version)) return false;
+                        !Text(fields, "v", out string version) || !Text(fields, "w", out _)) return false;
                     bool clientside = false;
                     if (fields.TryGetValue("c", out object mode))
                     {

@@ -188,7 +188,7 @@ namespace APISharedTests
             {
                 var failed = hostFails ? fixture.Host : fixture.Client;
                 failed.FailNextSend = true; failed.Observe(20);
-                Assert.AreEqual("Unavailable", failed.Code);
+                Assert.AreEqual("Pending", failed.Code, "A temporary send failure should keep preparation open for a retry.");
                 Assert.AreEqual("", failed.Approved);
                 Assert.AreEqual("fixture transport failure", failed.LastSendFailure);
                 failed.Refresh();
@@ -256,10 +256,11 @@ namespace APISharedTests
             internal readonly Node Host, Client;
             internal long Now = 1;
             internal Node Current;
-            internal readonly Action Refresh, Begin, Complete;
+            internal readonly Action Refresh, Complete;
+            internal readonly Func<bool> Begin;
             internal readonly Action<LobbyStateSnapshot> Observe;
             internal readonly Action<NetworkMessage<WorkerProductionAgreementPacket>> Receive;
-            internal readonly Action<int, ulong, string> Send;
+            internal readonly Func<int, ulong, string, bool> Send;
             internal readonly Action<string, string> PublishResult;
             internal Harness(WorkerProductionAgreementDescriptor clientRules = null)
             {
@@ -267,8 +268,8 @@ namespace APISharedTests
                 active = this;
                 Refresh = Clone<Action>("Refresh"); Observe = Clone<Action<LobbyStateSnapshot>>("Observe");
                 Receive = Clone<Action<NetworkMessage<WorkerProductionAgreementPacket>>>("Receive");
-                Begin = Clone<Action>("BeginChallenge"); Complete = Clone<Action>("CompleteHost");
-                Send = Clone<Action<int, ulong, string>>("Send"); PublishResult = Clone<Action<string, string>>("SetResult");
+                Begin = Clone<Func<bool>>("BeginChallenge"); Complete = Clone<Action>("CompleteHost");
+                Send = Clone<Func<int, ulong, string, bool>>("TrySend"); PublishResult = Clone<Action<string, string>>("SetResult");
                 Host = new Node(1001, Rules(), saved); Client = new Node(1002, clientRules ?? Rules(), saved);
             }
             internal void DeliverTo(Node recipient)
@@ -319,9 +320,9 @@ namespace APISharedTests
         private static CSteamID Host(CSteamID unused) => new CSteamID(1001);
         private static long Timestamp() => active.Now;
         private static void Refresh() => active.Refresh();
-        private static void Begin() => active.Begin();
+        private static bool Begin() => active.Begin();
         private static void Complete() => active.Complete();
-        private static void Send(int operation, ulong peer, string token) => active.Send(operation, peer, token);
+        private static bool Send(int operation, ulong peer, string token) => active.Send(operation, peer, token);
         private static void PublishResult(string code, string diagnostic) => active.PublishResult(code, diagnostic);
         private static NetworkSendResult Submit(StableMessageChannel<WorkerProductionAgreementPacket> unused, WorkerProductionAgreementPacket packet, ulong peer) => active.Submit(packet, peer);
         private static void UpdatePeerReadiness(string code, string diagnostic) { }
@@ -347,7 +348,7 @@ namespace APISharedTests
                         if (called.Name == "Refresh") boundary = nameof(Refresh);
                         else if (called.Name == "BeginChallenge") boundary = nameof(Begin);
                         else if (called.Name == "CompleteHost") boundary = nameof(Complete);
-                        else if (called.Name == "Send") boundary = nameof(Send);
+                        else if (called.Name == "TrySend") boundary = nameof(Send);
                         else if (called.Name == "SetResult") boundary = nameof(PublishResult);
                     }
                     else if (called.DeclaringType.FullName == "Platform_Multiplayer" && called.Name == "get_Instance") boundary = nameof(Platform);

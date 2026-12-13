@@ -236,8 +236,8 @@ namespace APIShared
             hash = Hash(path);
             var records = VersionedSaveDataRuntime.CaptureMapSimulationDigests(path);
             if (Hash(path) != hash) throw new InvalidDataException("Local map changed while its simulation records were read.");
-            if (!SavegameRecordComparison.IsValid(records) || records.Any(record => record.State == SavegameRecordState.Unreadable))
-                throw new InvalidDataException("Local map has unreadable or invalid declared simulation records.");
+            if (!SavegameRecordComparison.IsValid(records))
+                throw new InvalidDataException("Local map has an invalid simulation record manifest.");
             return records;
         }
 
@@ -293,7 +293,8 @@ namespace APIShared
                 pending = new SavegameLoadPacket { Version = MapRecordReadinessPacket.CurrentVersion,
                     Operation = 0, Lobby = attemptLobby, Token = attemptId,
                     SaveName = lobby.mapFileName, Checksum = Checksum(lobby), Fingerprint = fingerprint, Roster = Roster(lobby),
-                    Records = localRecords, Metadata = preparedSnapshot.Digests };
+                    Records = localRecords, Metadata = preparedSnapshot.Digests,
+                    Reason = SavegameRecordDigest.ComparisonHint(localRecords) };
                 agreement = new SavegameLoadAgreement(pending.Token, fingerprint, humans.Where(id => id != local), localRecords);
                 acknowledged = released = loading = false; fingerprintCheckedAt = 0;
                 deadline = DateTime.UtcNow.AddSeconds(LobbyReadinessSupport.PreparationSeconds);
@@ -323,7 +324,7 @@ namespace APIShared
             Operation = operation, Lobby = pending.Lobby, Token = pending.Token, SaveName = pending.SaveName,
             Checksum = pending.Checksum, Fingerprint = pending.Fingerprint, Roster = pending.Roster,
             Records = operation == 1 ? localRecords : Array.Empty<SavegameRecordDigest>(),
-            Reason = LobbyReadinessSupport.TruncateReason(reason)
+            Reason = operation == 1 ? SavegameRecordDigest.ComparisonHint(localRecords) : LobbyReadinessSupport.TruncateReason(reason)
         };
         private static void Receive(NetworkMessage<MapRecordReadinessPacket> message)
         {
@@ -388,10 +389,15 @@ namespace APIShared
                 }
                 if (packet.Operation != 1 || packet.Metadata != null) return;
                 if (agreement.Accept(message.SenderSteamId, packet.Token, packet.Fingerprint,
-                    packet.Records, LobbyReadinessSupport.PlayerName(message.SenderSteamId), out string mismatch))
+                    SavegameRecordDigest.WithComparisonHint(packet.Records, packet.Reason),
+                    LobbyReadinessSupport.PlayerName(message.SenderSteamId), out string mismatch))
                 {
                     PeerObservations.Remove(message.SenderSteamId);
                     waitingReasonDirty = true;
+                    if (mismatch != null)
+                        LobbyLaunchStatus.ReportPreparationWarning(log, mismatch,
+                            "MAP_RECORD_MISMATCH attempt=" + attemptId + " role=host peerSteamId=" + message.SenderSteamId,
+                            attemptLobby, broadcast: true);
                 }
                 else if (mismatch != null) { Abort(mismatch); return; }
                 Tick();
@@ -472,8 +478,12 @@ namespace APIShared
                 throw new FileNotFoundException(UiText.Get("LobbyLaunch.MapFileUnavailable", "Map", pending.SaveName));
             localRecords = Capture(localPath, out localHash);
             Economy.WorkerProductionAgreement.SetPreparedDataPath(localPath);
-            string mismatch = SavegameRecordComparison.Describe(pending.Records, localRecords, LobbyReadinessSupport.PlayerName(SteamUser.GetSteamID().m_SteamID));
-            if (mismatch != null) throw new InvalidDataException(mismatch);
+            string mismatch = SavegameRecordComparison.Describe(
+                SavegameRecordDigest.WithComparisonHint(pending.Records, pending.Reason), localRecords,
+                LobbyReadinessSupport.PlayerName(SteamUser.GetSteamID().m_SteamID));
+            if (mismatch != null)
+                LobbyLaunchStatus.ReportPreparationWarning(log, mismatch,
+                    "MAP_RECORD_MISMATCH attempt=" + attemptId + " role=client", attemptLobby, broadcast: false);
         }
 
         private static string PrepareLocalPath(Platform_Multiplayer.MPLobby lobby)
