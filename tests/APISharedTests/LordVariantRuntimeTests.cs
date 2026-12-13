@@ -193,7 +193,7 @@ namespace APISharedTests
         }
 
         [TestMethod]
-        public void FolderPlanPrefersPngPerSlotAndFallsBackToDds()
+        public void FolderPlanPrefersDdsPerSlotAndKeepsThePngAsFallback()
         {
             string root = Path.Combine(Path.GetTempPath(), "LordVariantDds_" + Guid.NewGuid().ToString("N"));
             try
@@ -209,7 +209,7 @@ namespace APISharedTests
                 {
                     foreach (string file in files) File.WriteAllText(Path.Combine(package, group, file), "fixture");
                 }
-                Put("body_archer", "atlas.png", "atlas_m.png", "atlas.dds", "atlas_m.dds"); // both formats: PNG wins
+                Put("body_archer", "atlas.png", "atlas_m.png", "atlas.dds", "atlas_m.dds"); // both formats: DDS wins, PNG is the fallback
                 Put("body_crossbowman", "atlas.dds", "atlas_m.dds");                        // DDS only
                 Put("body_swordsman", "atlas.dds", "atlas_m.png");                          // DDS colour, PNG mask
                 Put("body_spearman", "atlas.png", "atlas_m.dds");                           // PNG colour, DDS mask
@@ -232,8 +232,15 @@ namespace APISharedTests
                 CollectionAssert.AreEquivalent(names, planned.Keys.ToArray());
                 string Atlas(string group) => Path.GetFileName(planned[group].AtlasPng);
                 string Mask(string group) => planned[group].Mask == null ? null : Path.GetFileName(planned[group].Mask);
-                Assert.AreEqual("atlas.png", Atlas("body_archer"));
-                Assert.AreEqual("atlas_m.png", Mask("body_archer"));
+                Assert.AreEqual("atlas.dds", Atlas("body_archer"));
+                Assert.AreEqual("atlas_m.dds", Mask("body_archer"));
+                Assert.AreEqual("atlas.png", Path.GetFileName(planned["body_archer"].AtlasFallback));
+                Assert.AreEqual("atlas_m.png", Path.GetFileName(planned["body_archer"].MaskFallback));
+                foreach (string single in new[] { "body_crossbowman", "body_swordsman", "body_spearman", "tile_churches" })
+                {
+                    Assert.IsNull(planned[single].AtlasFallback, single);
+                    Assert.IsNull(planned[single].MaskFallback, single);
+                }
                 Assert.AreEqual("atlas.dds", Atlas("body_crossbowman"));
                 Assert.AreEqual("atlas_m.dds", Mask("body_crossbowman"));
                 Assert.AreEqual("atlas.dds", Atlas("body_swordsman"));

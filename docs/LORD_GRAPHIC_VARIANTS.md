@@ -90,12 +90,16 @@ block-compressed DDS. The slots are chosen independently:
 |---|---|
 | `atlas.png` only | `atlas.png` |
 | `atlas.dds` only | `atlas.dds` |
-| both | `atlas.png`; the DDS is not read |
+| both | `atlas.dds`; `atlas.png` is the fallback |
 
 `atlas_m.png` and `atlas_m.dds` follow the same rule, so a group can combine a DDS colour atlas
-with a lossless PNG mask. The PNG wins like in the Script Extender's own folder loader: a package
-opts into DDS per slot by shipping only the DDS, and a stale or unsupported DDS left beside a
-working PNG changes nothing. `atlas.json` stays the same for both formats.
+with a lossless PNG mask. PNG is the default image format, while nobody creates a DDS by
+accident: a DDS in the group folder is taken as the package's explicit choice. A PNG beside it
+is kept as the fallback. When the DDS cannot be loaded (unsupported format, unreadable file) or
+a DDS mask does not match the atlas size, the service notes it and loads the PNG of the same
+slot instead, so a stale DDS cannot hide a working PNG. A DDS that loads but holds other
+artwork than the PNG is used as it is; remove stale DDS files when the PNG changes.
+`atlas.json` stays the same for both formats.
 
 The DDS goes through the Script Extender's `TextureExtensions.LoadDds` and must meet its rules:
 
@@ -215,13 +219,15 @@ package:
 | Team-colour group or file without a mask | `... uses team colour; add atlas_m.png (or atlas_m.dds) or the images are skipped.` |
 | Mask beside a group drawn without team colour | `atlas_m.png ignored, the game draws this group without team colour.` (names the mask file that was found) |
 
-These notes skip a single group and name the file that was actually chosen, PNG or DDS:
+These notes concern a single group and name the file that was actually chosen, PNG or DDS:
 
 | Situation | Note |
 |---|---|
 | No colour atlas or no `atlas.json` | `<group>: atlas.png (or atlas.dds) or atlas.json missing, skipped.` |
 | Unit group without a mask | `<group>: unit group without team-colour mask atlas_m.png (or atlas_m.dds) skipped.` |
 | Colour atlas unreadable, or no frame fits | `<group>: no sprite could be loaded from atlas.dds (a DDS must be BC1, BC3 or BC7; see the Script Extender log for the reason)`; the hint is added for DDS files only |
+| DDS atlas unreadable, PNG beside it | `<group>: no sprite could be loaded from atlas.dds (...); using atlas.png instead.` (the group is kept) |
+| DDS mask unreadable or of another size, PNG beside it | `<group>: atlas_m.dds must be readable and match the atlas size (...); using atlas_m.png instead.` (the group is kept) |
 | Mask unreadable or of another size | `<group>: atlas_m.dds must be readable and match the atlas size (atlas.dds is 4096x4096, the mask 2048x2048); group skipped.` |
 
 ## Selection order

@@ -9,6 +9,8 @@ namespace APIShared.Presentation
     internal sealed class LordVariantGroupPlan
     {
         internal string Name, AtlasPng, AtlasJson, Mask;
+        // The PNG beside a chosen DDS, loaded when the DDS cannot be (unsupported format, unreadable, wrong size).
+        internal string AtlasFallback, MaskFallback;
         internal int File;
         internal bool IsUnit;
     }
@@ -28,15 +30,15 @@ namespace APIShared.Presentation
     /// <summary>
     /// Package folder discovery (files only, testable without Unity) and atlas loading (Unity main thread).
     /// Layout: <c>&lt;package&gt;/package.json</c> and
-    /// <c>&lt;package&gt;/&lt;group&gt;/atlas.png + atlas.json [+ atlas_m.png]</c>. Each image slot (colour atlas, team mask) reads its PNG when present and
-    /// otherwise its block-compressed DDS (atlas.dds, atlas_m.dds), so a package opts into DDS per slot by shipping only the DDS.
+    /// <c>&lt;package&gt;/&lt;group&gt;/atlas.png + atlas.json [+ atlas_m.png]</c>. Each image slot (colour atlas, team mask) reads its
+    /// block-compressed DDS (atlas.dds, atlas_m.dds) when present: nobody writes a DDS by accident, so shipping one is the explicit
+    /// choice. A PNG beside it is the fallback when the DDS cannot be loaded or does not fit.
     /// </summary>
     internal static class LordVariantPackageFolder
     {
         internal const string Manifest = "package.json", LegacyManifest = "gebaeude.json";
         internal const string Atlas = "atlas.png", AtlasManifest = "atlas.json", TeamMask = "atlas_m.png";
-        // Block-compressed alternatives (BC1, BC3 or BC7, see LordVariantAtlas.LoadTexture); read only when the slot has no PNG,
-        // like the Script Extender's own folder loader.
+        // Block-compressed alternatives (BC1, BC3 or BC7, see LordVariantAtlas.LoadTexture); preferred per slot, the PNG is the fallback.
         internal const string AtlasDds = "atlas.dds", TeamMaskDds = "atlas_m.dds";
         internal const string UnitGroupPrefix = "body_";
 
@@ -102,11 +104,11 @@ namespace APIShared.Presentation
                     string group = Path.GetFileName(groupFolder);
                     if (groupFiles == null || !groupFiles.TryGetValue(group, out int file))
                     { note("[" + name + "] unknown graphics group \"" + group + "\" skipped."); continue; }
-                    string png = Choose(groupFolder, Atlas, AtlasDds), atlas = Path.Combine(groupFolder, AtlasManifest);
+                    string png = Choose(groupFolder, AtlasDds, Atlas, out string pngFallback), atlas = Path.Combine(groupFolder, AtlasManifest);
                     if (png == null || !File.Exists(atlas))
                     { note("[" + name + "] " + group + ": " + Atlas + " (or " + AtlasDds + ") or " + AtlasManifest + " missing, skipped."); continue; }
                     bool unit = group.StartsWith(UnitGroupPrefix, StringComparison.OrdinalIgnoreCase);
-                    string mask = Choose(groupFolder, TeamMask, TeamMaskDds);
+                    string mask = Choose(groupFolder, TeamMaskDds, TeamMask, out string maskFallback);
                     bool hasMask = mask != null;
                     if (unit && !hasMask)
                     { note("[" + name + "] " + group + ": unit group without team-colour mask " + TeamMask + " (or " + TeamMaskDds + ") skipped."); continue; }
@@ -120,9 +122,10 @@ namespace APIShared.Presentation
                             note("[" + name + "] " + group + " uses team colour; add " + TeamMask + " (or " + TeamMaskDds + ") or the images are skipped.");
                         else if (!team && hasMask)
                             note("[" + name + "] " + group + ": " + Path.GetFileName(mask) + " ignored, the game draws this group without team colour.");
-                        if (!team || !hasMask) mask = null;
+                        if (!team || !hasMask) mask = maskFallback = null;
                     }
-                    plan.Groups.Add(new LordVariantGroupPlan { Name = group, File = file, AtlasPng = png, AtlasJson = atlas, Mask = mask, IsUnit = unit });
+                    plan.Groups.Add(new LordVariantGroupPlan { Name = group, File = file, AtlasPng = png, AtlasJson = atlas, Mask = mask, IsUnit = unit,
+                        AtlasFallback = pngFallback, MaskFallback = maskFallback });
                 }
                 if (plan.Groups.Count == 0) { note("[" + name + "] no usable graphics groups."); continue; }
                 plans.Add(plan);
@@ -130,14 +133,15 @@ namespace APIShared.Presentation
             return plans;
         }
 
-        /// <summary>The slot's PNG when present, otherwise its DDS, otherwise null. Decided per slot, so a stale or
-        /// unsupported DDS never hides a PNG that loads.</summary>
-        private static string Choose(string folder, string png, string dds)
+        /// <summary>The slot's DDS when present, otherwise its PNG, otherwise null; <paramref name="fallback"/> is the PNG
+        /// beside a chosen DDS. Decided per slot, so a DDS colour atlas can go with a PNG mask and vice versa.</summary>
+        private static string Choose(string folder, string dds, string png, out string fallback)
         {
-            string path = Path.Combine(folder, png);
-            if (File.Exists(path)) return path;
-            path = Path.Combine(folder, dds);
-            return File.Exists(path) ? path : null;
+            string ddsPath = Path.Combine(folder, dds), pngPath = Path.Combine(folder, png);
+            bool hasPng = File.Exists(pngPath);
+            if (File.Exists(ddsPath)) { fallback = hasPng ? pngPath : null; return ddsPath; }
+            fallback = null;
+            return hasPng ? pngPath : null;
         }
 
         /// <summary>Loader hint for a DDS that yielded no texture; empty for PNGs.</summary>
@@ -145,6 +149,13 @@ namespace APIShared.Presentation
             path != null && path.EndsWith(".dds", StringComparison.OrdinalIgnoreCase)
                 ? " (a DDS must be BC1, BC3 or BC7; see the Script Extender log for the reason)"
                 : "";
+
+        private static bool Fits(Texture2D mask, Texture2D atlas) =>
+            mask != null && mask.width == atlas.width && mask.height == atlas.height;
+
+        private static string MaskProblem(string maskPath, Texture2D mask, string atlasPath, Texture2D atlas) =>
+            Path.GetFileName(maskPath) + " must be readable and match the atlas size (" + Path.GetFileName(atlasPath) + " is " +
+            atlas.width + "x" + atlas.height + (mask == null ? ")" + Unreadable(maskPath) : ", the mask " + mask.width + "x" + mask.height + ")");
 
         private static string NameOf(string folder) =>
             Path.GetFileName(folder.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar));
@@ -171,17 +182,30 @@ namespace APIShared.Presentation
                 {
                     string json = File.ReadAllText(group.AtlasJson);
                     IReadOnlyList<LordVariantFrame> frames = LordVariantManifest.ReadAtlas(json, group.Name, message => note(label + message));
-                    loaded = LordVariantAtlas.Load(group.AtlasPng, frames, out Texture2D atlas);
-                    if (loaded.Count == 0) { note(label + "no sprite could be loaded from " + Path.GetFileName(group.AtlasPng) + Unreadable(group.AtlasPng)); continue; }
+                    string atlasPath = group.AtlasPng;
+                    loaded = LordVariantAtlas.Load(atlasPath, frames, out Texture2D atlas);
+                    if (loaded.Count == 0 && group.AtlasFallback != null)
+                    {
+                        note(label + "no sprite could be loaded from " + Path.GetFileName(atlasPath) + Unreadable(atlasPath) +
+                            "; using " + Path.GetFileName(group.AtlasFallback) + " instead.");
+                        atlasPath = group.AtlasFallback;
+                        loaded = LordVariantAtlas.Load(atlasPath, frames, out atlas);
+                    }
+                    if (loaded.Count == 0) { note(label + "no sprite could be loaded from " + Path.GetFileName(atlasPath) + Unreadable(atlasPath)); continue; }
                     if (group.Mask != null)
                     {
-                        mask = LordVariantAtlas.LoadTexture(group.Mask);
-                        if (mask == null || mask.width != atlas.width || mask.height != atlas.height)
+                        string maskPath = group.Mask;
+                        mask = LordVariantAtlas.LoadTexture(maskPath);
+                        if (!Fits(mask, atlas) && group.MaskFallback != null)
                         {
-                            note(label + Path.GetFileName(group.Mask) + " must be readable and match the atlas size (" +
-                                Path.GetFileName(group.AtlasPng) + " is " + atlas.width + "x" + atlas.height +
-                                (mask == null ? ")" + Unreadable(group.Mask) : ", the mask " + mask.width + "x" + mask.height + ")") +
-                                "; group skipped.");
+                            note(label + MaskProblem(maskPath, mask, atlasPath, atlas) + "; using " + Path.GetFileName(group.MaskFallback) + " instead.");
+                            if (mask != null) UnityEngine.Object.Destroy(mask);
+                            maskPath = group.MaskFallback;
+                            mask = LordVariantAtlas.LoadTexture(maskPath);
+                        }
+                        if (!Fits(mask, atlas))
+                        {
+                            note(label + MaskProblem(maskPath, mask, atlasPath, atlas) + "; group skipped.");
                             continue;
                         }
                         masks.Add(group.File, mask);
