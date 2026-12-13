@@ -260,6 +260,23 @@ internal static unsafe class Program
         F(1, D.CursorField) = 99;
         Check(Event(1) == 10, "eat: cursor 99 -> bread");
 
+        // ---- eat: the native cursor stays in its original range 0-3; the registered position is separate
+        Check(F(1, D.CursorField) == 0 && Player(A.Position, 1) == 0, "eat: after bread the cursor is 0 and no registered position is set");
+        Player(A.Position, 5) = 0; F(5, D.CursorField) = 3;
+        Check(Event(5) == 100 && F(5, D.CursorField) == 3 && Player(A.Position, 5) == 1,
+            "eat: a registered unit leaves the cursor at apples and records slot + 1");
+        Check(Event(5) == 10 && F(5, D.CursorField) == 0 && Player(A.Position, 5) == 0,
+            "eat: the turn after the last registered slot is bread and clears the position");
+        Player(A.Position, 5) = 99; F(5, D.CursorField) = 0;
+        Check(Event(5) == 11, "eat: an out-of-range position is ignored and the cursor decides");
+        Player(A.Position, 5) = -3; F(5, D.CursorField) = 2;
+        Check(Event(5) == 13, "eat: a negative position is ignored and the cursor decides");
+        {
+            bool inRange = true;
+            for (int p = 1; p <= 8; p++) inRange &= F(p, D.CursorField) >= 0 && F(p, D.CursorField) <= 3 || p == 3 || p == 4;
+            Check(inRange, "eat: every cursor the stub wrote is 0-3");
+        }
+
         Console.WriteLine(failures == 0 ? "ALL CHECKS PASSED" : failures + " FAILED");
         return failures == 0 ? 0 : 1;
     }

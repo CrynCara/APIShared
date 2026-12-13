@@ -405,6 +405,19 @@ namespace APIShared.Economy
             reason = string.Empty; return true;
         }
 
+        // Read-only balance at the raw native restore boundary, before the staged load is bound to
+        // its world: the bound state when it already belongs to the current world, else the prepared
+        // one. Never activates, reconciles or blocks anything. Caller holds the engine monitor.
+        internal bool TryPeekRestoredStock(CustomGoodId good, int player, out int quantity)
+        {
+            quantity = 0;
+            NativeStorageState source = state != null && boundWorld != null &&
+                ReferenceEquals(boundWorld, MissionLifecycleService.NativeWorld) ? state : staged;
+            if (source == null || !source.TryGetBalance(good, player, out GoodsBalance balance)) return false;
+            quantity = balance.Quantity;
+            return true;
+        }
+
         internal bool TryGetQuantity(NativeStoredGood good, NativeStorageSnapshot expected, out int quantity, out string reason)
         {
             quantity = 0;

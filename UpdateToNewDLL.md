@@ -3327,6 +3327,12 @@ free registers RAX, RCX, RDX and R8-R11. At `0xCE1AD` inside `0xCDE60` the stack
 multiplies the total by at most 15000 in 32 bits, hence the cap of 100000 on a total
 raised by registered foods.
 
+The eat stub keeps the native cursor `+0x20AC` in its original range 0-3 (it writes 3 while
+the last unit came from a registered food) and keeps the registered position in its own
+data block, so the native field stays valid for the original code. The service's state is
+applied at the raw native restore boundary (`NativeWorldRestoreEvents`, the existing
+`0x87D0` owner) before the first fold; it adds no native site for that.
+
 After an update: disassemble the three spans and their two neighbours again, confirm the
 register and frame contract of `0xCEE38` and every reader of `+0x20A0` and `+0x209C`,
 recompute the six hashes, then run `tests/FoodRations.NativeTests` with the new image and

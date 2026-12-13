@@ -127,6 +127,26 @@ namespace APIShared.Multiplayer
             Features.Sort((left, right) => string.CompareOrdinal(left.Key, right.Key));
         }
 
+        // One required feature whose key ends in a digest of an owner's catalog, so that peers with
+        // different catalogs report different keys and the lobby is refused. Replaces the owner's
+        // previous key with the same prefix; a null digest removes it. Unity thread, plug-in startup.
+        internal static void RegisterCatalog(string ownerGuid, string featurePrefix, string digest, Func<bool> isReady)
+        {
+            if (!UnityMainThreadDispatch.IsMainThread)
+                throw new InvalidOperationException("Simulation agreement registration requires the Unity thread.");
+            if (!ValidId(ownerGuid) || !ValidId(featurePrefix) || digest != null && !ValidId(featurePrefix + digest))
+                throw new ArgumentException("Invalid simulation feature identity.");
+            if (isReady == null) throw new ArgumentNullException(nameof(isReady));
+            string prefix = ownerGuid + "/" + featurePrefix;
+            int existing = Features.FindIndex(item => item.Key.StartsWith(prefix, StringComparison.Ordinal));
+            if (digest != null && existing < 0 && Features.Count == 32)
+                throw new InvalidOperationException("Simulation feature registration refused: " + prefix);
+            if (existing >= 0) Features.RemoveAt(existing);
+            if (digest == null) return;
+            Features.Add(new Feature { Key = prefix + digest, Required = true, Ready = isReady, Apply = _ => { } });
+            Features.Sort((left, right) => string.CompareOrdinal(left.Key, right.Key));
+        }
+
         internal static bool TryRegisterResyncCohort(Func<string> freezeManifestDigest, Func<bool> isReady,
             Action<bool> apply, out string reason)
         {

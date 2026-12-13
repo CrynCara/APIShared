@@ -67,28 +67,67 @@ and storing the food as before.
 `GetLastVarietyBonus` and `GetNativeUnitsEaten` are single atomic reads on any thread.
 They are meant for the owner's UI, logs and tests.
 
-### Saves
+### State, saves and loads
 
-The service stores nothing. Debt and the "do not eat" flag are cleared at the first
-initialization of every mission session and at its end. An owner that wants them to
-survive a save writes them into its own [versioned record](SAVE_DATA.md) and, in the
-first tick of the loaded session, calls `RegisteredFood.TryRestoreFromSimulation` and
-`FoodRations.TryRestoreVarietyEatenFromSimulation` from a
-[tick callback](THIRD_PARTY_GUIDE.md#native-simulation-ticks) with an order below
-`FoodRations.TickOrder`. Debt is small (units eaten since the previous tick), so an
-owner without a record loses at most those units of withdrawal per load.
+The service owns four pieces of simulation state: the units eaten but not yet withdrawn
+and the "do not eat" flag per food and player, and the food types at the last eat event
+and the rotation position per player. Owners keep their stock, their admission policy
+and the transport of the "do not eat" request.
+
+- **Save.** One [versioned record](SAVE_DATA.md) `APIShared_FoodRations` (version 1,
+  simulation-relevant, gameplay saves only), registered with the first food. Every entry
+  is keyed by owner GUID and food ID, and the rotation position names a food, never a
+  slot. Adding a food therefore does not change the meaning of an existing save. State of
+  a food that is no longer registered is dropped at load and reported in the log.
+- **Load.** The record is decoded when the archive has been read
+  (`VersionedSaveData.Prepared`) and applied at the raw native restore boundary
+  ([NativeWorldRestoreEvents](../src/Savegames/NativeWorldRestoreEvents.cs), order 1000),
+  before the first simulation step. There the service also reads each stock once and
+  publishes `edible = stock - debt`, so the first step already sees the registered foods
+  and keeps the variety of a player who owns registered foods only.
+  `TryRegisterStoredGood` reads the prepared NativeStorage state for this. An owner with
+  its own storage must answer `FoodStockReader` from the state it prepared for the load,
+  for example in a restore participant with a lower order; returning false there only
+  keeps the food out of the first step.
+- **Older owner records.** A mod that saved this state itself before the service did
+  can hand it over once: while `FoodRations.IsLegacyImportOpen` (the first tick after
+  loading a save game without the shared record), call
+  `RegisteredFood.TryImportLegacyStateFromSimulation` and
+  `FoodRations.TryImportLegacyVarietyEatenFromSimulation` from a
+  [tick callback](THIRD_PARTY_GUIDE.md#native-simulation-ticks) with an order below
+  `FoodRations.TickOrder`. That import runs after the first step, so the variety of a
+  player with registered foods only returns with the next eat event.
+- **Mission boundaries.** Without a load the state starts empty; it is cleared at the
+  end of every mission session.
 
 ### Multiplayer
 
 The stubs compute with integers and simulation state only. Withdrawals run in the native
-tick callback, which carries mutation authority on every peer. The service adds no
-agreement of its own: bind `FoodRationSource.IsEnabled` to the owner's own required
-[simulation agreement](API_CATALOG.md#multiplayer-simulation-agreement), so that a
-session in which one peer lacks the mod or the food does not eat it anywhere. A stock
-read or withdrawal that fails is reported through `SimulationAgreement.ReportFault`.
-Set the "do not eat" flag only from an authenticated Chore or a tick callback.
+tick callback, which carries mutation authority on every peer.
 
-Multiplayer has not been tested in a real session.
+- **Catalog.** With the first food the service enters a required feature in the
+  [simulation agreement](API_CATALOG.md#multiplayer-simulation-agreement) whose key ends
+  in a digest of all registered owner GUIDs and food IDs. Peers that registered different
+  foods report different keys, and the lobby does not start.
+- **Admission.** Whether a registered food is eaten in a session stays with its owner:
+  bind `FoodRationSource.IsEnabled` to the owner's own required agreement feature.
+- **Repair.** One bounded [multiplayer repair record](../src/Multiplayer/MultiplayerResyncData.cs)
+  carries the same encoding as the save. The host's debt, flags, variety and positions are
+  validated against the agreed catalog and published on every peer at the completion
+  gate, before ordinary withdrawals resume. A different catalog fails the repair.
+- **Storage.** The repair record covers the service's state, not the food itself. A food
+  stored through NativeStorage needs NativeStorage's own repair of registered goods;
+  until both are present in a build, treat multiplayer with Granary foods as unsupported.
+- **Requests.** `TrySetForbiddenFromSimulation` and the legacy import are accepted only
+  inside a native tick callback or an authenticated Chore with the engine monitor held.
+  A stock read or withdrawal that fails is reported through `SimulationAgreement.ReportFault`.
+
+A food registration is refused when the save record, the restore boundary, the repair
+record or the agreement cannot be prepared; the native sites are published only after
+all of them are.
+
+Multiplayer has not been tested in a real session. The repair is covered by unit tests
+of the record and its application, not by an executed two-peer repair.
 
 ## Public limits
 
@@ -100,13 +139,14 @@ Multiplayer has not been tested in a real session.
 - The service does not store food, limit capacity, draw Granary art, extend the food
   report or the market, or teach the AI to buy or sell the food.
 - It does not transport the "do not eat" request between peers and adds no UI.
-- The first simulation step after a load runs before any tick callback; registered
-  foods are not eaten in that one step.
+- A food whose stock cannot be read at the restore boundary is not eaten in the first
+  simulation step after a load; from the first tick on it is.
 - If a food disappears in the middle of a step (its storage is destroyed or captured),
   a unit already counted can be eaten without being withdrawn. The remaining debt lapses
   and is counted in `RegisteredFood.TotalForgiven`.
-- The rotation cursor is the native per-player field and is saved by the game with
-  values up to 11. The service treats any value outside its range as "restart at bread".
+- The native rotation cursor keeps its original range 0-3. While the last unit came
+  from a registered food it holds 3 (apples) and the service's own position names the
+  food, so a save loaded without the service continues at bread.
 
 ## Internal implementation
 
@@ -114,7 +154,8 @@ Sources: [contracts](../src/Economy/FoodRations/FoodRationsContracts.cs),
 [native definition](../src/Economy/FoodRations/FoodRationsNativeDefinition.cs),
 [stubs](../src/Economy/FoodRations/FoodRationsNativeAssembly.cs),
 [installation](../src/Economy/FoodRations/FoodRationsNativeRuntime.cs),
-[tick, popularity and mission boundaries](../src/Economy/FoodRations/FoodRationsRuntime.cs),
+[state, record encoding and catalog](../src/Economy/FoodRations/FoodRationsState.cs),
+[tick, popularity, save, restore and repair](../src/Economy/FoodRations/FoodRationsRuntime.cs),
 [NativeStorage adapter](../src/Economy/FoodRations/FoodRationsStoredGood.cs).
 The native contract is in [UpdateToNewDLL](../UpdateToNewDLL.md#registered-ration-foods).
 
@@ -149,9 +190,15 @@ alone, and the stubs pick the same foods as the original code.
 
 `tests/FoodRations.NativeTests` executes the real stubs against a rebuilt player state:
 types, totals with cap and overflow guard, rotation with one and several registered
-foods, exhausted slots, an invalid cursor, preserved registers, stack alignment and the
-register the totals stub hands to the following call. With the audited `CrusaderDE.dll`
+foods, exhausted slots, an invalid cursor or position, the cursor range 0-3, preserved
+registers, stack alignment and the register the totals stub hands to the following call. With the audited `CrusaderDE.dll`
 as argument it also checks the six pinned span hashes and the shape of the totals site. It runs in the full
 local build.
+
+`tests/Core.Tests/FoodRationsStateTests.cs` covers the record: round trip and bound,
+damaged records, a save of a player with registered foods only (debt, flag, variety and
+position), a catalog that gained or lost a food, a repair between two states that differ
+in debt and flags, a repair against another catalog, and a first registration whose
+preparation or publication fails.
 
 Gameplay acceptance is recorded in the pull request that added the service.

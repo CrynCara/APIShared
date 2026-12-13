@@ -10,6 +10,7 @@
   <ItemGroup>
     <Compile Include="../../src/Economy/FoodRations/FoodRationsNativeAssembly.cs" Link="Production/FoodRationsNativeAssembly.cs" />
     <Compile Include="../../src/Economy/FoodRations/FoodRationsNativeDefinition.cs" Link="Production/FoodRationsNativeDefinition.cs" />
+    <Compile Include="../../src/Economy/FoodRations/FoodRationsState.cs" Link="Production/FoodRationsState.cs" />
     <Compile Include="../../src/Core/NativeSites/NativeSiteContracts.cs" Link="Production/NativeSiteContracts.cs" />
     <Compile Include="../../src/Core/Internal/Sha256Hex.cs" Link="Production/Sha256Hex.cs" />
     <Reference Include="Iced"><HintPath>$(ExtenderDir)/Iced.dll</HintPath></Reference>

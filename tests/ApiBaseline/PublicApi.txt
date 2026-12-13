@@ -967,9 +967,10 @@ APIShared.Economy.FoodRations | public const int MaximumFoods = 8
 APIShared.Economy.FoodRations | public const int TickOrder = 100
 APIShared.Economy.FoodRations | public const int VarietyBonusAboveFour = 25
 APIShared.Economy.FoodRations | public static bool IsAvailable { get; }
+APIShared.Economy.FoodRations | public static bool IsLegacyImportOpen { get; }
+APIShared.Economy.FoodRations | public static bool TryImportLegacyVarietyEatenFromSimulation(int playerId, int varietyEaten, out string reason)
 APIShared.Economy.FoodRations | public static bool TryRegister(string ownerGuid, string foodId, APIShared.Economy.FoodRationSource source, out APIShared.Economy.RegisteredFood food, out string reason)
 APIShared.Economy.FoodRations | public static bool TryRegisterStoredGood(APIShared.Economy.NativeStoredGood good, System.Func<bool> isEnabled, out APIShared.Economy.RegisteredFood food, out string reason)
-APIShared.Economy.FoodRations | public static bool TryRestoreVarietyEatenFromSimulation(int playerId, int varietyEaten, out string reason)
 APIShared.Economy.FoodRations | public static int GetLastVarietyBonus(int playerId)
 APIShared.Economy.FoodRations | public static int GetNativeUnitsEaten(int playerId)
 APIShared.Economy.FoodRations | public static int GetStoredFoodTypes(int playerId)
@@ -1258,7 +1259,7 @@ APIShared.Economy.ProductionGoodsReceivedRegistration | public void SetEnabled(b
 APIShared.Economy.ProductionGoodsReceivedRegistration | public void SetRequiredForMission(bool required, APIShared.GameModes.GameplayModActivationProfile? activation = null)
 APIShared.Economy.RegisteredFood | public sealed class APIShared.Economy.RegisteredFood
 APIShared.Economy.RegisteredFood | public bool IsForbidden(int playerId)
-APIShared.Economy.RegisteredFood | public bool TryRestoreFromSimulation(int playerId, int debt, bool forbidden, out string reason)
+APIShared.Economy.RegisteredFood | public bool TryImportLegacyStateFromSimulation(int playerId, int debt, bool forbidden, out string reason)
 APIShared.Economy.RegisteredFood | public bool TrySetForbiddenFromSimulation(int playerId, bool forbidden, out string reason)
 APIShared.Economy.RegisteredFood | public int GetDebt(int playerId)
 APIShared.Economy.RegisteredFood | public int GetEaten(int playerId)

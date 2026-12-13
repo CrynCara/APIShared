@@ -7,7 +7,12 @@ namespace APIShared.Economy
     /// monitor held, once per tick for each active player 1-8. Must be deterministic and must not
     /// change simulation state. Return false when the stock cannot be read: the food then does not
     /// count in this step, and in multiplayer the fault is reported to
-    /// <see cref="Multiplayer.SimulationAgreement"/>. An exception counts as false.</remarks>
+    /// <see cref="Multiplayer.SimulationAgreement"/>. An exception counts as false.
+    /// <para>After a load it also runs once at the raw native restore boundary
+    /// (<see cref="Savegames.NativeWorldRestoreEvents"/>, order 1000, engine monitor held, before the
+    /// first simulation step), so that the loaded stock is edible in that step. An owner with its own
+    /// storage answers from the state it prepared for this load, for example in a restore participant
+    /// with a lower order; false there only keeps the food out of the first step and is no fault.</para></remarks>
     /// <param name="playerId">One-based player ID, 1-8.</param>
     /// <param name="quantity">Nonnegative stock in whole units.</param>
     /// <returns>True when <paramref name="quantity"/> is valid.</returns>
@@ -36,11 +41,13 @@ namespace APIShared.Economy
         public FoodStockReader ReadStock { get; }
         /// <summary>Removal of eaten units.</summary>
         public FoodWithdrawal Withdraw { get; }
+        // Stock at the raw restore boundary when it differs from ReadStock (prepared NativeStorage state).
+        internal FoodStockReader ReadRestoredStock { get; set; }
         /// <summary>Optional admission, evaluated once per tick on the simulation thread; null means
         /// always. While it returns false the food is not edible, does not count as a type and nothing
         /// is withdrawn. It must return the same value on every multiplayer peer and should change only
         /// between missions: bind it to the owner's own <see cref="Multiplayer.SimulationAgreement"/>
-        /// feature. The service adds no agreement of its own.</summary>
+        /// feature. The service itself only agrees on which foods are registered.</summary>
         public Func<bool> IsEnabled { get; set; }
     }
 
@@ -59,10 +66,16 @@ namespace APIShared.Economy
     /// <para>Food variety: registered foods that are in store when a unit is eaten count as types.
     /// The native variety value stays capped at four; with five or more types the service adds
     /// <see cref="VarietyBonusAboveFour"/> once to the popularity calculation.</para>
+    /// <para>State: the service owns the eaten but not yet withdrawn units and the "do not eat"
+    /// flag per food and player, the food types at the last eat event and the rotation position per
+    /// player. It saves them in one versioned record keyed by owner GUID and food ID, restores them
+    /// before the first simulation step of a loaded game, and repairs them from the host together
+    /// with a multiplayer resynchronization. A food that is no longer registered loses its saved state.</para>
+    /// <para>Multiplayer: every peer must register the same foods; the service enters the exact
+    /// catalog in <see cref="Multiplayer.SimulationAgreement"/> as a required feature. A food backed by
+    /// <see cref="NativeStorageClient"/> additionally needs that storage's own repair.</para>
     /// <para>Not included: storage, capacity, Granary art, the food report, market trade, AI use,
-    /// transport of the "do not eat" request and persistence. Debt and the "do not eat" flag are
-    /// reset at every mission boundary; an owner that wants them to survive a save stores them in
-    /// its own record and passes them to <see cref="RegisteredFood.TryRestoreFromSimulation"/>.</para>
+    /// the owner's admission policy and the transport of the "do not eat" request.</para>
     /// </remarks>
     public static class FoodRations
     {
@@ -116,14 +129,19 @@ namespace APIShared.Economy
         /// <summary>Native food units removed by the rotation since the mission started or loaded.</summary>
         public static int GetNativeUnitsEaten(int playerId) => FoodRationsRuntime.ReadPlayer(FoodRationsNativeAssembly.NativeEaten, playerId);
 
-        /// <summary>Restores a saved <see cref="GetVarietyEaten"/> value after a load. Call from a
-        /// <see cref="Simulation.SimulationTickEvents"/> callback with an order below <see cref="TickOrder"/>.
-        /// The service applies it in the same tick, and only while the native variety value still equals
-        /// the saved value capped at four and, for values above four, a registered food is edible.</summary>
-        /// <returns>False when the service is unpublished, the player ID is outside 1-8, the value is
-        /// outside 0-12 or the caller does not hold the engine monitor.</returns>
-        public static bool TryRestoreVarietyEatenFromSimulation(int playerId, int varietyEaten, out string reason) =>
-            FoodRationsRuntime.TryRestoreVariety(playerId, varietyEaten, out reason);
+        /// <summary>Whether state from an owner's older save record is accepted right now: only in
+        /// the first tick after loading a save game that carries no shared ration record, for callbacks
+        /// with an order below <see cref="TickOrder"/>.</summary>
+        public static bool IsLegacyImportOpen => FoodRationsRuntime.IsLegacyImportOpen;
+
+        /// <summary>Imports the food types at the last eat event from an owner's older save record,
+        /// while <see cref="IsLegacyImportOpen"/>. Applied only while the native variety value still
+        /// equals the value capped at four.</summary>
+        /// <returns>False when the import is closed, the service is unpublished, the player ID is outside
+        /// 1-8, the value is outside 0-12, or the caller is not inside a native tick or an authenticated
+        /// Chore with the engine monitor held.</returns>
+        public static bool TryImportLegacyVarietyEatenFromSimulation(int playerId, int varietyEaten, out string reason) =>
+            FoodRationsRuntime.TryImportLegacyVariety(playerId, varietyEaten, out reason);
     }
 
     /// <summary>Process-lived handle of one registered food. Reads are single atomic values and may
@@ -166,17 +184,19 @@ namespace APIShared.Economy
 
         /// <summary>Sets the player's "do not eat" flag. Forbidden food is not eaten and counts neither
         /// as a type nor in the food total; storage, production and trade are unaffected.</summary>
-        /// <remarks>Call only from simulation context with the engine monitor held: a native tick
-        /// callback or an authenticated Chore, so that every multiplayer peer applies it in the same
-        /// step. Forbidding takes effect at once for the running step; types and total follow in the
-        /// next tick, as with the native food switches.</remarks>
+        /// <remarks>Accepted only inside a native tick callback or an authenticated Chore with the
+        /// engine monitor held, so that every multiplayer peer applies it in the same step; refused
+        /// from save, load, UI or other callbacks. Forbidding takes effect at once for the running
+        /// step; types and total follow in the next tick, as with the native food switches. The flag
+        /// is saved and repaired by the service.</remarks>
         public bool TrySetForbiddenFromSimulation(int playerId, bool forbidden, out string reason) =>
             FoodRationsRuntime.TrySetForbidden(this, playerId, forbidden, out reason);
 
-        /// <summary>Adds saved debt and sets the saved "do not eat" flag after a load. Call once per
-        /// loaded session from a <see cref="Simulation.SimulationTickEvents"/> callback with an order below
+        /// <summary>Imports debt and the "do not eat" flag from an owner's older save record, while
+        /// <see cref="FoodRations.IsLegacyImportOpen"/>. Call once per player from a
+        /// <see cref="Simulation.SimulationTickEvents"/> callback with an order below
         /// <see cref="FoodRations.TickOrder"/>, on every peer alike.</summary>
-        public bool TryRestoreFromSimulation(int playerId, int debt, bool forbidden, out string reason) =>
-            FoodRationsRuntime.TryRestore(this, playerId, debt, forbidden, out reason);
+        public bool TryImportLegacyStateFromSimulation(int playerId, int debt, bool forbidden, out string reason) =>
+            FoodRationsRuntime.TryImportLegacy(this, playerId, debt, forbidden, out reason);
     }
 }

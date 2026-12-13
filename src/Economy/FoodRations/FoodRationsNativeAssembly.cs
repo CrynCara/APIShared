@@ -8,26 +8,17 @@ namespace APIShared.Economy
 {
     // Generators of the three ration stubs. They depend on Iced and the definition only, so the native
     // test program executes exactly this code against a rebuilt player state.
-    //
-    // Data block (own read/write memory, never freed; Int32 fields). Per-food tables hold sixteen
-    // Int32 per food slot, indexed by player ID; per-player tables are indexed by player ID:
-    //   Edible[slot][p]  units player p may eat in this step (stock minus debt; 0 = not a food now)
-    //   Debt[slot][p]    units eaten but not yet withdrawn from the food's storage
-    //   Eaten[slot][p]   units eaten since the mission started or loaded
-    //   VarietyEaten[p]  food types at the last eat event, registered foods included (natively capped at 4)
-    //   StoredTypes[p]   copy of 0x20A0 written by the tick callback
-    //   LastBonus[p]     popularity last added for more than four types
-    //   NativeEaten[p]   native units removed by the eat stub since the mission started or loaded
-    // Only the simulation thread writes; other threads read single aligned Int32 values.
+    // The data block is described by FoodRationsLayout.
     internal static class FoodRationsNativeAssembly
     {
-        internal const int MaximumFoods = 8;
-        internal const int NativeFoods = 4;
-        internal const int RotationSlots = NativeFoods + MaximumFoods;
-        internal const int FoodStride = 0x40;
-        internal const int Edible = 0x000, Debt = 0x200, Eaten = 0x400;
-        internal const int VarietyEaten = 0x600, StoredTypes = 0x640, LastBonus = 0x680, NativeEaten = 0x6C0;
-        internal const int DataSize = 0x700;
+        internal const int MaximumFoods = FoodRationsLayout.MaximumFoods;
+        internal const int NativeFoods = FoodRationsLayout.NativeFoods;
+        internal const int RotationSlots = FoodRationsLayout.RotationSlots;
+        internal const int FoodStride = FoodRationsLayout.FoodStride;
+        internal const int Edible = FoodRationsLayout.Edible, Debt = FoodRationsLayout.Debt, Eaten = FoodRationsLayout.Eaten;
+        internal const int VarietyEaten = FoodRationsLayout.VarietyEaten, StoredTypes = FoodRationsLayout.StoredTypes,
+            LastBonus = FoodRationsLayout.LastBonus, NativeEaten = FoodRationsLayout.NativeEaten, Position = FoodRationsLayout.Position;
+        internal const int DataSize = FoodRationsLayout.DataSize;
         // 0xCED1F multiplies 0x209C by at most 15000 in 32 bits; the total with registered foods stays below 2^31 / 15000.
         internal const int MaximumCountedStock = 100000;
 
@@ -120,18 +111,33 @@ namespace APIShared.Economy
             a.mov(__dword_ptr[rbx + (D.AccumulatorField - D.RbxBias)], 0);
             a.mov(ecx, RotationSlots);     // one pass over every slot at most: never an endless loop
             {
-                Label next = a.CreateLabel(), inRange = a.CreateLabel(), registered = a.CreateLabel(),
-                      native = a.CreateLabel(), fail = a.CreateLabel(), done = a.CreateLabel();
+                // The rotation runs over twelve positions: 0-3 are the native foods, 4-11 the registered
+                // slots. The native cursor field keeps its original range 0-3; while the last unit came
+                // from a registered slot it holds 3 (apples) and Position[p] holds slot + 1, so a game
+                // without the service continues at bread.
+                Label next = a.CreateLabel(), cursorValid = a.CreateLabel(), nativeTurn = a.CreateLabel(), inRange = a.CreateLabel(),
+                      registered = a.CreateLabel(), native = a.CreateLabel(), fail = a.CreateLabel(), done = a.CreateLabel();
                 a.Label(ref next);
                 a.mov(eax, __dword_ptr[rbx + (D.CursorField - D.RbxBias)]);
+                a.cmp(eax, NativeFoods - 1);
+                a.jbe(cursorValid);        // unsigned: a negative or too large cursor restarts at bread
+                a.mov(eax, RotationSlots - 1);
+                a.Label(ref cursorValid);
+                a.mov(r11d, __dword_ptr[r10 + rdx * 4 + Position]);
+                a.dec(r11d);
+                a.cmp(r11d, MaximumFoods - 1);
+                a.ja(nativeTurn);          // unsigned: 0 and anything out of range mean "native cursor"
+                a.lea(eax, __[r11 + NativeFoods]);
+                a.Label(ref nativeTurn);
                 a.inc(eax);
                 a.cmp(eax, RotationSlots - 1);
-                a.jbe(inRange);            // unsigned: a negative or too large cursor restarts at bread
+                a.jbe(inRange);
                 a.xor(eax, eax);
                 a.Label(ref inRange);
-                a.mov(__dword_ptr[rbx + (D.CursorField - D.RbxBias)], eax);
                 a.cmp(eax, NativeFoods);
                 a.jae(registered);
+                a.mov(__dword_ptr[rbx + (D.CursorField - D.RbxBias)], eax);
+                a.mov(__dword_ptr[r10 + rdx * 4 + Position], 0);
                 a.cmp(__dword_ptr[rbx + rax * 4 + (D.StockBread - D.RbxBias)], 0);
                 a.jg(native);
                 a.Label(ref fail);
@@ -140,6 +146,9 @@ namespace APIShared.Economy
                 a.jmp(done);               // nothing edible: remove nothing
 
                 a.Label(ref registered);
+                a.mov(__dword_ptr[rbx + (D.CursorField - D.RbxBias)], NativeFoods - 1);
+                a.lea(r11d, __[rax - (NativeFoods - 1)]);
+                a.mov(__dword_ptr[r10 + rdx * 4 + Position], r11d);
                 a.lea(r11d, __[rax - NativeFoods]);
                 a.shl(r11d, 6);            // slot * FoodStride
                 a.add(r11, r10);

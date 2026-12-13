@@ -89,8 +89,10 @@ registers a food that is eaten like the four native foods: it counts in the food
 the food types, takes its turn in the native rotation and is withdrawn from the owner's
 storage in the next simulation tick. `TryRegisterStoredGood` binds a NativeStorage Granary
 good. APIShared owns the three native ration sites once and writes them on the first
-registration; up to eight foods share them. Storage, art, UI, trade and saves stay with
-the owner. See [usage, limits and implementation](FOOD_RATIONS.md).
+registration; up to eight foods share them. The service saves, restores before the first
+simulation step and repairs in multiplayer what it owns: pending withdrawals, "do not eat"
+flags, eaten variety and the rotation position, keyed by food identity. Storage, art, UI,
+trade and admission stay with the owner. See [usage, limits and implementation](FOOD_RATIONS.md).
 
 ## Custom goods inventory
 

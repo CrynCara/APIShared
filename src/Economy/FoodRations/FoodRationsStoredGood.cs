@@ -7,8 +7,9 @@ using SHCDESE.Interop.Enums;
 
 namespace APIShared.Economy
 {
-    // Storage access for a NativeStorage Granary good registered as ration food. Runs only inside the
-    // ration tick callback: simulation thread, engine monitor held, native-tick mutation authority.
+    // Storage access for a NativeStorage Granary good registered as ration food. Runs inside the
+    // ration tick callback (simulation thread, engine monitor held, native-tick mutation authority)
+    // and, read-only, at the raw native restore boundary.
     internal sealed unsafe class FoodRationsStoredGood
     {
         private struct Lot { public int BuildingId, Quantity; public NativeStorageSnapshot Storage; }
@@ -26,7 +27,8 @@ namespace APIShared.Economy
             if (good == null || good.Pool != NativeStoragePool.Granary)
             { reason = "A good registered in the Granary pool is required."; return false; }
             var adapter = new FoodRationsStoredGood(good);
-            var source = new FoodRationSource(adapter.ReadStock, adapter.Withdraw) { IsEnabled = isEnabled };
+            var source = new FoodRationSource(adapter.ReadStock, adapter.Withdraw)
+            { IsEnabled = isEnabled, ReadRestoredStock = adapter.ReadRestoredStock };
             return FoodRationsRuntime.TryRegister(good.OwnerGuid, good.GoodId, source, out food, out reason);
         }
 
@@ -36,6 +38,10 @@ namespace APIShared.Economy
             quantity = 0;
             return false;
         }
+
+        // Raw restore boundary: the storage of the loaded save is prepared but not bound to its world yet.
+        private bool ReadRestoredStock(int playerId, out int quantity) =>
+            NativeStorageRuntime.Instance.TryPeekRestoredStock(good.Key, playerId, out quantity);
 
         // Smallest quantity first, then lowest building ID, as the native removal 0xB7D80 empties Granaries.
         private int Withdraw(int playerId, int amount)
