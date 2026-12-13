@@ -3,13 +3,19 @@
   "Author": "Serpens66",
   "Name": "APIShared",
   "Description": "Shared typed native infrastructure and extensible lobby ModSettings preset API for Serps and third-party mods.",
-  "Version": "0.87.6",
+  "Version": "0.88.0",
   "Website": "https://github.com/SHCDE-APIShared/APIShared",
   "MinimumScriptExtenderVersion": "2.14.0",
   "MaximumScriptExtenderVersion": "",
   "Manifest": 1,
   "NetworkMode": 1,
   "SerpChangelog": [
+    {
+      "Version": "0.88.0",
+      "Changes": [
+        "Provide checked stable horse availability, reservation, transfer, release and consumption APIs for gameplay mods."
+      ]
+    },
     {
       "Version": "0.87.6",
       "Changes": [
