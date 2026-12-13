@@ -5,7 +5,7 @@ using UnityEngine;
 
 namespace APIShared.Presentation
 {
-    /// <summary>Loads a variant atlas PNG and cuts one sprite per normalized frame name.</summary>
+    /// <summary>Loads a variant atlas (PNG or block-compressed DDS) and cuts one sprite per normalized frame name.</summary>
     internal static class LordVariantAtlas
     {
         /// <summary>Sprite parameters of a frame (Unity Sprite.Create convention, rect origin bottom-left).</summary>
@@ -61,13 +61,25 @@ namespace APIShared.Presentation
             }
         }
 
-        /// <summary>Loads a PNG (e.g. a team-colour mask) as a process-lived texture, or null when unreadable.
-        /// Unity main thread only.</summary>
+        /// <summary>Loads a PNG or a block-compressed DDS (e.g. a team-colour mask) as a process-lived texture, or null
+        /// when unreadable. Unity main thread only.</summary>
+        /// <remarks>DDS files (BC1, BC3 or BC7, rows stored bottom-up, straight alpha like the PNG) go through the
+        /// Script Extender's <c>TextureExtensions.LoadDds</c>: the blocks are uploaded as they are and no CPU copy is
+        /// kept, so a BC7 atlas needs a quarter of the memory of the same PNG decoded to RGBA32.</remarks>
         public static Texture2D LoadTexture(string pngPath)
         {
             byte[] bytes;
             try { bytes = File.ReadAllBytes(pngPath); }
             catch (Exception) { return null; }
+            if (SHCDESE.Extensions.TextureExtensions.IsDds(bytes))
+            {
+                Texture2D dds = SHCDESE.Extensions.TextureExtensions.LoadDds(bytes);
+                if (dds == null) return null;
+                dds.name = "LordVariant_" + Path.GetFileNameWithoutExtension(pngPath);
+                dds.wrapMode = TextureWrapMode.Clamp;
+                dds.hideFlags = HideFlags.HideAndDontSave;
+                return dds;
+            }
             Texture2D texture = NewTexture(Path.GetFileNameWithoutExtension(pngPath));
             bool loaded = false;
             try
