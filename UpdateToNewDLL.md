@@ -32,6 +32,8 @@
 - [Hunter native sites](#hunter-native-sites)
 - [Hunter owner gates](#hunter-owner-gates)
 - [Line of sight](#line-of-sight)
+- [AI castle plan variants](#ai-castle-plan-variants)
+- [Building variant placement orders](#building-variant-placement-orders)
 
 ## Vanilla AutoTrade option
 
@@ -3019,6 +3021,56 @@ owner's final original; do not add competing native entries. AIV keeps the exist
 Run `WorldMutationTests`, `WorldMutationWrapperTests`, `WorldMutationNativeTests`
 and affected existing construction/AIV/native-site tests. A normal return or batch
 end never proves semantic mutation success or universal permission to write state.
+## AI castle plan variants
+
+Owner: `Buildings.Variants.BuildingVariantPlanTranslation`; consumer contract:
+[building variants](docs/BUILDING_VARIANTS.md#ai-castle-plans). Same reference hash. It installs no
+native hook and writes no code. It reads the imported plan pointers through the Extender's
+`GameAIVManagerAPI` (8 banks, one per AI player, of 1000 pointers; native table `0x8C4640`) and, only
+between the lifecycle's `BeforeNativeStart` and `AfterNativeStart`, exchanges mapper values in that
+data. On a native or Extender update, re-audit:
+
+- The plan decoder `0x55320` (bank, layout): signed 16-bit values: pause delay, pause count, the
+  pauses, step count, then per step the mapper, or its negative followed by a cell count, and the cells.
+  It writes each step's one-based position into the step grid.
+- The plan loader `0x53D00` (layout slot, player) runs inside the native start, decodes bank
+  `owner - 1` and the village's selected layout, and uses the step grid value as the frame index of
+  the build-step record (12 bytes: state, rebuild delay, mapper word, tile count word, tile ID).
+- The build step `0x51790` reads the mapper of that record for cost, size, placement and the
+  "already built" comparison with the live building type, which also drives rebuilding.
+- The Extender's `AivVillageState` fields `OwnerPlayerId`, `SelectedVariantIndex` and
+  `MaximumBuildStep`, and `GetTileVectorFromId`.
+- Which buildings one step creates, for anchors: in `0x51790` the stockpile mapper `0x34` places with
+  rotation `0xF` (fixed offsets of its goods yards), whereas the barracks and guild mappers `0x56`-`0x59`,
+  `0x4F` and `0xB4` pass the village rotation (`+0xC`) and place their extra buildings from the
+  per-rotation tables at `0x2D2E90` and `0x2D2EF0`.
+
+Run `BuildingVariantTests`, then start a skirmish with an AI castle that contains an assigned step.
+
+## Building variant placement orders
+
+Owner: `Buildings.Variants.BuildingVariantChoreQueue` and the placement hook in
+`BuildingVariants.Runtime`; consumer contract:
+[player placement](docs/BUILDING_VARIANTS.md#player-placement). Same reference hash. No native hook;
+the managed hook on `EngineInterface.PlaceMapperItem` only reads native memory. Re-audit:
+
+- `EngineInterface.PlaceMapperItem` takes `EngineInterface.threadLock` around `DLL_MapAction`
+  (`0x85BD0`, which calls `0x8AAF0`), so a click handler and a simulation tick never overlap.
+- The queue function `0x23990` (manager, opcode): it writes, in the entry at manager `+ 0xB0BF8` plus
+  slot times `0x500`, the issuer from manager `+ 0x36FA50` at `+4`, the opcode at `+8`, state 1 at `+9`
+  and the command ID issuer times 100,000,000 plus manager `+ 0xDA0` at `+12`, then increments
+  `+ 0xDA0`. The manager is `0x8574320` (`NativeChoreContext.ManagerRva`).
+- Opcode 28 (build structure) is queued at exactly one site, `0x9215E`, after the native placement
+  checks; a refused placement does not reach it.
+- During the build which an order carries out, `NativeChoreContext.TryCaptureRaw(28)` returns that
+  order's sender and command ID.
+- A slot keeps opcode, sender and command ID while its state at `+9` is 1 to 9 and is reused only after
+  the order has left that state. `BuildingVariantChoreQueue.IsPending` holds a click binding exactly
+  while its slot shows the same opcode 28, a pending state, the same sender and the same command ID;
+  the dispatch by simulation tick has no time or count limit of its own.
+
+Run `BuildingVariantTests`, then place a variant with and without enough goods in a skirmish.
+
 ## Terrain cell edits
 
 Owner: `WorldMutations.TerrainCellEditNative` (public `WorldMutations.TerrainCellEditBroker`,
