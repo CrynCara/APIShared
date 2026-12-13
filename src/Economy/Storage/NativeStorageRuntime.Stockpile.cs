@@ -62,9 +62,6 @@ namespace APIShared.Economy
             if (!TryValidateStockpileOptions(options, out int stackSize, out int visualCode, out reason)) return false;
             if (MissionLifecycleService.NativeWorld != null || MissionLifecycleService.ActiveContext != null)
             { reason = "Stockpile goods must register before loading a world."; return false; }
-            // Protected saves keep record version 3 and cannot carry stockpile data (decision 10).
-            if (criticalEnrollmentRequested || criticalPreparedSource != null)
-            { reason = "Stockpile goods are not supported with protected (critical) storage saves."; return false; }
             if (registered.ContainsKey(key) || stockpileGoods.ContainsKey(key) || retirements.ContainsKey(key))
             { reason = "This owner already registered this storage good."; return false; }
             if (!EnsureInitialized(out reason)) return false;

@@ -14,7 +14,7 @@ namespace APISharedTests
         private static VersionedSaveWriter CaptureRecordFour(NativeStorageProductionSave frozen)
         {
             Assert.IsTrue(VersionedSaveKnownEntries.TryCreate(new[] { "ledger", "stores" }, out var known, out string reason), reason);
-            var writer = new VersionedSaveWriter(known, true, false, "synthetic", NativeStorageState.StockpileRecordVersion, 1);
+            var writer = new VersionedSaveWriter(known, true, false, "synthetic", NativeStorageState.ProtectedStockpileRecordVersion, 1);
             frozen.Write(writer); writer.Close(); return writer;
         }
 
@@ -43,12 +43,23 @@ namespace APISharedTests
         }
 
         [TestMethod]
-        public void ProtectedCaptureRefusesStockpileDataBeforeFreezing()
+        public void ProtectedCaptureWithStockpileDataUsesRecordFive()
         {
             NativeStorageState state = State(out var good);
             Assert.IsTrue(state.TryRegisterStockpile(new CustomGoodId("stockpile.owner", "wax"), 48, StockpileMarker.PadVisualCode, out string reason), reason);
             Create(state, good);
-            Assert.ThrowsExactly<System.IO.InvalidDataException>(() => new NativeStorageProductionSave(state, new object(), true));
+            var frozen = new NativeStorageProductionSave(state, new object(), true);
+            VersionedSaveWriter writer = CaptureRecordFour(frozen);
+            Assert.AreEqual(5, writer.RecordVersion); Assert.AreEqual(5, writer.MinimumReaderVersion);
+            byte[] record = Record(writer);
+            foreach (int older in new[] { 2, 3, 4 })
+                Assert.AreEqual(VersionedSaveRecordCodec.DecodeStatus.TooNew, VersionedSaveRecordCodec.Decode(record, older).Status);
+            Assert.IsTrue(frozen.MatchesRecord(record));
+            Assert.IsFalse(frozen.MatchesRecord(VersionedSaveRecordCodec.Encode(3, 3, writer.Written)), "The section never travels in the older protected container.");
+            Assert.IsFalse(frozen.MatchesRecord(VersionedSaveRecordCodec.Encode(4, 4, writer.Written)));
+            // Without stockpile goods the protected container is unchanged.
+            var plain = new NativeStorageProductionSave(State(out _), new object(), true);
+            Assert.AreEqual(3, CaptureRecordFour(plain).RecordVersion);
         }
     }
 }
