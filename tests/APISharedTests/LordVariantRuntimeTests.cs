@@ -193,6 +193,240 @@ namespace APISharedTests
         }
 
         [TestMethod]
+        public void FolderPlanPrefersDdsPerSlotAndKeepsThePngAsFallback()
+        {
+            string root = Path.Combine(Path.GetTempPath(), "LordVariantDds_" + Guid.NewGuid().ToString("N"));
+            try
+            {
+                string package = Path.Combine(root, "Abbot");
+                string[] names = { "body_archer", "body_crossbowman", "body_swordsman", "body_spearman", "tile_churches" };
+                foreach (string group in names)
+                {
+                    Directory.CreateDirectory(Path.Combine(package, group));
+                    File.WriteAllText(Path.Combine(package, group, "atlas.json"), "{}");
+                }
+                void Put(string group, params string[] files)
+                {
+                    foreach (string file in files) File.WriteAllText(Path.Combine(package, group, file), "fixture");
+                }
+                Put("body_archer", "atlas.png", "atlas_m.png", "atlas.dds", "atlas_m.dds"); // both formats: DDS wins, PNG is the fallback
+                Put("body_crossbowman", "atlas.dds", "atlas_m.dds");                        // DDS only
+                Put("body_swordsman", "atlas.dds", "atlas_m.png");                          // DDS colour, PNG mask
+                Put("body_spearman", "atlas.png", "atlas_m.dds");                           // PNG colour, DDS mask
+                Put("tile_churches", "atlas.png");                                          // PNG only
+                File.WriteAllText(Path.Combine(package, "package.json"), @"{ ""aiLords"": ""SK_ABBOT"" }");
+                var groups = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase)
+                {
+                    ["tile_churches"] = 8,
+                    ["body_swordsman"] = 30,
+                    ["body_archer"] = 31,
+                    ["body_crossbowman"] = 32,
+                    ["body_spearman"] = 33
+                };
+                var notes = new List<string>();
+
+                List<LordVariantPackagePlan> plans = LordVariantPackageFolder.Plan(root, groups, notes.Add);
+
+                Assert.AreEqual(1, plans.Count, string.Join(" | ", notes));
+                Dictionary<string, LordVariantGroupPlan> planned = plans[0].Groups.ToDictionary(g => g.Name);
+                CollectionAssert.AreEquivalent(names, planned.Keys.ToArray());
+                string Atlas(string group) => Path.GetFileName(planned[group].AtlasPng);
+                string Mask(string group) => planned[group].Mask == null ? null : Path.GetFileName(planned[group].Mask);
+                Assert.AreEqual("atlas.dds", Atlas("body_archer"));
+                Assert.AreEqual("atlas_m.dds", Mask("body_archer"));
+                Assert.AreEqual("atlas.png", Path.GetFileName(planned["body_archer"].AtlasFallback));
+                Assert.AreEqual("atlas_m.png", Path.GetFileName(planned["body_archer"].MaskFallback));
+                foreach (string single in new[] { "body_crossbowman", "body_swordsman", "body_spearman", "tile_churches" })
+                {
+                    Assert.IsNull(planned[single].AtlasFallback, single);
+                    Assert.IsNull(planned[single].MaskFallback, single);
+                }
+                Assert.AreEqual("atlas.dds", Atlas("body_crossbowman"));
+                Assert.AreEqual("atlas_m.dds", Mask("body_crossbowman"));
+                Assert.AreEqual("atlas.dds", Atlas("body_swordsman"));
+                Assert.AreEqual("atlas_m.png", Mask("body_swordsman"));
+                Assert.AreEqual("atlas.png", Atlas("body_spearman"));
+                Assert.AreEqual("atlas_m.dds", Mask("body_spearman"));
+                Assert.AreEqual("atlas.png", Atlas("tile_churches"));
+                Assert.IsNull(Mask("tile_churches"));
+                Assert.AreEqual(0, notes.Count, string.Join(" | ", notes));
+            }
+            finally { Directory.Delete(root, true); }
+        }
+
+        [TestMethod]
+        public void FolderPlanNamesBothFormatsWhenAnImageIsMissing()
+        {
+            string root = Path.Combine(Path.GetTempPath(), "LordVariantDds_" + Guid.NewGuid().ToString("N"));
+            try
+            {
+                string package = Path.Combine(root, "Abbot");
+                foreach (string group in new[] { "body_archer", "body_swordsman" })
+                {
+                    Directory.CreateDirectory(Path.Combine(package, group));
+                    File.WriteAllText(Path.Combine(package, group, "atlas.json"), "{}");
+                }
+                File.WriteAllText(Path.Combine(package, "body_archer", "atlas_m.dds"), "fixture");   // no colour atlas
+                File.WriteAllText(Path.Combine(package, "body_swordsman", "atlas.dds"), "fixture"); // no mask
+                File.WriteAllText(Path.Combine(package, "package.json"), @"{ ""aiLords"": ""SK_ABBOT"" }");
+                var groups = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase) { ["body_swordsman"] = 30, ["body_archer"] = 31 };
+                var notes = new List<string>();
+
+                List<LordVariantPackagePlan> plans = LordVariantPackageFolder.Plan(root, groups, notes.Add);
+
+                Assert.AreEqual(0, plans.Count);
+                Assert.IsTrue(notes.Any(n => n.Contains("body_archer: atlas.png (or atlas.dds) or atlas.json missing")), string.Join(" | ", notes));
+                Assert.IsTrue(notes.Any(n => n.Contains("body_swordsman: unit group without team-colour mask atlas_m.png (or atlas_m.dds) skipped")), string.Join(" | ", notes));
+                StringAssert.Contains(LordVariantPackageFolder.Unreadable(@"xtlas.dds"), "BC1, BC3 or BC7");
+                Assert.AreEqual("", LordVariantPackageFolder.Unreadable(@"xtlas.png"));
+            }
+            finally { Directory.Delete(root, true); }
+        }
+
+        // Stand-in image for the atlas/mask choice: the fixture file holds "WxH" or "unreadable". The engine's Texture2D
+        // cannot be created in the test host, so Load's choice is driven through PickPair with the paths the plan resolved.
+        private sealed class FakeImage
+        {
+            internal string Path; internal int W, H; internal bool Released;
+        }
+
+        private static FakeImage ReadFake(string path, List<FakeImage> created)
+        {
+            string text = File.ReadAllText(path).Trim();
+            if (text == "unreadable") return null;
+            string[] size = text.Split('x');
+            var image = new FakeImage { Path = path, W = int.Parse(size[0]), H = int.Parse(size[1]) };
+            created.Add(image);
+            return image;
+        }
+
+        private static (bool ok, FakeImage atlas, FakeImage mask, List<FakeImage> atlases, List<FakeImage> masks, List<string> notes)
+            PickFromFolder(Action<string> fill)
+        {
+            string root = Path.Combine(Path.GetTempPath(), "LordVariantPick_" + Guid.NewGuid().ToString("N"));
+            try
+            {
+                string group = Path.Combine(root, "pkg", "body_archer");
+                Directory.CreateDirectory(group);
+                File.WriteAllText(Path.Combine(root, "pkg", "package.json"), @"{ ""aiLords"": ""SK_ABBOT"" }");
+                File.WriteAllText(Path.Combine(group, "atlas.json"), "{}");
+                fill(group);
+                var notes = new List<string>();
+                List<LordVariantPackagePlan> plans = LordVariantPackageFolder.Plan(root,
+                    new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase) { ["body_archer"] = 31 }, notes.Add);
+                LordVariantGroupPlan plan = plans.Single().Groups.Single();
+                var atlasPaths = new List<string> { plan.AtlasPng };
+                if (plan.AtlasFallback != null) atlasPaths.Add(plan.AtlasFallback);
+                var maskPaths = new List<string> { plan.Mask };
+                if (plan.MaskFallback != null) maskPaths.Add(plan.MaskFallback);
+                var atlases = new List<FakeImage>();
+                var masks = new List<FakeImage>();
+                bool ok = LordVariantPackageFolder.PickPair(atlasPaths, maskPaths,
+                    path => ReadFake(path, atlases), path => ReadFake(path, masks),
+                    (mask, atlas) => mask != null && mask.W == atlas.W && mask.H == atlas.H,
+                    (mask, atlas) => mask.W + "x" + mask.H, atlas => atlas.W + "x" + atlas.H,
+                    atlas => atlas.Released = true, mask => mask.Released = true, notes.Add,
+                    out FakeImage chosenAtlas, out FakeImage chosenMask, out _, out _);
+                return (ok, chosenAtlas, chosenMask, atlases, masks, notes);
+            }
+            finally { Directory.Delete(root, true); }
+        }
+
+        [TestMethod]
+        public void LoadFallsBackToThePngPairWhenNoMaskFitsTheLargerDdsAtlas()
+        {
+            // Serp's case: a readable 4096 atlas.dds, a matching 2048 atlas.png + atlas_m.png; the frames fit both.
+            var r = PickFromFolder(g =>
+            {
+                File.WriteAllText(Path.Combine(g, "atlas.dds"), "4096x4096");
+                File.WriteAllText(Path.Combine(g, "atlas.png"), "2048x2048");
+                File.WriteAllText(Path.Combine(g, "atlas_m.png"), "2048x2048");
+            });
+
+            Assert.IsTrue(r.ok, string.Join(" | ", r.notes));
+            Assert.AreEqual("atlas.png", Path.GetFileName(r.atlas.Path));
+            Assert.AreEqual("atlas_m.png", Path.GetFileName(r.mask.Path));
+            Assert.IsTrue(r.atlases.Single(a => a.Path.EndsWith("atlas.dds")).Released, "The unused DDS atlas is freed.");
+            Assert.IsFalse(r.atlas.Released);
+            Assert.IsFalse(r.mask.Released);
+            Assert.AreEqual(1, r.masks.Count, "The mask is loaded once and reused for the second atlas.");
+            Assert.IsTrue(r.notes.Any(n => n.Contains("atlas_m.png must be readable and match the atlas size (atlas.dds is 4096x4096, the mask 2048x2048); trying atlas.png instead.")),
+                string.Join(" | ", r.notes));
+        }
+
+        [TestMethod]
+        public void LoadKeepsTheDdsPairAndNeverReadsThePngsWhenItFits()
+        {
+            var r = PickFromFolder(g =>
+            {
+                File.WriteAllText(Path.Combine(g, "atlas.dds"), "4096x4096");
+                File.WriteAllText(Path.Combine(g, "atlas_m.dds"), "4096x4096");
+                File.WriteAllText(Path.Combine(g, "atlas.png"), "2048x2048");
+                File.WriteAllText(Path.Combine(g, "atlas_m.png"), "2048x2048");
+            });
+
+            Assert.IsTrue(r.ok);
+            Assert.AreEqual("atlas.dds", Path.GetFileName(r.atlas.Path));
+            Assert.AreEqual("atlas_m.dds", Path.GetFileName(r.mask.Path));
+            Assert.AreEqual(1, r.atlases.Count);
+            Assert.AreEqual(1, r.masks.Count);
+            Assert.AreEqual(0, r.notes.Count, string.Join(" | ", r.notes));
+        }
+
+        [TestMethod]
+        public void LoadTriesEveryMaskPerAtlasAndLoadsEachMaskOnce()
+        {
+            // Unreadable mask DDS, oversized atlas DDS: the PNG pair wins after both masks were tried against the DDS atlas.
+            var r = PickFromFolder(g =>
+            {
+                File.WriteAllText(Path.Combine(g, "atlas.dds"), "4096x4096");
+                File.WriteAllText(Path.Combine(g, "atlas_m.dds"), "unreadable");
+                File.WriteAllText(Path.Combine(g, "atlas.png"), "2048x2048");
+                File.WriteAllText(Path.Combine(g, "atlas_m.png"), "2048x2048");
+            });
+
+            Assert.IsTrue(r.ok, string.Join(" | ", r.notes));
+            Assert.AreEqual("atlas.png", Path.GetFileName(r.atlas.Path));
+            Assert.AreEqual("atlas_m.png", Path.GetFileName(r.mask.Path));
+            Assert.AreEqual(1, r.masks.Count, "Only the readable mask was created, once.");
+            Assert.IsTrue(r.notes.Any(n => n.StartsWith("atlas_m.dds must be readable") && n.Contains("BC1, BC3 or BC7") && n.EndsWith("; trying atlas_m.png.")),
+                string.Join(" | ", r.notes));
+        }
+
+        [TestMethod]
+        public void LoadSkipsTheGroupAndFreesEverythingWhenNoCombinationFits()
+        {
+            var r = PickFromFolder(g =>
+            {
+                File.WriteAllText(Path.Combine(g, "atlas.dds"), "4096x4096");
+                File.WriteAllText(Path.Combine(g, "atlas.png"), "2048x2048");
+                File.WriteAllText(Path.Combine(g, "atlas_m.png"), "1024x1024");
+            });
+
+            Assert.IsFalse(r.ok);
+            Assert.IsNull(r.atlas);
+            Assert.IsNull(r.mask);
+            Assert.IsTrue(r.atlases.All(a => a.Released) && r.masks.All(m => m.Released));
+            Assert.IsTrue(r.notes.Last().EndsWith("; group skipped."), string.Join(" | ", r.notes));
+        }
+
+        [TestMethod]
+        public void LoadUsesTheFallbackAtlasWhenTheDdsYieldsNoSprite()
+        {
+            var r = PickFromFolder(g =>
+            {
+                File.WriteAllText(Path.Combine(g, "atlas.dds"), "unreadable");
+                File.WriteAllText(Path.Combine(g, "atlas.png"), "2048x2048");
+                File.WriteAllText(Path.Combine(g, "atlas_m.png"), "2048x2048");
+            });
+
+            Assert.IsTrue(r.ok);
+            Assert.AreEqual("atlas.png", Path.GetFileName(r.atlas.Path));
+            Assert.IsTrue(r.notes.Any(n => n.StartsWith("no sprite could be loaded from atlas.dds") && n.EndsWith("; trying atlas.png instead.")),
+                string.Join(" | ", r.notes));
+        }
+
+        [TestMethod]
         public void FolderWithOnlyLegacyManifestsExplainsTheMigration()
         {
             string root = Path.Combine(Path.GetTempPath(), "LordVariantLegacy_" + Guid.NewGuid().ToString("N"));
@@ -244,7 +478,7 @@ namespace APISharedTests
                 Assert.IsNull(byName["anim_stables"].Mask);
                 Assert.IsNull(byName["anim_castle"].Mask, "A mask beside a plain group is ignored.");
                 Assert.IsNull(byName["tile_churches"].Mask);
-                Assert.AreEqual(1, notes.Count(n => n == "[Mills] anim_stables uses team colour; add atlas_m.png or the images are skipped."));
+                Assert.AreEqual(1, notes.Count(n => n == "[Mills] anim_stables uses team colour; add atlas_m.png (or atlas_m.dds) or the images are skipped."));
                 Assert.AreEqual(1, notes.Count(n => n.StartsWith("[Mills] anim_castle: atlas_m.png ignored")));
                 Assert.AreEqual(1, notes.Count(n => n.StartsWith("[Mills] legacy gebaeude.json field(s)") && n.Contains("\"lords\" (use \"aiLords\")")));
                 Assert.AreEqual(1, notes.Count(n => n.StartsWith("[Mills] package.json selects no player")));

@@ -161,12 +161,14 @@ namespace APIShared.Economy
         // protected reader 3 report it TooNew and keep its bytes. The ordinary descriptor
         // reads 1..4 but still treats protected3 as not readable (TooNew/passive), exactly
         // as the former reader2 descriptor did.
+        // The protected descriptor reads 1..3 and 5 (protected with the stockpile section). An
+        // ordinary 4/4 record carries no cohort marker, so it stays TooNew/passive there.
         internal VersionedSaveDataRegistration CreateSaveRegistration(bool critical) =>
             new VersionedSaveDataRegistration(APISharedPlugin.PluginGuid, NativeStorageProductionSave.RecordIdentifier,
-                critical ? 3 : NativeStorageState.StockpileRecordVersion, 1,
+                critical ? NativeStorageState.ProtectedStockpileRecordVersion : NativeStorageState.StockpileRecordVersion, 1,
                 critical ? new[] { "ledger", "stores", NativeStorageProductionSave.CriticalMarkerEntry } : new[] { "ledger", "stores" }, Capture, Loaded)
             { Scope = VersionedSaveScope.SaveGamesAndMaps, SimulationRelevant = true, Prepared = Prepare,
-              PassiveVersions = critical ? null : new[] { 3 } };
+              PassiveVersions = new[] { critical ? NativeStorageState.StockpileRecordVersion : NativeStorageState.ProtectedRecordVersion } };
 
         private bool EnsureInitialized(out string reason)
         {
@@ -302,7 +304,10 @@ namespace APIShared.Economy
             }
             if (criticalPreparedSource != null)
             {
-                if (candidate.HasStockpileData) return Block(reason = "Protected native storage cannot carry stockpile-sector data.");
+                // Planned and validated before the lease; a refused lease leaves no marker behind.
+                if (!TryActivateStockpile(prepared.Absent, candidate, out NativeStorageState activated,
+                    out StockpileMarkerWrite[] markerWrites, out reason)) return false;
+                if (!ReferenceEquals(world, MissionLifecycleService.NativeWorld)) { reason = "World replacement interrupted storage activation."; return false; }
                 lock (importSync)
                 {
                     if (HasPendingImports || !ReferenceEquals(preparedLoad, prepared) || !ReferenceEquals(staged, pending) ||
@@ -314,9 +319,13 @@ namespace APIShared.Economy
                         archiveOrigin, createdOrigin, world, current.Mission, out var lease, out reason)) return false;
                     using (lease)
                     {
-                        state = candidate; Volatile.Write(ref boundWorld, world); staged = null;
+                        // Raw marker stores only: every address and value was validated above.
+                        if (markerWrites.Length != 0) StockpileAccess.Store(markerWrites);
+                        state = activated; Volatile.Write(ref boundWorld, world); staged = null;
                     }
                 }
+                if (markerWrites.Length != 0) StockpileAccess.Refresh(markerWrites);
+                candidate = activated;
             }
             else
             {

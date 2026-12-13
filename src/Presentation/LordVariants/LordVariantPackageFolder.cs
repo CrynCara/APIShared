@@ -9,6 +9,8 @@ namespace APIShared.Presentation
     internal sealed class LordVariantGroupPlan
     {
         internal string Name, AtlasPng, AtlasJson, Mask;
+        // The PNG beside a chosen DDS, loaded when the DDS cannot be (unsupported format, unreadable, wrong size).
+        internal string AtlasFallback, MaskFallback;
         internal int File;
         internal bool IsUnit;
     }
@@ -28,12 +30,16 @@ namespace APIShared.Presentation
     /// <summary>
     /// Package folder discovery (files only, testable without Unity) and atlas loading (Unity main thread).
     /// Layout: <c>&lt;package&gt;/package.json</c> and
-    /// <c>&lt;package&gt;/&lt;group&gt;/atlas.png + atlas.json [+ atlas_m.png]</c>.
+    /// <c>&lt;package&gt;/&lt;group&gt;/atlas.png + atlas.json [+ atlas_m.png]</c>. Each image slot (colour atlas, team mask) reads its
+    /// block-compressed DDS (atlas.dds, atlas_m.dds) when present: nobody writes a DDS by accident, so shipping one is the explicit
+    /// choice. A PNG beside it is the fallback when the DDS cannot be loaded or does not fit.
     /// </summary>
     internal static class LordVariantPackageFolder
     {
         internal const string Manifest = "package.json", LegacyManifest = "gebaeude.json";
         internal const string Atlas = "atlas.png", AtlasManifest = "atlas.json", TeamMask = "atlas_m.png";
+        // Block-compressed alternatives (BC1, BC3 or BC7, see LordVariantAtlas.LoadTexture); preferred per slot, the PNG is the fallback.
+        internal const string AtlasDds = "atlas.dds", TeamMaskDds = "atlas_m.dds";
         internal const string UnitGroupPrefix = "body_";
 
         /// <summary>Finds the packages of <paramref name="folder"/> in ordinal folder order. Unknown groups, groups with
@@ -98,14 +104,14 @@ namespace APIShared.Presentation
                     string group = Path.GetFileName(groupFolder);
                     if (groupFiles == null || !groupFiles.TryGetValue(group, out int file))
                     { note("[" + name + "] unknown graphics group \"" + group + "\" skipped."); continue; }
-                    string png = Path.Combine(groupFolder, Atlas), atlas = Path.Combine(groupFolder, AtlasManifest);
-                    if (!File.Exists(png) || !File.Exists(atlas))
-                    { note("[" + name + "] " + group + ": " + Atlas + " or " + AtlasManifest + " missing, skipped."); continue; }
+                    string png = Choose(groupFolder, AtlasDds, Atlas, out string pngFallback), atlas = Path.Combine(groupFolder, AtlasManifest);
+                    if (png == null || !File.Exists(atlas))
+                    { note("[" + name + "] " + group + ": " + Atlas + " (or " + AtlasDds + ") or " + AtlasManifest + " missing, skipped."); continue; }
                     bool unit = group.StartsWith(UnitGroupPrefix, StringComparison.OrdinalIgnoreCase);
-                    string mask = Path.Combine(groupFolder, TeamMask);
-                    bool hasMask = File.Exists(mask);
+                    string mask = Choose(groupFolder, TeamMaskDds, TeamMask, out string maskFallback);
+                    bool hasMask = mask != null;
                     if (unit && !hasMask)
-                    { note("[" + name + "] " + group + ": unit group without team-colour mask " + TeamMask + " skipped."); continue; }
+                    { note("[" + name + "] " + group + ": unit group without team-colour mask " + TeamMask + " (or " + TeamMaskDds + ") skipped."); continue; }
                     if (!groupNames.Add(group))
                     { note("[" + name + "] duplicate graphics group \"" + group + "\" skipped."); continue; }
                     if (!unit)
@@ -113,17 +119,98 @@ namespace APIShared.Presentation
                         // Unit groups keep their mask unconditionally (the body paint always uses team materials).
                         bool team = teamColour != null && teamColour(file);
                         if (team && !hasMask)
-                            note("[" + name + "] " + group + " uses team colour; add " + TeamMask + " or the images are skipped.");
+                            note("[" + name + "] " + group + " uses team colour; add " + TeamMask + " (or " + TeamMaskDds + ") or the images are skipped.");
                         else if (!team && hasMask)
-                            note("[" + name + "] " + group + ": " + TeamMask + " ignored, the game draws this group without team colour.");
-                        if (!team || !hasMask) mask = null;
+                            note("[" + name + "] " + group + ": " + Path.GetFileName(mask) + " ignored, the game draws this group without team colour.");
+                        if (!team || !hasMask) mask = maskFallback = null;
                     }
-                    plan.Groups.Add(new LordVariantGroupPlan { Name = group, File = file, AtlasPng = png, AtlasJson = atlas, Mask = mask, IsUnit = unit });
+                    plan.Groups.Add(new LordVariantGroupPlan { Name = group, File = file, AtlasPng = png, AtlasJson = atlas, Mask = mask, IsUnit = unit,
+                        AtlasFallback = pngFallback, MaskFallback = maskFallback });
                 }
                 if (plan.Groups.Count == 0) { note("[" + name + "] no usable graphics groups."); continue; }
                 plans.Add(plan);
             }
             return plans;
+        }
+
+        /// <summary>The slot's DDS when present, otherwise its PNG, otherwise null; <paramref name="fallback"/> is the PNG
+        /// beside a chosen DDS. Decided per slot, so a DDS colour atlas can go with a PNG mask and vice versa.</summary>
+        private static string Choose(string folder, string dds, string png, out string fallback)
+        {
+            string ddsPath = Path.Combine(folder, dds), pngPath = Path.Combine(folder, png);
+            bool hasPng = File.Exists(pngPath);
+            if (File.Exists(ddsPath)) { fallback = hasPng ? pngPath : null; return ddsPath; }
+            fallback = null;
+            return hasPng ? pngPath : null;
+        }
+
+        /// <summary>Loader hint for a DDS that yielded no texture; empty for PNGs.</summary>
+        internal static string Unreadable(string path) =>
+            path != null && path.EndsWith(".dds", StringComparison.OrdinalIgnoreCase)
+                ? " (a DDS must be BC1, BC3 or BC7; see the Script Extender log for the reason)"
+                : "";
+
+        private sealed class LoadedAtlas
+        {
+            internal IReadOnlyDictionary<string, Sprite> Sprites;
+            internal Texture2D Texture;
+        }
+
+        /// <summary>
+        /// Picks the first usable colour atlas and team-colour mask of a group. Atlases are tried in order (preferred DDS, then
+        /// the PNG beside it); for each readable atlas the masks are tried in order (preferred DDS, then PNG) and the first one
+        /// of the same size is taken. When no mask fits an atlas, that atlas is released and the next one is tried, so a
+        /// readable but larger atlas.dds does not block a matching atlas.png + atlas_m.png pair. Without masks the first
+        /// readable atlas wins. Each mask is loaded at most once; every candidate that is not returned is released.
+        /// Free of Unity types so the choice can be tested without the engine.
+        /// </summary>
+        /// <param name="loadAtlas">Loads an atlas with its sprites; null when no sprite could be created.</param>
+        /// <param name="loadMask">Loads a mask; null when unreadable.</param>
+        /// <param name="fits">Whether a loaded mask (possibly null) can go with a loaded atlas.</param>
+        internal static bool PickPair<TAtlas, TMask>(IReadOnlyList<string> atlasPaths, IReadOnlyList<string> maskPaths,
+            Func<string, TAtlas> loadAtlas, Func<string, TMask> loadMask, Func<TMask, TAtlas, bool> fits,
+            Func<TMask, TAtlas, string> maskSize, Func<TAtlas, string> atlasSize,
+            Action<TAtlas> releaseAtlas, Action<TMask> releaseMask, Action<string> note,
+            out TAtlas atlas, out TMask mask, out string atlasPath, out string maskPath)
+            where TAtlas : class where TMask : class
+        {
+            atlas = null; mask = null; atlasPath = null; maskPath = null;
+            var loadedMasks = new TMask[maskPaths.Count];
+            var tried = new bool[maskPaths.Count];
+            int chosenMask = -1;
+            try
+            {
+                for (int a = 0; a < atlasPaths.Count && atlas == null; a++)
+                {
+                    string path = atlasPaths[a];
+                    string next = a + 1 < atlasPaths.Count ? "; trying " + Path.GetFileName(atlasPaths[a + 1]) + " instead." : "; group skipped.";
+                    TAtlas candidate = loadAtlas(path);
+                    if (candidate == null)
+                    {
+                        note("no sprite could be loaded from " + Path.GetFileName(path) + Unreadable(path) + next);
+                        continue;
+                    }
+                    if (maskPaths.Count == 0) { atlas = candidate; atlasPath = path; break; }
+                    for (int m = 0; m < maskPaths.Count; m++)
+                    {
+                        if (!tried[m]) { tried[m] = true; loadedMasks[m] = loadMask(maskPaths[m]); }
+                        if (fits(loadedMasks[m], candidate)) { chosenMask = m; break; }
+                        string mask2 = Path.GetFileName(maskPaths[m]);
+                        note(mask2 + " must be readable and match the atlas size (" + Path.GetFileName(path) + " is " + atlasSize(candidate) +
+                            (loadedMasks[m] == null ? ")" + Unreadable(maskPaths[m]) : ", the mask " + maskSize(loadedMasks[m], candidate) + ")") +
+                            (m + 1 < maskPaths.Count ? "; trying " + Path.GetFileName(maskPaths[m + 1]) + "." : next));
+                    }
+                    if (chosenMask < 0) { releaseAtlas(candidate); continue; }
+                    atlas = candidate; atlasPath = path;
+                    mask = loadedMasks[chosenMask]; maskPath = maskPaths[chosenMask];
+                }
+                return atlas != null;
+            }
+            finally
+            {
+                for (int m = 0; m < loadedMasks.Length; m++)
+                    if (m != chosenMask && loadedMasks[m] != null) releaseMask(loadedMasks[m]);
+            }
         }
 
         private static string NameOf(string folder) =>
@@ -144,23 +231,35 @@ namespace APIShared.Presentation
                     note(label + "another masked group in this package already supplies this GM file; group skipped.");
                     continue;
                 }
-                IReadOnlyDictionary<string, Sprite> loaded = null;
+                LoadedAtlas chosen = null;
                 Texture2D mask = null;
                 bool retained = false;
                 try
                 {
                     string json = File.ReadAllText(group.AtlasJson);
                     IReadOnlyList<LordVariantFrame> frames = LordVariantManifest.ReadAtlas(json, group.Name, message => note(label + message));
-                    loaded = LordVariantAtlas.Load(group.AtlasPng, frames, out Texture2D atlas);
-                    if (loaded.Count == 0) { note(label + "no sprite could be loaded."); continue; }
-                    if (group.Mask != null)
-                    {
-                        mask = LordVariantAtlas.LoadTexture(group.Mask);
-                        if (mask == null || mask.width != atlas.width || mask.height != atlas.height)
-                        { note(label + TeamMask + " must be readable and match the atlas size; group skipped."); continue; }
-                        masks.Add(group.File, mask);
-                    }
-                    foreach (KeyValuePair<string, Sprite> sprite in loaded)
+                    var atlasPaths = new List<string> { group.AtlasPng };
+                    if (group.AtlasFallback != null) atlasPaths.Add(group.AtlasFallback);
+                    var maskPaths = new List<string>();
+                    if (group.Mask != null) maskPaths.Add(group.Mask);
+                    if (group.MaskFallback != null) maskPaths.Add(group.MaskFallback);
+                    if (!PickPair(atlasPaths, maskPaths,
+                        path =>
+                        {
+                            IReadOnlyDictionary<string, Sprite> cut = LordVariantAtlas.Load(path, frames, out Texture2D texture);
+                            return cut.Count == 0 ? null : new LoadedAtlas { Sprites = cut, Texture = texture };
+                        },
+                        LordVariantAtlas.LoadTexture,
+                        (candidate, atlas) => candidate != null && candidate.width == atlas.Texture.width && candidate.height == atlas.Texture.height,
+                        (candidate, atlas) => candidate == null ? "unreadable" : candidate.width + "x" + candidate.height,
+                        atlas => atlas.Texture.width + "x" + atlas.Texture.height,
+                        atlas => ReleaseSprites(atlas.Sprites.Values),
+                        candidate => UnityEngine.Object.Destroy(candidate),
+                        message => note(label + message),
+                        out chosen, out mask, out _, out _))
+                        continue;
+                    if (mask != null) masks.Add(group.File, mask);
+                    foreach (KeyValuePair<string, Sprite> sprite in chosen.Sprites)
                         sprites.Add((group.File, sprite.Key), sprite.Value);
                     retained = true;
                 }
@@ -172,7 +271,7 @@ namespace APIShared.Presentation
                 {
                     if (!retained)
                     {
-                        if (loaded != null) ReleaseSprites(loaded.Values);
+                        if (chosen != null) ReleaseSprites(chosen.Sprites.Values);
                         if (mask != null) UnityEngine.Object.Destroy(mask);
                     }
                 }
