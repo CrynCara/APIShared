@@ -190,6 +190,12 @@ namespace APIShared
                 new NativeInitializationStep("native notification identity", () => Presentation.NotificationNativeRuntime.Initialize(context, hash, RuntimeLogger)),
                 new NativeInitializationStep("native simulation ticks", () => Simulation.SimulationTickEvents.Initialize(context, RuntimeLogger)),
                 new NativeInitializationStep("native storage context", () => Economy.NativeStorageNativeRuntime.Initialize(context, hash, RuntimeLogger)),
+                // Validation only; the three ration spans are written on the first food registration.
+                new NativeInitializationStep("registered ration foods", () =>
+                {
+                    Economy.FoodRationsRuntime.Initialize(RuntimeLogger);
+                    Economy.FoodRationsNativeRuntime.Initialize(context, hash, RuntimeLogger);
+                }),
                 // Validates and retains BD490 only; the first stockpile registration installs it.
                 new NativeInitializationStep("native stockpile context", () => Economy.NativeStockpileNativeRuntime.Initialize(context, hash, RuntimeLogger)),
                 new NativeInitializationStep("native custom-goods wallet", () => Economy.GoodsWalletNative.Initialize(hash, RuntimeLogger)),
