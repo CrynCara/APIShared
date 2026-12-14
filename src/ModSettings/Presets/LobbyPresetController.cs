@@ -103,7 +103,7 @@ namespace APIShared.ModSettings
                 LobbyModSettingsStorage.STORAGE_FOLDER_NAME,
                 safeFileName + LobbyModSettingsStorage.FILE_EXTENSION);
             var paths = new PersonalSettingsPaths(pluginAssemblyLocation, this.targetGuid);
-            personalStorageRoot = paths.DocumentsDirectory;
+            personalStorageRoot = paths.StorageRoot;
             storage = new LobbyPresetStorage(paths.SettingsFile, log, this.modName, filePath, personalStorageRoot);
             personalPresetDirectory = paths.Presets;
             legacyPersonalPresetDirectory = Path.Combine(

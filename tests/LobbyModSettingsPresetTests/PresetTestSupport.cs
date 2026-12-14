@@ -230,11 +230,13 @@ namespace LobbyModSettingsPresetTests
             testRoot = Path.Combine(Path.GetTempPath(), "APIShared-Presets-" + Guid.NewGuid().ToString("N"));
             Directory.CreateDirectory(testRoot);
             PersonalSettingsPaths.TestDocumentsDirectory = assembly => Path.Combine(Path.GetDirectoryName(assembly), "Documents");
+            PersonalSettingsPaths.TestLauncherRoot = null;
         }
         [TestCleanup] public void RemoveStorage()
         {
             PersonalSettingsWriteQueue.ResetForTests();
             PersonalSettingsPaths.TestDocumentsDirectory = null;
+            PersonalSettingsPaths.TestLauncherRoot = null;
             if (Directory.Exists(testRoot)) Directory.Delete(testRoot, true);
         }
 
