@@ -1,6 +1,7 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup><TargetFramework>net10.0</TargetFramework><AllowUnsafeBlocks>true</AllowUnsafeBlocks><ImplicitUsings>enable</ImplicitUsings></PropertyGroup>
   <ItemGroup>
+    <Compile Include="../../src/Core/SystemMemory.cs" Link="Production/SystemMemory.cs" />
     <Compile Include="../../src/Core/Internal/NestedModInstallation.cs" Link="Production/NestedModInstallation.cs" />
     <Compile Include="../../src/World/WorldMutationContracts.cs" Link="Production/WorldMutationContracts.cs" />
     <Compile Include="../../src/World/WorldMutationRegistry.cs" Link="Production/WorldMutationRegistry.cs" />

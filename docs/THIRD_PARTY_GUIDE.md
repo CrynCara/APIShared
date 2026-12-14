@@ -1,5 +1,16 @@
 # Third-party integration guide
 
+## System memory headroom
+
+Call `APIShared.SystemMemory.TryGetAvailableBytes(out ulong ram, out ulong? commit)`
+before optional work with substantial memory requirements. The result is a snapshot
+in bytes. It can be queried from any thread, including before game initialization.
+The method returns false if available physical memory could not be read. Windows
+reports remaining system commit, and native Linux reports it under strict overcommit
+accounting. A null commit value means there is no usable limit in the snapshot.
+Allow for competing allocations and handle allocation failure. GPU, process-specific
+and container limits are separate from these system values.
+
 For a correction that must run before another plugin's Awake, use the bootstrap companion's [early plugin activation observer](DEPENDENCY_BOOTSTRAP.md#early-plugin-activation-observers). Register from your preloader Finish, never ordinary plugin Awake. It observes an existing loader boundary and does not instantiate, reorder or veto plugins.
 
 ## Native storage for virtual goods

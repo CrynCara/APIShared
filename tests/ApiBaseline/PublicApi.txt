@@ -4549,6 +4549,8 @@ APIShared.Steam.SteamAppAccess | NotAvailable = 2
 APIShared.Steam.SteamAppAccess | SteamUnavailable = 0
 APIShared.Steam.SteamClient | public sealed class APIShared.Steam.SteamClient
 APIShared.Steam.SteamClient | public APIShared.Steam.SteamAppAccess GetAppAccess(uint appId)
+APIShared.SystemMemory | public static class APIShared.SystemMemory
+APIShared.SystemMemory | public static bool TryGetAvailableBytes(out ulong physicalBytes, out ulong? commitBytes)
 APIShared.TemporaryGateRouteAcceptanceBridge | public static class APIShared.TemporaryGateRouteAcceptanceBridge
 APIShared.TemporaryGateRouteAcceptanceBridge | public static APIShared.ITemporaryGateRouteAcceptanceObserver Current { get; }
 APIShared.TemporaryGateRouteAcceptanceBridge | public static APIShared.ITemporaryGateRouteAcceptanceObserver CurrentRequested { get; }

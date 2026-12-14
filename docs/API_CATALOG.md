@@ -1,5 +1,9 @@
 # API catalog
 
+`APIShared.SystemMemory.TryGetAvailableBytes` samples system-wide available RAM on
+Windows and Linux, plus remaining commit when the OS exposes an applicable limit.
+See [memory headroom](THIRD_PARTY_GUIDE.md#system-memory-headroom).
+
 `UnitRelocationService` (0.79.0+) coordinates one native relocation owner, exact-lifetime simulation-tick requests and ordered type-filtered veto policies. Consumers retain game rules and network authority; availability is based on sticky live integrity, not diagnostic counts. See [shared unit relocation](UNIT_RELOCATION.md).
 
 `UnitMoveEvents`, `WorldMutationEvents` and the bootstrap early-plugin activation contracts below require APIShared **0.78.0** or newer. Earlier private observer builds are not the public0.77 API.
