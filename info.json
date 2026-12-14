@@ -13,7 +13,8 @@
     {
       "Version": "0.88.0",
       "Changes": [
-        "Provide checked stable horse availability, reservation, transfer, release and consumption APIs for gameplay mods."
+        "Provide checked stable horse availability, reservation, transfer, release and consumption APIs for gameplay mods.",
+        "Let mods give a player's units click orders in single player and local skirmish (move, place ladders on an enemy wall, attack a wall, unit or building) through the game's own command executors."
       ]
     },
     {

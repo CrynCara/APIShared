@@ -169,6 +169,7 @@ namespace APIShared
                 new NativeInitializationStep("enemy building proximity", () => Buildings.EnemyProximityPolicies.Initialize(context, hash, RuntimeLogger)),
                 new NativeInitializationStep("native peace-time state", () => Simulation.PeaceTimeState.Initialize(context, hash, RuntimeLogger)),
                 new NativeInitializationStep("attack target rules", () => Units.AttackTargetRuleNative.Initialize(context, hash, RuntimeLogger)),
+                new NativeInitializationStep("unit orders", () => Units.UnitOrderNative.Initialize(context, hash, RuntimeLogger)),
                 new NativeInitializationStep("effective unit-move Original owner", () => Units.AiMilitary.Orders.AiMilitaryOrderBroker.InitializeUnitMove(RuntimeLogger, hash)),
                 new NativeInitializationStep("military AI assignment", () =>
                     Units.AiMilitary.AiMilitaryService.Instance.Initialize(context, hash, RuntimeLogger)),

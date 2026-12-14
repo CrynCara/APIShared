@@ -4915,6 +4915,19 @@ APIShared.Units.UnitMoveRunStatus | Redirected = 4
 APIShared.Units.UnitMoveRunStatus | Unavailable = 0
 APIShared.Units.UnitMoveRunStatus | UnidentifiedWorld = 2
 APIShared.Units.UnitMoveRunStatus | WorldChanged = 7
+APIShared.Units.UnitOrderReceipt | public struct APIShared.Units.UnitOrderReceipt
+APIShared.Units.UnitOrderReceipt | public int GroupId { get; }
+APIShared.Units.UnitOrderReceipt | public int GroupedUnits { get; }
+APIShared.Units.UnitOrderReceipt | public int LadderTargets { get; }
+APIShared.Units.UnitOrderReceipt | public int NativeResult { get; }
+APIShared.Units.UnitOrderReceipt | public override string ToString()
+APIShared.Units.UnitOrders | public static class APIShared.Units.UnitOrders
+APIShared.Units.UnitOrders | public static bool IsAvailable { get; }
+APIShared.Units.UnitOrders | public static bool TryAttachLadders(int playerId, System.Collections.Generic.IReadOnlyList<int> unitIds, int x, int y, out APIShared.Units.UnitOrderReceipt receipt, out string reason)
+APIShared.Units.UnitOrders | public static bool TryAttackBuilding(int playerId, System.Collections.Generic.IReadOnlyList<int> unitIds, int buildingId, out APIShared.Units.UnitOrderReceipt receipt, out string reason)
+APIShared.Units.UnitOrders | public static bool TryAttackUnit(int playerId, System.Collections.Generic.IReadOnlyList<int> unitIds, int targetUnitId, out APIShared.Units.UnitOrderReceipt receipt, out string reason)
+APIShared.Units.UnitOrders | public static bool TryAttackWall(int playerId, System.Collections.Generic.IReadOnlyList<int> unitIds, int x, int y, out APIShared.Units.UnitOrderReceipt receipt, out string reason)
+APIShared.Units.UnitOrders | public static bool TryMove(int playerId, System.Collections.Generic.IReadOnlyList<int> unitIds, int x, int y, out APIShared.Units.UnitOrderReceipt receipt, out string reason)
 APIShared.Units.UnitRelocationContext | public sealed class APIShared.Units.UnitRelocationContext
 APIShared.Units.UnitRelocationContext | public APIShared.Units.UnitRelocationOrigin Origin { get; }
 APIShared.Units.UnitRelocationContext | public SHCDESE.Interop.eChimps UnitType { get; }

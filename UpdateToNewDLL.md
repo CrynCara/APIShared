@@ -1291,6 +1291,24 @@ The ordinary connection stub at `0xE19C0` and endpoints `0xE19D8/18`,
   stub with ordinary walls, stockpile-only walls, mixed endpoints, policy
   defaults/resets and independent gate bits.
 
+## Player unit orders
+
+`UnitOrderNative` (`Units.PlayerOrders`, five `CallOnly` entries) calls the Chore executors
+directly. Update all of these together; the bodies are pinned by SHA-256 (`UnitOrderNative.Bodies`):
+
+- `0x19A5D0` Chore 15 executor (unit manager, player, mode 0, 0): clears unit +0x70A of the player.
+- `0x11D1B0` tribe reservation (tribe manager, player) -> tribe ID, called by the selection queue side `0x1914B0`.
+- `0x191250` Chore 16 executor (unit manager, player, tribe): reads the selection bitfield unit manager +0x74
+  (`0x4E2` bytes), admits state +0x6E4 == 2, +0x8F8 == 0, owner +0x6EE; members get tribe +0x930.
+- `0x196100` Chore 17 executor (unit manager, tribe, x, y, patrol, flags) -> tribe move `0x11B520`.
+- `0x199C70` Chore 36 executor: `lea rcx, tribe manager 0x7CC6720; jmp 0x11E960`.
+- Data: unit manager `0x67E8400` (stride 0x490, type +0x6E6, global ID +0x6F0), tribe manager `0x7CC6720`
+  (stride 0x688), Chore network state `0x8574B90`, ladder target list `0x60C89A4` (12-byte entries
+  {ground, wall, -}, written by `0xDC900`), Chore handler table `0x2C7A30` (tests only).
+
+Commands of the click handler `0x8C5F0`: 4 attack unit, 9 attack building, 23 attack wall, 24 ladders.
+`UnitOrderTests` decodes the Chore handlers and the ladder click site `0x8FB9A`.
+
 ## Registered native sites
 
 Every APIShared native site above and in the other services is registered in the

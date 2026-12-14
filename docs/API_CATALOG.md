@@ -6,6 +6,12 @@
 
 `APIShared.DependencyBootstrap.EarlyPluginActivation` (bootstrap companion assembly) observes the actual selected plugin immediately before construction/Awake. Preloader registration or deferred assembly declarations, identity, deadline and failure contracts: [early activation](DEPENDENCY_BOOTSTRAP.md#early-plugin-activation-observers).
 
+## Player unit orders
+
+`APIShared.Units.UnitOrders` gives a player's units click orders (move, place ladders on an enemy wall,
+attack a wall, unit or building) through the game's own Chore 15/16/17/36 executors, single player only,
+under the engine monitor. See [group, lock and result contracts](UNIT_ORDERS.md).
+
 ## Effective native unit moves
 
 `APIShared.Units.UnitMoveEvents` supplies final effective move arguments, private
