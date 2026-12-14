@@ -1155,9 +1155,11 @@ agreement and an identical record with empty state when disabled.
 Managed states participate in drift detection. Custom codecs may specify
 `checkpoint` and `automatic: true` for pure canonical snapshots. The same
 peer and record must differ across two complete adjacent reports.
-Production builds log confirmed drift pending live trigger qualification.
-Qualification builds require a matching manifest and two clean comparisons
-before another automatic request. Vanilla repairs remain independent.
+The host requests one Vanilla repair when the participant list, command
+queue and current native reports admit it. A native mismatch takes priority.
+Persistent drift after an automatic request is logged and cannot trigger
+a retry until two consecutive complete checkpoints agree again. A new
+divergence must then pass both checks. Vanilla repairs remain independent.
 
 ### Legacy callbacks
 
@@ -1203,8 +1205,11 @@ These callbacks run on the native caller thread under the engine monitor.
 Keep Unity APIs, nested engine runs, saves and loads out of the callbacks.
 Registration is retained for the process. Use your own mission lifecycle to
 scope state and your own save record for persistence. The service accepts up
-to 128 records in 0.89.0 (32 previously), with 16 MiB per record and
-64 MiB of declared capacity across records.
+to 1024 records in 0.89.0 (32 previously), with 16 MiB per record and
+128 MiB of actual serialized data per snapshot. Declared maxima do not reserve
+space. Capture includes frozen and late records together. Exceeding the limit
+fails the repair before publication. Keep snapshots compact to limit memory
+and transfer time. Protocol 4 peers must agree on the same manifest.
 Declare the consumer's actual bound; increasing the shared ceiling does not allocate
 that capacity eagerly or change the chunk size. Larger snapshots use the same
 versioned, hashed, bounded-window transfer. Peers must admit matching record

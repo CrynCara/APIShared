@@ -3480,6 +3480,8 @@ shadow space. Replay the RBX restore before 0x27D59 on rejection. Validate
 one-based checksum/tick rows, zero-based removal exclusions, pending latch,
 host ownership and the allocator before entering the original request tail.
 Re-audit the following 200-tick report and executed 54/55/67 on updates.
-API_SHARED_RESYNC_QUALIFICATION is for isolated qualification only. Require
-two-peer tests of empty sector flags, natural priority, roster changes and
-queue pressure before default activation. See [trigger](src/Multiplayer/MultiplayerResyncTrigger.cs).
+On a new game build repeat two-peer tests of empty sector flags, natural
+priority and convergence with UiAcceptance MP-mod-drift and MP-mixed-repair.
+Also exercise roster mismatches and the full-queue refusal. The fixtures
+use altered expected masks and a simulated occupied-slot reader to avoid
+changing live membership or overwriting game commands. See [trigger](src/Multiplayer/MultiplayerResyncTrigger.cs).

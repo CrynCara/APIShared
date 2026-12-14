@@ -10,13 +10,8 @@ namespace APIShared.Multiplayer
 {
     internal static partial class MultiplayerResyncDataNativeRuntime
     {
-        // Qualification builds only until live two-peer delivery and completion have
-        // been verified. Ordinary builds neither claim nor write the new span.
-#if API_SHARED_RESYNC_QUALIFICATION
+        // Part of the cohort manifest. Both peers must agree on trigger support.
         internal static bool TriggerEnabled => true;
-#else
-        internal static bool TriggerEnabled => false;
-#endif
         private const int DecisionRva = 0x27D54;
         private static readonly byte[] DecisionEntry = { 0x48, 0x8B, 0x5C, 0x24, 0x30 };
         private static readonly byte[] DecisionTail = { 0x48, 0x83, 0xC4, 0x20, 0x5F, 0xC3, 0x39, 0xBB, 0x2C, 0xD0, 0x14, 0 };

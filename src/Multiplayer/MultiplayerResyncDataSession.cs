@@ -366,6 +366,10 @@ namespace APIShared.Multiplayer
 
         internal static byte[][] CaptureRecords(IReadOnlyList<Record> providers, byte[][] records, bool earlyOnly)
         {
+            // Account for previously frozen records before adding any late captures.
+            long total = 0;
+            foreach (var existing in records) total += existing?.Length ?? 0;
+            if (total > MaxTotalBytes) throw new InvalidDataException("Frozen resync snapshot exceeds shared capacity.");
             for (int i = 0; i < records.Length; i++)
             {
                 var provider = providers[i];
@@ -376,6 +380,8 @@ namespace APIShared.Multiplayer
                     bytes = provider.Capture();
                     if (bytes == null || bytes.Length > provider.Maximum)
                         throw new InvalidDataException("Resync provider exceeded its declared bound: " + provider.Id);
+                    if ((total += bytes.Length) > MaxTotalBytes)
+                        throw new InvalidDataException("Combined resync snapshot exceeds shared capacity at " + provider.Id);
                 }
                 catch (Exception error) { throw new RecordFailure(provider, "capture", error); }
                 records[i] = (byte[])bytes.Clone();

@@ -80,7 +80,7 @@ namespace APIShared.Multiplayer
             channel = ApiShared.ForMod(APISharedPlugin.PluginGuid).Network.RegisterStableMessage<MultiplayerResyncDataPacket>(
                 "multiplayer-resync-data-v1", 1, Receive, new MessageChannelOptions<MultiplayerResyncDataPacket>
                 {
-                    MaximumBodyBytes = ChunkBytes + 96,
+                    MaximumBodyBytes = MaximumBody,
                     Snapshot = packet => packet, // Formatter makes an immutable, private packet.
                     IsEnabled = () => HasActiveAttempt
                 });
@@ -96,15 +96,11 @@ namespace APIShared.Multiplayer
             {
                 if (frozen || Providers.Count >= MaxRecords)
                 { reason = "The resync record manifest is closed or full."; return false; }
-                int declared = record.Maximum;
                 foreach (var prior in Providers)
                 {
                     if (prior.Owner == record.Owner && prior.Id == record.Id)
                     { reason = "Duplicate resync record identity."; return false; }
-                    declared += prior.Maximum;
                 }
-                if (declared > MaxTotalBytes)
-                { reason = "Combined resync record bounds exceed the shared capacity."; return false; }
                 if (Providers.Count == 0 &&
                     !SimulationAgreement.TryRegisterResyncCohort(FreezeManifest, MultiplayerResyncData.CheckIntegrity,
                         ApplyAgreement, out reason)) return false;
@@ -142,7 +138,7 @@ namespace APIShared.Multiplayer
                     checkpointProviders = Providers.Where(record => record.CaptureCheckpoint != null).ToArray();
                 }
                 frozen = true;
-                try { log?.LogInfo($"RESYNC_MANIFEST records={Providers.Count}/{MaxRecords} bytes={Providers.Sum(r => r.Maximum)}/{MaxTotalBytes}"); }
+                try { log?.LogInfo($"RESYNC_MANIFEST records={Providers.Count}/{MaxRecords} declared={Providers.Sum(r => (long)r.Maximum)} snapshotLimit={MaxTotalBytes}"); }
                 catch { /* Logging must not alter admission. */ }
                 return manifestDigest;
             }

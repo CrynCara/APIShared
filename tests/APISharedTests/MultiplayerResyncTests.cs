@@ -65,18 +65,18 @@ namespace APISharedTests
         public void OnlyTheSamePeerAndRecordAcrossTwoCompleteAdjacentReportsCanRequestRepair()
         {
             var history = new MultiplayerResyncDataRuntime.CheckpointHistory();
-            var records = new MultiplayerResyncDataRuntime.Record[128];
+            var records = new MultiplayerResyncDataRuntime.Record[MultiplayerResyncDataPacket.MaxRecords];
             for (int i = 0; i < records.Length; i++)
                 records[i] = new MultiplayerResyncDataRuntime.Record("m", i.ToString(), 1, 1, null, null, null, false)
                     { Automatic = i != 0 };
-            var equal = new byte[128 * 32];
+            var equal = new byte[records.Length * 32];
             byte[] Different(int index) { var bytes = (byte[])equal.Clone(); bytes[32 * index] = 1; return bytes; }
             void Check(MultiplayerResyncDataRuntime.CheckpointHistory.Result expected)
                 => Assert.AreEqual(expected, history.CompareLatest(2, records, out _));
             history.Capture(200, equal, out _);
-            history.Observe(200, 1, Different(127));
+            history.Observe(200, 1, Different(records.Length - 1));
             history.Observe(200, 2, Different(0));
-            history.Observe(400, 1, Different(127));
+            history.Observe(400, 1, Different(records.Length - 1));
             history.Capture(400, equal, out _);
             Check(MultiplayerResyncDataRuntime.CheckpointHistory.Result.Incomplete);
             history.Observe(400, 2, Different(0));
@@ -86,9 +86,9 @@ namespace APISharedTests
             history.Clear();
             history.Capture(800, equal, out _);
             history.Observe(800, 1, Different(1));
-            history.Observe(800, 2, Different(127));
+            history.Observe(800, 2, Different(records.Length - 1));
             history.Capture(1000, equal, out _);
-            history.Observe(1000, 1, Different(127));
+            history.Observe(1000, 1, Different(records.Length - 1));
             history.Observe(1000, 2, Different(1));
             Check(MultiplayerResyncDataRuntime.CheckpointHistory.Result.Unconfirmed);
             foreach (int tick in new[] { 1200, 1400 })
@@ -103,6 +103,9 @@ namespace APISharedTests
         [TestMethod]
         public unsafe void NativeDecisionRespectsOriginalReturnAndValidatesEachReport()
         {
+            Assert.IsTrue(MultiplayerResyncDataNativeRuntime.TriggerEnabled);
+            Assert.IsTrue(Array.Exists(MultiplayerResyncDataNativeRuntime.Spans(),
+                span => span.Rva == 0x27D54 && span.Length == 5));
             var code = MultiplayerResyncDataNativeRuntime.BuildDecisionCode(0x1000, 0x2000, 0x3000);
             Assert.AreEqual(0x2005, 0x1000 + 29 + BitConverter.ToInt32(code, 25));
             Assert.AreEqual(0x200B, 0x1000 + 34 + BitConverter.ToInt32(code, 30));

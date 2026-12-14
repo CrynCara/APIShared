@@ -54,10 +54,8 @@ namespace APIShared.Multiplayer
 
         internal static NativeSiteSpan[] Spans() => new[]
         {
-#if API_SHARED_RESYNC_QUALIFICATION
             new NativeSiteSpan(DecisionRva, 5, NativeSiteMode.Exclusive),
             new NativeSiteSpan(DecisionRva + 5, DecisionTail.Length, NativeSiteMode.Observe),
-#endif
             new NativeSiteSpan(ReceiveRva, ReceiveDisplaced, NativeSiteMode.Exclusive),
             new NativeSiteSpan(ReceiveRva + ReceiveDisplaced, ReceiveEntry.Length - ReceiveDisplaced, NativeSiteMode.Observe),
             new NativeSiteSpan(HostCallRva - HostSetup.Length, HostSetup.Length, NativeSiteMode.Observe),

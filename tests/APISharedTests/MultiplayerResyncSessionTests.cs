@@ -16,6 +16,44 @@ namespace APISharedTests
     [TestClass, DoNotParallelize]
     public sealed class MultiplayerResyncSessionTests
     {
+        [TestMethod]
+        public void ActualSnapshotIncludesFrozenRecordsButDoesNotReserveDeclaredMaxima()
+        {
+            var empty = new Record("mod", "late", 1, Packet.MaxRecordBytes, () => Array.Empty<byte>(), null, null, false);
+            var records = Enumerable.Repeat(empty, Packet.MaxRecords).ToArray();
+            var data = MultiplayerResyncDataSession.CaptureRecords(records, new byte[records.Length][], false);
+            Assert.AreEqual(0, data.Sum(row => row.Length));
+            // Share a fixture buffer to exercise the exact aggregate limit without a 128 MiB allocation.
+            var full = new byte[Packet.MaxRecordBytes];
+            for (int i = 0; i < Packet.MaxTotalBytes / full.Length; i++) data[i] = full;
+            data[data.Length - 1] = null;
+            MultiplayerResyncDataSession.CaptureRecords(records, data, false);
+            data[data.Length - 1] = null;
+            records[data.Length - 1] = new Record("mod", "over", 1, 1, () => new byte[1], null, null, false);
+            try { MultiplayerResyncDataSession.CaptureRecords(records, data, false); }
+            catch (Exception error)
+            {
+                StringAssert.Contains(error.Message, "exceeds shared capacity");
+                Assert.IsNull(data[data.Length - 1]);
+                return;
+            }
+            Assert.Fail("Frozen plus late data must fit together.");
+        }
+
+        [TestMethod]
+        public void MaximumManifestAndCheckpointFitTheRegisteredChannel()
+        {
+            foreach (var kind in new[] { Packet.Kind.Manifest, Packet.Kind.Checkpoint })
+            {
+                int stride = kind == Packet.Kind.Manifest ? Packet.ManifestEntryBytes : Packet.DigestBytes;
+                var packet = new Packet(kind, 1, 1, 1, 1, 1, kind == Packet.Kind.Manifest ? -1 : 200,
+                    0, new byte[Packet.MaxRecords * stride]);
+                var encoded = MessagePackSerializer.Serialize(packet);
+                Assert.IsTrue(encoded.Length <= Packet.MaximumBody);
+                Assert.AreEqual(packet.Body.Length, MessagePackSerializer.Deserialize<Packet>(encoded).Body.Length);
+            }
+        }
+
         private enum Broken { None, Capture, Prepare, Commit }
         private sealed class Envelope
         {
