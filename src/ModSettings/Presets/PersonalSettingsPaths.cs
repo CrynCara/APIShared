@@ -13,12 +13,17 @@ namespace APIShared.ModSettings
         /// blank keeps the Documents location. A relative value fails instead of falling back.</remarks>
         internal const string RootVariable = "SHCDE_APISHARED_SETTINGS_ROOT";
 
-        // Internal fixture seam; production always resolves the platform's Documents folder.
+        // Per-user fallback used when the launcher has no override.
         internal static Func<string, string> TestDocumentsDirectory;
         // Internal fixture seam for the per-user folder candidates, in order of preference.
         internal static Func<IEnumerable<string>> PlatformFolders = DefaultFolders;
-        // Internal fixture seam for the process environment.
-        internal static Func<string, string> ReadEnvironment = Environment.GetEnvironmentVariable;
+        // Each game process chooses one launcher root for both the lobby and the restart journal.
+#if API_SHARED_PRESET_TESTS
+        internal static Lazy<string> TestLauncherRoot;
+#else
+        private static readonly Lazy<string> LauncherRoot =
+            CaptureLauncherRoot(() => Environment.GetEnvironmentVariable(RootVariable));
+#endif
 
         internal PersonalSettingsPaths(string assemblyPath, string targetGuid)
         {
@@ -53,9 +58,20 @@ namespace APIShared.ModSettings
             OverrideRoot() ?? Path.Combine(documents(), "SHCDE", "APIShared");
 
         /// <summary>The full override path, or null when <see cref="RootVariable"/> is unset or blank.</summary>
-        internal static string OverrideRoot()
+        private static string OverrideRoot()
         {
-            string value = ReadEnvironment?.Invoke(RootVariable);
+#if API_SHARED_PRESET_TESTS
+            return TestLauncherRoot?.Value;
+#else
+            return LauncherRoot.Value;
+#endif
+        }
+
+        internal static Lazy<string> CaptureLauncherRoot(Func<string> readRoot) =>
+            new Lazy<string>(() => ResolveLauncherRoot(readRoot()));
+
+        private static string ResolveLauncherRoot(string value)
+        {
             if (string.IsNullOrWhiteSpace(value)) return null;
             value = value.Trim();
             if (!IsFullyQualified(value))

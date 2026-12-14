@@ -201,10 +201,17 @@ namespace LobbyModSettingsPresetTests
         public void SettingsRootVariableIsolatesCopiesAndLeavesDocumentsUntouched()
         {
             string documents = Path.Combine(testRoot, "Documents");
+            string documentsRoot = Path.Combine(documents, "SHCDE", "APIShared");
+            StartDocuments().Number = 74;
+            string normalFile = NewFile;
+            byte[] normalBytes = File.ReadAllBytes(normalFile);
+            string normalPreset = WritePersonal(PersonalDirectory(testRoot), "normal", 74);
+            byte[] normalPresetBytes = File.ReadAllBytes(normalPreset);
+
             string copyA = Path.Combine(testRoot, "CopyA", "_profile", "APIShared");
             string copyB = Path.Combine(testRoot, "CopyB", "_profile", "APIShared");
             string root = copyA;
-            PersonalSettingsPaths.ReadEnvironment = name => name == PersonalSettingsPaths.RootVariable ? root : null;
+            PersonalSettingsPaths.TestLauncherRoot = PersonalSettingsPaths.CaptureLauncherRoot(() => root);
 
             Assert(NewFile == Path.Combine(copyA, TargetGuid, "settings.msgpack"), "The root did not replace Documents/SHCDE/APIShared.");
             StartDocuments().Number = 11;
@@ -215,18 +222,27 @@ namespace LobbyModSettingsPresetTests
             Assert(presetPath.StartsWith(Path.Combine(copyA, TargetGuid, "Presets") + Path.DirectorySeparatorChar),
                 "Personal presets did not follow the root.");
             root = copyB;
+            Assert(NewFile == Path.Combine(copyA, TargetGuid, "settings.msgpack") &&
+                PersonalSettingsPaths.ApiSharedRoot(() => documents) == copyA,
+                "The running process switched roots after its launcher selection.");
+            PersonalSettingsPaths.TestLauncherRoot = PersonalSettingsPaths.CaptureLauncherRoot(() => copyB);
             var b = StartDocuments();
-            Assert(b.Number == 5 && b.System_TestPublishedPresets.All(p => p.Id != "copy-a"), "Copy B saw the state of copy A.");
+            Assert(b.Number == 5 && b.System_TestPublishedPresets.All(p => p.Id != "copy-a" && p.Id != "normal"),
+                "Copy B saw another profile's state.");
             b.Number = 22;
-            root = copyA;
+            PersonalSettingsPaths.TestLauncherRoot = PersonalSettingsPaths.CaptureLauncherRoot(() => copyA);
             Assert(StartDocuments().Number == 11, "Copy A lost its value after copy B wrote.");
-            root = copyB;
+            PersonalSettingsPaths.TestLauncherRoot = PersonalSettingsPaths.CaptureLauncherRoot(() => copyB);
             Assert(StartDocuments().Number == 22, "Copy B lost its value after a restart.");
-            Assert(!Directory.Exists(Path.Combine(documents, "SHCDE")), "The Documents location was touched.");
 
-            root = "  ";
-            Assert(NewFile == Path.Combine(documents, "SHCDE", "APIShared", TargetGuid, "settings.msgpack"),
-                "A blank root changed the normal Documents location.");
+            PersonalSettingsPaths.TestLauncherRoot = PersonalSettingsPaths.CaptureLauncherRoot(() => "  ");
+            Assert(NewFile == Path.Combine(documentsRoot, TargetGuid, "settings.msgpack"),
+                "A blank override changed the normal Documents location.");
+            var normal = StartDocuments();
+            Assert(normal.Number == 74 && normal.System_TestPublishedPresets.Single(p => p.Id == "normal").SourcePath == normalPreset,
+                "A normal start did not reopen its existing settings and preset.");
+            CollectionAssert.AreEqual(normalBytes, File.ReadAllBytes(normalFile));
+            CollectionAssert.AreEqual(normalPresetBytes, File.ReadAllBytes(normalPreset));
         }
 
         [TestMethod]
@@ -235,7 +251,7 @@ namespace LobbyModSettingsPresetTests
         [DataRow("C:APIShared")]
         public void RelativeSettingsRootFailsWithoutFallingBackToDocuments(string value)
         {
-            PersonalSettingsPaths.ReadEnvironment = name => name == PersonalSettingsPaths.RootVariable ? value : null;
+            PersonalSettingsPaths.TestLauncherRoot = PersonalSettingsPaths.CaptureLauncherRoot(() => value);
             bool rejected = false;
             try { StartDocuments(); }
             catch (IOException) { rejected = true; }
