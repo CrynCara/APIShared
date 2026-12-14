@@ -68,8 +68,8 @@ namespace APIShared.Economy
 
         internal static void RegisterResync()
         {
-            if (!MultiplayerResyncData.TryRegisterWithCheckpoint<RepairOption>(APISharedPlugin.PluginGuid,
-                "auto-trade-permission", 1, 3, CaptureRepair, PrepareRepair, CommitRepair, CaptureRepair, out string reason))
+            if (!MultiplayerResync.TryRegister<RepairOption>(APISharedPlugin.PluginGuid,
+                "auto-trade-permission", 1, 3, CaptureRepair, PrepareRepair, CommitRepair, out string reason, checkpoint: CaptureRepair, automatic: true))
                 throw new InvalidOperationException("AutoTrade resync data unavailable: " + reason);
         }
 

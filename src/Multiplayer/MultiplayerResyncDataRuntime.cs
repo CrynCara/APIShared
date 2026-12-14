@@ -30,6 +30,8 @@ namespace APIShared.Multiplayer
             }
             internal readonly string Owner, Id;
             internal readonly int Schema, Maximum;
+            internal bool Automatic;
+            internal int LifecycleOrder, LifecycleFlags;
             internal readonly bool CaptureAtStart, HasResetPolicy;
             internal readonly Func<byte[]> Capture;
             internal readonly Func<byte[]> CaptureCheckpoint;
@@ -140,6 +142,8 @@ namespace APIShared.Multiplayer
                     checkpointProviders = Providers.Where(record => record.CaptureCheckpoint != null).ToArray();
                 }
                 frozen = true;
+                try { log?.LogInfo($"RESYNC_MANIFEST records={Providers.Count}/{MaxRecords} bytes={Providers.Sum(r => r.Maximum)}/{MaxTotalBytes}"); }
+                catch { /* Logging must not alter admission. */ }
                 return manifestDigest;
             }
         }
@@ -147,28 +151,16 @@ namespace APIShared.Multiplayer
         internal static void WriteManifest(BinaryWriter writer, IReadOnlyList<Record> providers)
         {
             writer.Write(Protocol);
-            bool hasReset = providers.Any(provider => provider.HasResetPolicy);
-            if (hasReset)
+            writer.Write(providers.Count);
+            writer.Write(MultiplayerResyncDataNativeRuntime.TriggerEnabled);
+            foreach (var provider in providers)
             {
-                // Zero cannot begin a legacy owner name. Frame the extended cohort
-                // so its option bytes cannot be mistaken for another legacy record.
-                writer.Write((byte)0);
-                writer.Write((byte)1);
-                writer.Write(providers.Count);
-            }
-            uint earlyMask = 0, checkpointMask = 0, resetMask = 0;
-            for (int slot = 0; slot < providers.Count; slot++)
-            {
-                var provider = providers[slot];
                 writer.Write(provider.Owner); writer.Write(provider.Id);
                 writer.Write(provider.Schema); writer.Write(provider.Maximum);
-                if (provider.CaptureAtStart) earlyMask |= 1u << slot;
-                if (provider.CaptureCheckpoint != null) checkpointMask |= 1u << slot;
-                if (provider.HasResetPolicy) resetMask |= 1u << slot;
+                writer.Write(provider.CaptureAtStart); writer.Write(provider.CaptureCheckpoint != null);
+                writer.Write(provider.HasResetPolicy); writer.Write(provider.Automatic);
+                writer.Write(provider.LifecycleOrder); writer.Write(provider.LifecycleFlags);
             }
-            if (earlyMask != 0 || checkpointMask != 0 || hasReset) writer.Write(earlyMask);
-            if (checkpointMask != 0 || hasReset) writer.Write(checkpointMask);
-            if (hasReset) writer.Write(resetMask);
         }
 
         private static void ApplyAgreement(bool enabled)
@@ -190,7 +182,12 @@ namespace APIShared.Multiplayer
         {
             var owner = fault.ProviderFailure ? fault.Record.Owner : APISharedPlugin.PluginGuid;
             var feature = fault.ProviderFailure ? fault.Record.Id : "multiplayer-resync-data";
-            SimulationAgreement.ReportFault(owner, feature, fault.Code, fault.Diagnostic, fault.Exception, fault.Tick);
+            try { SimulationAgreement.ReportFault(owner, feature, fault.Code, fault.Diagnostic, fault.Exception, fault.Tick); }
+            finally
+            {
+                if (!Economy.WorkerProductionWorldSafety.IsFaulted)
+                    Economy.WorkerProductionWorldSafety.Fault(fault.Diagnostic);
+            }
         }
         internal static long? SampleFaultTick(long? expectedSession = null)
         {

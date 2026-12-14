@@ -3470,3 +3470,16 @@ As of 0.88.4 the central local startup preference can skip this installer's enti
 publication before either native site is claimed. Its immutable decision is taken
 in Awake; later UI edits only save the next startup value. This does not change
 the emitter, native boundaries or existing backend regression.
+
+### Multiplayer repair decision (qualification only)
+
+For FBCB9319, the host comparator at 0x27C50 exits at 0x27D54 after exhausting
+rows. Its natural mismatch jumps directly to 0x27D5F. The five-byte branch must
+preserve that second entry, RBX (manager), zero EDI and the original Win64
+shadow space. Replay the RBX restore before 0x27D59 on rejection. Validate
+one-based checksum/tick rows, zero-based removal exclusions, pending latch,
+host ownership and the allocator before entering the original request tail.
+Re-audit the following 200-tick report and executed 54/55/67 on updates.
+API_SHARED_RESYNC_QUALIFICATION is for isolated qualification only. Require
+two-peer tests of empty sector flags, natural priority, roster changes and
+queue pressure before default activation. See [trigger](src/Multiplayer/MultiplayerResyncTrigger.cs).

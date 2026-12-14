@@ -73,9 +73,9 @@ namespace APIShared.Economy
 
         internal static void RegisterResync()
         {
-            if (!Multiplayer.MultiplayerResyncData.TryRegisterWithCheckpoint<MarketPriceTableCoordinator>(
+            if (!Multiplayer.MultiplayerResync.TryRegister<MarketPriceTableCoordinator>(
                 APISharedPlugin.PluginGuid, SaveKey, 1, MarketPriceTableCoordinator.RepairSize((int)eGoods.Count),
-                CaptureRepair, PrepareRepair, CommitRepair, CaptureRepair, out string reason))
+                CaptureRepair, PrepareRepair, CommitRepair, out string reason, checkpoint: CaptureRepair, automatic: true))
                 throw new InvalidOperationException("Market-price resync data unavailable: " + reason);
         }
 

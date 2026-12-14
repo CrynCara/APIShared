@@ -1127,6 +1127,40 @@ world and record its local reason.
 
 ## Multiplayer repair boundaries
 
+### Registering a complete repair participant
+
+From 0.89.0 use `APIShared.Multiplayer.MultiplayerResync` on Unity after
+native initialization, before the first world or resolved lobby. Register once
+per process on every peer. Keep state in a process-owned service.
+
+```csharp
+var deadline = ResyncState.Counter();
+if (!MultiplayerResync.TryRegister(ownerGuid, "deadline", 1, deadline,
+    out var registration, out var reason))
+    throw new InvalidOperationException(reason);
+```
+
+Reset on mission changes. Check `registration.CanSimulate` in external MP
+hooks. Assign `deadline.Value` using map ticks. Use `ResyncState.Map(capacity)`
+for stable identity keys or `ResyncState.List(capacity)` for ordered values.
+Publish new immutable copies. In-place changes would leave cached bytes stale.
+
+For custom records pass maximum bytes, capture, prepare and commit followed
+by `out reason`. Optional `started` and `completed` callbacks are registered
+atomically. Use `freeze` with `captureAtStart: true` and positive order only for
+state frozen before invalidation. Use `TryRegisterRebuild` for derived caches.
+The cohort is required. Optional gameplay uses the existing simulation
+agreement and an identical record with empty state when disabled.
+
+Managed states participate in drift detection. Custom codecs may specify
+`checkpoint` and `automatic: true` for pure canonical snapshots. The same
+peer and record must differ across two complete adjacent reports.
+Production builds log confirmed drift pending live trigger qualification.
+Qualification builds require a matching manifest and two clean comparisons
+before another automatic request. Vanilla repairs remain independent.
+
+### Legacy callbacks
+
 `MultiplayerResyncEvents` requires 0.62.0. Register both critical callbacks after
 native initialization and before the first world; registrations last for the process.
 They run in order/owner/ID order on the engine-serialized native caller thread,
@@ -1169,7 +1203,7 @@ These callbacks run on the native caller thread under the engine monitor.
 Keep Unity APIs, nested engine runs, saves and loads out of the callbacks.
 Registration is retained for the process. Use your own mission lifecycle to
 scope state and your own save record for persistence. The service accepts up
-to 32 records; APIShared 0.86.0 raises the limits to 16 MiB per record and
+to 128 records in 0.89.0 (32 previously), with 16 MiB per record and
 64 MiB of declared capacity across records.
 Declare the consumer's actual bound; increasing the shared ceiling does not allocate
 that capacity eagerly or change the chunk size. Larger snapshots use the same

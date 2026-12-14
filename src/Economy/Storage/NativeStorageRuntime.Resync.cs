@@ -30,7 +30,7 @@ namespace APIShared.Economy
 
         internal void RegisterResync()
         {
-            if (!MultiplayerResyncData.TryRegister(APISharedPlugin.PluginGuid,
+            if (!MultiplayerResync.TryRegister(APISharedPlugin.PluginGuid,
                 NativeStorageProductionSave.RecordIdentifier, 1,
                 StorageRepairHeaderBytes + 2 * NativeStorageState.MaximumSnapshotBytes,
                 CaptureStorageRepair, PrepareStorageRepair, CommitStorageRepair, out string reason))

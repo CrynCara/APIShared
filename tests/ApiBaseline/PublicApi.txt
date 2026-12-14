@@ -2796,6 +2796,12 @@ APIShared.Modifiers.ValueModifierStatus | public decimal? ExternalFixedValue { g
 APIShared.Modifiers.ValueModifierStatusQuery | public abstract class APIShared.Modifiers.ValueModifierStatusQuery
 APIShared.Modifiers.ValueModifiers | public static class APIShared.Modifiers.ValueModifiers
 APIShared.Modifiers.ValueModifiers | public static bool TryGetStatus(APIShared.Modifiers.ValueModifierStatusQuery query, out APIShared.Modifiers.ValueModifierStatus status, out string reason)
+APIShared.Multiplayer.MultiplayerResync | public static class APIShared.Multiplayer.MultiplayerResync
+APIShared.Multiplayer.MultiplayerResync | public static bool TryRegister<T>(string ownerGuid, string recordId, int schemaVersion, APIShared.Multiplayer.ResyncState<T> state, out APIShared.Multiplayer.ResyncRegistration registration, out string reason)
+APIShared.Multiplayer.MultiplayerResync | public static bool TryRegister<T>(string ownerGuid, string recordId, int schemaVersion, int maximumBytes, System.Func<byte[]> capture, System.Func<System.ReadOnlyMemory<byte>, T> prepare, System.Action<T> commit, out APIShared.Multiplayer.ResyncRegistration registration, out string reason, System.Action started = null, System.Action completed = null, int order = 0, bool captureAtStart = false, System.Action freeze = null, System.Func<byte[]> checkpoint = null, bool automatic = false, System.Func<T> prepareReset = null)
+APIShared.Multiplayer.MultiplayerResync | public static bool TryRegister<T>(string ownerGuid, string recordId, int schemaVersion, int maximumBytes, System.Func<byte[]> capture, System.Func<System.ReadOnlyMemory<byte>, T> prepare, System.Action<T> commit, out string reason, System.Action started = null, System.Action completed = null, int order = 0, bool captureAtStart = false, System.Action freeze = null, System.Func<byte[]> checkpoint = null, bool automatic = false)
+APIShared.Multiplayer.MultiplayerResync | public static bool TryRegisterRebuild(string ownerGuid, string recordId, System.Action started, System.Action completed, out string reason, int order = 0)
+APIShared.Multiplayer.MultiplayerResync | public static long Revision { get; }
 APIShared.Multiplayer.MultiplayerResyncData | public static class APIShared.Multiplayer.MultiplayerResyncData
 APIShared.Multiplayer.MultiplayerResyncData | public static bool CheckIntegrity()
 APIShared.Multiplayer.MultiplayerResyncData | public static bool IsAvailable { get; }
@@ -2816,6 +2822,15 @@ APIShared.Multiplayer.MultiplayerResyncRecordOptions<TPrepared> | public bool Ca
 APIShared.Multiplayer.MultiplayerResyncRepairPolicy | public enum APIShared.Multiplayer.MultiplayerResyncRepairPolicy : int
 APIShared.Multiplayer.MultiplayerResyncRepairPolicy | HostStateRequired = 0
 APIShared.Multiplayer.MultiplayerResyncRepairPolicy | ResetOrRebuild = 1
+APIShared.Multiplayer.ResyncRegistration | public sealed class APIShared.Multiplayer.ResyncRegistration
+APIShared.Multiplayer.ResyncRegistration | public bool CanSimulate { get; }
+APIShared.Multiplayer.ResyncState | public static class APIShared.Multiplayer.ResyncState
+APIShared.Multiplayer.ResyncState | public static APIShared.Multiplayer.ResyncState<System.Collections.Generic.IReadOnlyDictionary<long, long>> Map(int capacity)
+APIShared.Multiplayer.ResyncState | public static APIShared.Multiplayer.ResyncState<System.Collections.Generic.IReadOnlyList<long>> List(int capacity)
+APIShared.Multiplayer.ResyncState | public static APIShared.Multiplayer.ResyncState<long> Counter(long initial = 0)
+APIShared.Multiplayer.ResyncState<T> | public sealed class APIShared.Multiplayer.ResyncState<T>
+APIShared.Multiplayer.ResyncState<T> | public .ctor(T initial, int maximumBytes, System.Func<T, byte[]> capture, System.Func<System.ReadOnlyMemory<byte>, T> prepare)
+APIShared.Multiplayer.ResyncState<T> | public T Value { get; set; }
 APIShared.Multiplayer.SimulationAgreement | public static class APIShared.Multiplayer.SimulationAgreement
 APIShared.Multiplayer.SimulationAgreement | public static void Register(string ownerGuid, string featureId, bool required, System.Func<bool> isReady, System.Action<bool> apply)
 APIShared.Multiplayer.SimulationAgreement | public static void ReportFault(string message)

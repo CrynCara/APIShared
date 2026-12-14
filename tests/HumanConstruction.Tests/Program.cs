@@ -25,7 +25,7 @@ internal static class Program
     private static void Main()
     {
         HumanConstructionCosts.RegisterResync();
-        Check(MultiplayerResyncData.Capture().Length == 4, "unavailable native runtime participates with an empty state");
+        Check(MultiplayerResync.Capture().Length == 4, "unavailable native runtime participates with an empty state");
         RefundPrecision(); Ledger(); Transactions(); Repair(); Console.WriteLine("Human construction: " + checks + " behavior checks passed.");
     }
     private static void RefundPrecision()
@@ -186,7 +186,7 @@ internal static class Program
         a.Ledger.Add(Id(9), 1, Amount(wood, 5));
         b.Ledger.Add(Id(9), 1, Amount(wood, 3));
         b.Ledger.Add(Id(10), 1, Amount(wood, 1));
-        byte[] host = MultiplayerResyncData.Capture();
+        byte[] host = MultiplayerResync.Capture();
         Check(b.Ledger.Contains(Id(10)), "repair capture is observational even when it omits stale receipts");
 
         a.Ledger.Clear();
@@ -194,7 +194,7 @@ internal static class Program
         a.Ledger.Add(Id(9), 1, Amount(wood, 1));
         matches = false;
         bool rejected = false;
-        try { MultiplayerResyncData.Prepare(host); } catch (InvalidDataException) { rejected = true; }
+        try { MultiplayerResync.Prepare(host); } catch (InvalidDataException) { rejected = true; }
         Check(rejected && a.Ledger.Count == 1 && b.Ledger.Count == 0, "identity mismatch leaves every registration untouched");
         matches = true;
         Check(HumanConstructionCosts.TryRegister("optional-owner", "costs", "optional-payments", out var optional, out _),
@@ -202,20 +202,20 @@ internal static class Program
         optional.SetCosts(new ConstructionCostTarget(1), Amount(wood, 1));
         optional.SetActive(true);
         rejected = false;
-        try { MultiplayerResyncData.Prepare(host); } catch (InvalidDataException) { rejected = true; }
+        try { MultiplayerResync.Prepare(host); } catch (InvalidDataException) { rejected = true; }
         Check(rejected, "local-only active costs cannot be ignored");
         optional.SetActive(false);
         optional.Ledger.Add(Id(9), 1, Amount(wood, 1));
         rejected = false;
-        try { MultiplayerResyncData.Prepare(host); } catch (InvalidDataException) { rejected = true; }
+        try { MultiplayerResync.Prepare(host); } catch (InvalidDataException) { rejected = true; }
         Check(rejected, "local-only payable receipts cannot be ignored");
         optional.Ledger.Clear();
-        var prepared = MultiplayerResyncData.Prepare(host);
+        var prepared = MultiplayerResync.Prepare(host);
         Check(HumanConstructionCosts.TryQuoteRefund(Id(9), 1, 1, true, (_, paid) => paid, out var before) && before[wood] == 1,
             "prepared receipts are still private");
         Check(HumanConstructionCosts.TryRegister("late-owner", "costs", "late-payments", out var late, out _),
             "new registrations remain available after prepare");
-        MultiplayerResyncData.Commit(prepared);
+        MultiplayerResync.Commit(prepared);
         Check(optional.Ledger.Count == 0 && late.Ledger.Count == 0 && !b.Ledger.Contains(Id(10)),
             "repair tolerates dormant registrations before prepare and before commit");
         Check(HumanConstructionCosts.TryConsumeRefund(Id(9), 1, 1, true, (_, paid) => paid, out var repaired) && repaired[wood] == 8,

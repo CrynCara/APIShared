@@ -223,15 +223,9 @@ namespace APIShared.Buildings.Variants
             if (channel != null) return true;
             try
             {
-                if (!Multiplayer.MultiplayerResyncData.TryRegister<BuildingVariantLedger>(APISharedPlugin.PluginGuid, "building-variants", 1,
-                    MaximumResyncBytes, CaptureRepair, PrepareRepair, CommitRepair, out string repairReason))
+                if (!Multiplayer.MultiplayerResync.TryRegister<BuildingVariantLedger>(APISharedPlugin.PluginGuid, "building-variants", 1,
+                    MaximumResyncBytes, CaptureRepair, PrepareRepair, CommitRepair, out string repairReason, completed: NotifyRepaired))
                     Report("marks are not part of the multiplayer repair (IsRepairCovered is false): " + repairReason, null);
-                else if (!Multiplayer.MultiplayerResyncEvents.TryRegister(APISharedPlugin.PluginGuid, "building-variants",
-                    () => { }, NotifyRepaired, out repairReason))
-                {
-                    Volatile.Write(ref repairCovered, 1);
-                    Report("multiplayer repair notification is not covered: " + repairReason, null);
-                }
                 else Volatile.Write(ref repairCovered, 1);
                 channel = ApiShared.ForMod(APISharedPlugin.PluginGuid).Network.RegisterStableAuthenticatedChore<BuildingVariantPacket>(
                     "building-variants/mark", 1, Execute, new AuthenticatedChoreChannelOptions<BuildingVariantPacket>

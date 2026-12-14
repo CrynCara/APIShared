@@ -8,11 +8,11 @@ namespace APIShared.Multiplayer
     [MessagePackFormatter(typeof(MultiplayerResyncDataPacketFormatter))]
     internal sealed class MultiplayerResyncDataPacket
     {
-        internal const int Protocol = 2, ChunkBytes = 8192, Window = 8, DigestBytes = 32;
+        internal const int Protocol = 3, ChunkBytes = 8192, Window = 8, DigestBytes = 32;
         internal const int ManifestEntryBytes = sizeof(int) + DigestBytes;
         // Full native-domain consumer snapshots can exceed one MiB. Records remain
         // individually declared, chunked, hashed and bounded; no eager max-size buffer.
-        internal const int MaxRecords = 32, MaxRecordBytes = 16 * 1024 * 1024, MaxTotalBytes = 4 * MaxRecordBytes;
+        internal const int MaxRecords = 128, MaxRecordBytes = 16 * 1024 * 1024, MaxTotalBytes = 4 * MaxRecordBytes;
         internal enum Kind { Hello, Manifest, Request, Chunk, Progress, Ready, Advance, Checkpoint }
 
         internal MultiplayerResyncDataPacket(Kind operation, ulong lobby, long round, long epoch, long repair,

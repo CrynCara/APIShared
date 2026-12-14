@@ -44,7 +44,7 @@ namespace APIShared.Multiplayer
                 catch (Exception error)
                 {
                     Fail(attempt, "packet-rejected", "receive-" + packet.Operation,
-                        $"{error.Message} index={packet.Index} offset={packet.Offset}", error, packet.Index,
+                        $"{MultiplayerResync.Describe(error)} index={packet.Index} offset={packet.Offset}", error, packet.Index,
                         FindPeerSlot(attempt, sender));
                 }
             }

@@ -111,7 +111,7 @@ namespace APIShared.Multiplayer
         private sealed class RecordFailure : Exception
         {
             internal RecordFailure(Record record, string operation, Exception error)
-                : base(error.Message, error) { Record = record; Operation = operation; }
+                : base(MultiplayerResync.Describe(error), error) { Record = record; Operation = operation; }
 
             internal readonly Record Record;
             internal readonly string Operation;
@@ -152,7 +152,7 @@ namespace APIShared.Multiplayer
                         if (EarlyRecordCount == providers.Count) SetManifest(attempt);
                     }
                 }
-                catch (Exception error) { Fail(attempt, "capture-failed", "start", "Could not capture pre-repair data: " + error.Message, error); }
+                catch (Exception error) { Fail(attempt, "capture-failed", "start", "Could not capture pre-repair data: " + MultiplayerResync.Describe(error), error); }
             }
         }
 
@@ -213,7 +213,7 @@ namespace APIShared.Multiplayer
                         if (attempt.ReadySubmitted) SetDeadline(attempt, services.Timestamp());
                     });
                 }
-                catch (Exception error) { Fail(attempt, "prepare-failed", "engine-run", "Could not prepare repaired mod data: " + error.Message, error); }
+                catch (Exception error) { Fail(attempt, "prepare-failed", "engine-run", "Could not prepare repaired mod data: " + MultiplayerResync.Describe(error), error); }
             }
         }
 
@@ -265,7 +265,7 @@ namespace APIShared.Multiplayer
                     attempt.Released = true;
                     return true;
                 }
-                catch (Exception error) { Fail(attempt, "host-completion-failed", "host-completion", "Could not prepare host resync data: " + error.Message, error); return false; }
+                catch (Exception error) { Fail(attempt, "host-completion-failed", "host-completion", "Could not prepare host resync data: " + MultiplayerResync.Describe(error), error); return false; }
             }
         }
 
@@ -317,7 +317,7 @@ namespace APIShared.Multiplayer
                     return true;
                 }
                 catch (Exception error)
-                { Fail(attempt, "commit-failed", "native-completion", "Resync data commit failed: " + error.Message, error); return false; }
+                { Fail(attempt, "commit-failed", "native-completion", "Resync data commit failed: " + MultiplayerResync.Describe(error), error); return false; }
             }
         }
 
@@ -450,7 +450,7 @@ namespace APIShared.Multiplayer
                 lock (Gate)
                     if (Live(attempt))
                         try { action(); }
-                        catch (Exception error) { Fail(attempt, "transport-work-failed", "transport-dispatch", error.Message, error); }
+                        catch (Exception error) { Fail(attempt, "transport-work-failed", "transport-dispatch", MultiplayerResync.Describe(error), error); }
             })) Fail(attempt, "dispatcher-unavailable", "transport-dispatch", "The Unity transport dispatcher is unavailable.");
         }
     }
