@@ -1498,3 +1498,13 @@ reports. Exact type/method filters do not expand to unrelated types or dependenc
 assemblies. See its guide for fresh-output, no-resolution and resource contracts;
 [metadata evidence limits](NATIVE_COMPATIBILITY.md#inspecting-managed-dependencies)
 remain separate from runtime/backend qualification.
+
+
+## Native crash protection settings
+
+APIShared 0.88.4 provides a default-enabled local startup switch for the native
+region-search FIFO overflow correction in its own Mod Options tab. It works
+without Pathfinding and can be disabled for troubleshooting; changes require a
+restart and consumers cannot override the choice. See [startup protection
+switches](NATIVE_COMPATIBILITY.md#local-startup-protection-switches) for persistence,
+mission editability, compatibility and installation semantics.

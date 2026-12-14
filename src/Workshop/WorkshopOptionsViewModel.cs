@@ -33,6 +33,9 @@ namespace APIShared.Workshop
             manager.RegisterLobbyModSettings(plugin, "APIShared", viewModel, "APISharedUI/Settings.xaml", useBuiltInPersistence: false);
             var entry = manager.RegisteredModSettings.SingleOrDefault(tab => ReferenceEquals(tab.ViewModel, viewModel));
             if (entry == null) throw new InvalidOperationException("APIShared Mod Options registration failed.");
+            ModSettings.ModSettingsSearchCatalog.RegisterSource(viewModel,
+                Path.Combine(Path.GetDirectoryName(typeof(APISharedPlugin).Assembly.Location), "Override/APISharedUI/Settings.xaml"),
+                WorkshopRuntime.SettingsLogger, "APIShared");
             entry.View.Loaded += (_, __) => {
                 viewModel.visible = true;
                 viewModel.Changed();
@@ -79,6 +82,27 @@ namespace APIShared.Workshop
         public Visibility PreviewVisibility => preview == null ? Visibility.Collapsed : Visibility.Visible;
         public bool CanChangeOffers => !busy && preview == null && selected != null;
         public bool CanSelectPackage => !busy;
+        public string NativeFixesTitle => UiText.Get("NativeFixes.Title");
+        public string NativeFixesIntroduction => UiText.Get("NativeFixes.Introduction");
+        public string NativeFixesLocalTitle => UiText.Get("NativeFixes.LocalTitle");
+        public string RegionSearchProtectionLabel => UiText.Get("NativeFixes.RegionSearch.Label");
+        public string RegionSearchProtectionHelp => UiText.Get("NativeFixes.RegionSearch.Help");
+        public string NativeFixesStatus => UiText.Get(StartupFixSettings.Current.RestartPending
+            ? "NativeFixes.RestartPending"
+            : StartupFixSettings.Current.RegionSearchProtectionAtStartup ? "NativeFixes.Active" : "NativeFixes.Disabled");
+        public bool CanChangeNativeFixes => !MissionLifecycleService.HasStartedMission;
+        [ModSettings.PresetLocal]
+        public bool EnableRegionSearchCapacityProtection
+        {
+            get => StartupFixSettings.Current.RegionSearchProtection;
+            set
+            {
+                if (!CanChangeNativeFixes || value == EnableRegionSearchCapacityProtection) return;
+                try { StartupFixSettings.Current.RegionSearchProtection = value; }
+                catch (Exception ex) { ReportError("save native fix preference", ex); }
+                Changed();
+            }
+        }
         public string PreviewText => preview == null ? string.Empty : WorkshopStartupSummary.Describe(preview, GameLocale.Current(), previewInstalledVersion) +
             "\n" + UiText.Get("Workshop.Options.PreviewFiles", "Write", preview.Files.Count, "Remove", preview.RemovedFiles.Count) +
             "\n" + string.Join("\n", preview.Package.Roots.Concat(preview.Diagnostics)) +
@@ -112,6 +136,9 @@ namespace APIShared.Workshop
         public event PropertyChangedEventHandler PropertyChanged;
         private void Changed()
         {
+            PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(EnableRegionSearchCapacityProtection)));
+            PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(CanChangeNativeFixes)));
+            PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(NativeFixesStatus)));
             PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(Selected)));
             PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(Message)));
             PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(PendingMessage)));

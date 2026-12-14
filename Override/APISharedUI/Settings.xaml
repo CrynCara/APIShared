@@ -1,7 +1,7 @@
 <ScrollViewer xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
               xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
               xmlns:apiui="clr-namespace:APIShared.ModSettings;assembly=APIShared"
-              x:Name="SettingsViewport" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+              x:Name="SettingsViewport" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Auto">
   <ScrollViewer.Resources>
     <Style x:Key="ModSettingsToolTipStyle" TargetType="{x:Type ToolTip}">
       <Setter Property="Background" Value="#FF1D1710"/>
@@ -24,6 +24,7 @@
       </Setter>
     </Style>
   </ScrollViewer.Resources>
+  <Grid Width="{Binding ViewportWidth, ElementName=SettingsViewport}">
   <StackPanel Margin="12,8,16,12">
     <TextBlock Text="{Binding WorkshopTitle}" FontSize="24" FontWeight="Bold" Foreground="#FFF2D48A" Margin="0,0,0,12"/>
     <TextBlock Text="{Binding PackageLabel}" Foreground="White" Margin="0,0,0,4"/>
@@ -76,5 +77,22 @@
         </WrapPanel>
       </StackPanel>
     </Border>
+    <Border BorderBrush="#FFF2D48A" BorderThickness="0,1,0,0" Margin="0,24,0,0" Padding="0,16,0,0"
+            apiui:ModSettingsSearch.SectionKey="apishared.native-fixes" apiui:ModSettingsSearch.SectionTitle="{Binding NativeFixesTitle}" apiui:ModSettingsSearch.IsSection="True">
+      <StackPanel>
+        <TextBlock Text="{Binding NativeFixesTitle}" FontSize="24" FontWeight="Bold" Foreground="#FFF2D48A" Margin="0,0,0,8"/>
+        <TextBlock Text="{Binding NativeFixesIntroduction}" TextWrapping="Wrap" Foreground="White" Margin="0,0,0,12" MaxWidth="760" HorizontalAlignment="Left"/>
+        <TextBlock Text="{Binding NativeFixesLocalTitle}" FontWeight="Bold" Foreground="#FFF2D48A" Margin="0,0,0,8"/>
+        <Border Background="#302E6B45" BorderBrush="#FF76AC86" BorderThickness="1" Padding="10,8">
+          <CheckBox Content="{Binding RegionSearchProtectionLabel}" IsChecked="{Binding EnableRegionSearchCapacityProtection, Mode=TwoWay}"
+                    IsEnabled="{Binding CanChangeNativeFixes}" Foreground="White" ToolTipService.ShowDuration="60000"
+                    apiui:ModSettingsSearch.Key="apishared.native-fixes.region-search">
+            <CheckBox.ToolTip><ToolTip Style="{StaticResource ModSettingsToolTipStyle}" apiui:SharedToolTipSizing.Enabled="True" Content="{Binding RegionSearchProtectionHelp}"/></CheckBox.ToolTip>
+          </CheckBox>
+        </Border>
+        <TextBlock Text="{Binding NativeFixesStatus}" TextWrapping="Wrap" Foreground="#FFF2D48A" Margin="0,8,0,0" MaxWidth="760" HorizontalAlignment="Left"/>
+      </StackPanel>
+    </Border>
   </StackPanel>
+  </Grid>
 </ScrollViewer>

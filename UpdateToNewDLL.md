@@ -3465,3 +3465,8 @@ with production stubs. It checks ordinary native results against an independent
 FIFO model, then tests all supported slot counts through 199, including
 duplicate endpoints and both result-state fields. The copied security-check
 callee is a test stub. Runtime never executes copied functions.
+
+As of 0.88.4 the central local startup preference can skip this installer's entire
+publication before either native site is claimed. Its immutable decision is taken
+in Awake; later UI edits only save the next startup value. This does not change
+the emitter, native boundaries or existing backend regression.
