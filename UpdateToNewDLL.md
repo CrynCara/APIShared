@@ -3433,3 +3433,35 @@ accepted and original native branches against the real RedBird backend.
 Publish the pair transactionally. A changed image or a conflicting patch leaves
 the feature unavailable. There is no pattern fallback because the type catalog,
 group layout and caller scope are all hash-bound.
+
+## Native region-search FIFO capacity repair
+
+Owner `RegionSearchCapacityNative`, installed at LibraryLoaded before simulation.
+Reference image SHA-256 `FBCB93195FC7EFCA9BDAC5204852EFDD76F9818F59A6711750D77C9CEF2831E2`.
+Main admission boundary `E2741`, ground admission boundary `E3066`, 14 complete
+bytes each, checked against the load image and by NativeHookPublication live.
+Return through the original restore/cookie paths `E2B74` and `E3276`.
+The frame definitions and exits require the reference hash. No pattern fallback
+is justified for these internal stack contracts.
+
+The main entry has R12=manager, R8D=source, R13D=destination and EBX=admitted
+count. Admitted IDs/visited pairs start at RBP+230. Ground has R15=manager,
+R8D=source, EDI=destination, EBX=count and pairs at original RSP+320.
+The main prologue saved all nonvolatile registers used by the repair.
+Ground R13/R14 are retained explicitly and restored before its original exit.
+
+Native admission and capturer filters run before both sites. Counts <=50
+(main) and <=100 (ground) replay the displaced instructions unchanged. These
+limits bound their native 200-int FIFO by four/two writes per admitted record.
+Larger searches use a per-call 400-int stack FIFO. Every phase visits each
+admitted record once and appends at most two values. Main phase two resets
+the FIFO and visited flags. Original order, duplicates, ladder precedence,
+counter increments, +C0 search state and canonical +98 fallback writes remain.
+There are no calls, heap allocations, shared scratch or new locks in the stub.
+Queries retain their existing synchronization and live table reads.
+
+The installed backend test executes copies of both complete native functions
+with production stubs. It checks ordinary native results against an independent
+FIFO model, then tests all supported slot counts through 199, including
+duplicate endpoints and both result-state fields. The copied security-check
+callee is a test stub. Runtime never executes copied functions.

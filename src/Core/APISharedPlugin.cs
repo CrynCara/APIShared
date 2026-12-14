@@ -19,7 +19,7 @@ namespace APIShared
         /// <summary>Display name of the API plugin.</summary>
         public const string PluginName = "APIShared";
         /// <summary>Current API plugin version.</summary>
-        public const string PluginVersion = "0.88.2";
+        public const string PluginVersion = "0.88.3";
 
         // Services retain this forwarding logger after startup cleanup (failures via RuntimeHealth; Debug only with diagnostics).
         private BepInEx.Logging.ManualLogSource RuntimeLogger => Internal.DebugLogHelper.ForExternalCode(Logger);
@@ -119,6 +119,7 @@ namespace APIShared
                 new NativeInitializationStep("quarry pile placement", () => Buildings.QuarryPilePlacement.Initialize(context, hash, RuntimeLogger)),
                 new NativeInitializationStep("path-component refresh", () => Pathfinding.PathComponentRefresh.Initialize(context, hash, RuntimeLogger)),
                 new NativeInitializationStep("tile-refresh observations", () => Pathfinding.TileRefreshNative.Initialize(context, hash, RuntimeLogger)),
+                new NativeInitializationStep("region-search capacity protection", () => Pathfinding.RegionSearchCapacityNative.Initialize(context, hash, RuntimeLogger)),
                 new NativeInitializationStep("path-component result transformations", () => Pathfinding.PclReachabilityNative.Initialize(context, hash, RuntimeLogger)),
                 new NativeInitializationStep("ground portal queries", () => Pathfinding.GroundPortalNative.Initialize(context, hash)),
                 new NativeInitializationStep("dry ladder continuations", () => Pathfinding.GroundPortalMixedNative.Initialize(context, hash)),
