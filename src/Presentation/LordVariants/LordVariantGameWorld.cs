@@ -178,6 +178,9 @@ namespace APIShared.Presentation
             return tilemapSize > 0;
         }
 
+        public uint UnitGlobalId(int unitId) =>
+            UnitAccess.TryGetById(unitId, out GameUnit* unit, out _) ? unit->r_GlobalId : 0;
+
         public int UnitOwner(int unitId) =>
             UnitAccess.TryGetById(unitId, out GameUnit* unit, out _) ? unit->r_ControllableForPlayerId : -1;
 

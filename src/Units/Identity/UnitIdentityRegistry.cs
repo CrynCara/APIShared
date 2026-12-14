@@ -20,12 +20,16 @@ namespace APIShared.Units
     internal struct UnitIdentityProbe
     {
         internal bool Alive;
+        // Not dead, but not in the "alive" state either: a recruit changes from peasant to carrier through such states (the native
+        // transformation, 0x195D10), and a mark must survive those ticks.
+        internal bool Transient;
         internal uint GlobalId;
         internal int NativeType, TransformType;
         internal bool Matches(uint globalId, int carrier, int peasant, out bool pending)
         {
-            pending = Alive && GlobalId == globalId && globalId != 0 && NativeType == peasant && NativeType != carrier && TransformType == carrier;
-            return Alive && GlobalId == globalId && globalId != 0 && (NativeType == carrier || pending);
+            bool present = (Alive || Transient) && GlobalId == globalId && globalId != 0;
+            pending = present && NativeType == peasant && NativeType != carrier && TransformType == carrier;
+            return present && (NativeType == carrier || pending);
         }
     }
 
@@ -90,6 +94,8 @@ namespace APIShared.Units
             }
             return true;
         }
+        internal bool TryGetDefinition(string owner, string id, out UnitVariantDefinition definition) =>
+            definitions.TryGetValue(UnitVariantDefinition.KeyFor(owner, id), out definition);
         internal bool Register(string owner, string id, int type, out UnitVariantDefinition definition, out string reason)
         {
             definition = null;
@@ -252,6 +258,7 @@ namespace APIShared.Units
 
         internal void Clear()
         {
+            if (marks.Count > 0) { Interlocked.Increment(ref ClearsWithMarks); Interlocked.Add(ref MarksCleared, marks.Count); }
             marks.Clear(); boundWorld = null; stagedRestore = null; stagedSession = 0; encodedBytes = 8;
             ClearReservations();
             Publish();
@@ -294,14 +301,19 @@ namespace APIShared.Units
             ClearReservations();
             Publish();
         }
+        /// <summary>Counters for game tests (read by reflection): marks dropped by reconciliation, clears that dropped marks,
+        /// world changes seen by reconciliation, and the mark count at the last reconciliation.</summary>
+        internal static long ReconcileRemovals, ClearsWithMarks, MarksCleared, WorldChanges, LastMarkCount;
         internal void Reconcile()
         {
             object current = world();
-            if (current == null || !ReferenceEquals(current, boundWorld)) { if (boundWorld != null) Clear(); return; }
+            if (current == null || !ReferenceEquals(current, boundWorld)) { if (boundWorld != null) { Interlocked.Increment(ref WorldChanges); Clear(); } return; }
+            LastMarkCount = marks.Count;
             removed.Clear(); changedRows.Clear();
             foreach (var item in marks.Values)
             {
-                if (!read(item.UnitId).Matches(item.GlobalId, item.NativeType, peasant, out bool pending)) removed.Add(item.UnitId);
+                UnitIdentityProbe probe = read(item.UnitId);
+                if (!probe.Matches(item.GlobalId, item.NativeType, peasant, out bool pending)) { removed.Add(item.UnitId); Interlocked.Increment(ref ReconcileRemovals); }
                 else if (item.Pending != pending) { item.Pending = pending; changedRows.Add(item); }
             }
             if (removed.Count == 0 && changedRows.Count == 0) return;

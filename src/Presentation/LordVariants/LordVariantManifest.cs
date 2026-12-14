@@ -140,7 +140,8 @@ namespace APIShared.Presentation
                         if (root.ContainsKey(field[0])) legacy.Add("\"" + field[0] + "\" (use \"" + field[1] + "\")");
                     if (legacy.Count > 0)
                         warn("legacy gebaeude.json field(s) are not read: " + string.Join(", ", legacy.ToArray()) + ".");
-                    if (custom.Count == 0 && ai.Count == 0 && types.Count == 0 && cultures.Count == 0 && !allAi)
+                    if (custom.Count == 0 && ai.Count == 0 && types.Count == 0 && cultures.Count == 0 && !allAi &&
+                        !root.ContainsKey("unitVariant"))
                         warn("package.json selects no player; set customLords, aiLords, lordGraphicsTypes, cultures or allAi.");
                 }
                 return true;
@@ -151,6 +152,30 @@ namespace APIShared.Presentation
                 priority = 0; replaceExtenderOverrides = false;
                 error = ex.Message;
                 return false;
+            }
+        }
+
+        /// <summary>Reads the optional "unitVariant" field: a full unit key "&lt;pluginGuid&gt;:&lt;variantId&gt;" as
+        /// <see cref="APIShared.Units.UnitCatalog.KeyOf"/> writes it. True with null parts when the field is absent.</summary>
+        public static bool TryReadUnitVariant(string json, out string ownerGuid, out string variantId, out string error)
+        {
+            ownerGuid = null; variantId = null; error = null;
+            try
+            {
+                if (!(DependencyFreeJson.Parse(json, allowTrailingCommas: true) is Dictionary<string, object> root))
+                { error = "Package manifest must be a JSON object."; return false; }
+                if (!root.TryGetValue("unitVariant", out object value) || value == null) return true;
+                if (!(value is string key)) { error = "Field \"unitVariant\" must be a string."; return false; }
+                int colon = key.IndexOf(':');
+                if (colon <= 0 || colon == key.Length - 1)
+                { error = "Field \"unitVariant\" must be a full unit key \"<pluginGuid>:<variantId>\"."; return false; }
+                ownerGuid = Uri.UnescapeDataString(key.Substring(0, colon));
+                variantId = Uri.UnescapeDataString(key.Substring(colon + 1));
+                return true;
+            }
+            catch (Exception ex) when (ex is System.IO.InvalidDataException || ex is FormatException || ex is UriFormatException)
+            {
+                ownerGuid = null; variantId = null; error = ex.Message; return false;
             }
         }
 

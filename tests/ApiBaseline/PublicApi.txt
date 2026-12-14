@@ -196,6 +196,14 @@ APIShared.Audio.SoundTargetKind | VanillaEffect = 0
 APIShared.Audio.UnitVoiceBankDescriptor | public sealed class APIShared.Audio.UnitVoiceBankDescriptor
 APIShared.Audio.UnitVoiceBankDescriptor | public System.Collections.Generic.IReadOnlyList<APIShared.Audio.UnitVoiceCue> Cues { get; }
 APIShared.Audio.UnitVoiceBankDescriptor | public string Key { get; }
+APIShared.Audio.UnitVoiceBankLine | public struct APIShared.Audio.UnitVoiceBankLine
+APIShared.Audio.UnitVoiceBankLine | public .ctor(APIShared.Audio.UnitVoiceSituation situation, APIShared.Audio.UnitVoiceResourceHandle resource)
+APIShared.Audio.UnitVoiceBankLine | public APIShared.Audio.UnitVoiceResourceHandle Resource { get; }
+APIShared.Audio.UnitVoiceBankLine | public APIShared.Audio.UnitVoiceSituation Situation { get; }
+APIShared.Audio.UnitVoiceBanks | public static class APIShared.Audio.UnitVoiceBanks
+APIShared.Audio.UnitVoiceBanks | public static bool IsRegistered(string key)
+APIShared.Audio.UnitVoiceBanks | public static bool TryRegister(string ownerGuid, string bankId, System.Collections.Generic.IEnumerable<APIShared.Audio.UnitVoiceBankLine> lines, out string reason)
+APIShared.Audio.UnitVoiceBanks | public static string KeyOf(string ownerGuid, string bankId)
 APIShared.Audio.UnitVoiceCatalog | public static class APIShared.Audio.UnitVoiceCatalog
 APIShared.Audio.UnitVoiceCatalog | public static System.Collections.Generic.IReadOnlyList<APIShared.Audio.UnitVoiceBankDescriptor> VoiceBanks { get; }
 APIShared.Audio.UnitVoiceCatalog | public static System.Collections.Generic.IReadOnlyList<APIShared.Audio.UnitVoiceCue> Cues { get; }
@@ -302,14 +310,17 @@ APIShared.Audio.UnitVoiceSituation | Selection = 1
 APIShared.Audio.UnitVoiceSituation | Unknown = 0
 APIShared.Audio.UnitVoiceSource | public struct APIShared.Audio.UnitVoiceSource
 APIShared.Audio.UnitVoiceSource | public APIShared.Audio.UnitVoiceEvidence Evidence { get; }
+APIShared.Audio.UnitVoiceSource | public APIShared.Audio.UnitVoiceEvidence UnitEvidence { get; }
 APIShared.Audio.UnitVoiceSource | public APIShared.Audio.UnitVoiceSituation Situation { get; }
 APIShared.Audio.UnitVoiceSource | public int? OwnerPlayerId { get; }
 APIShared.Audio.UnitVoiceSource | public int? RequestedUnitType { get; }
 APIShared.Audio.UnitVoiceSource | public int? RequestingPlayerId { get; }
+APIShared.Audio.UnitVoiceSource | public int? UnitId { get; }
 APIShared.Audio.UnitVoiceSource | public long SessionId { get; }
 APIShared.Audio.UnitVoiceSource | public string OriginalCueKey { get; }
 APIShared.Audio.UnitVoiceSource | public string SourceKey { get; }
 APIShared.Audio.UnitVoiceSource | public string VoiceBankKey { get; }
+APIShared.Audio.UnitVoiceSource | public uint? UnitGlobalId { get; }
 APIShared.Audio.UnitVoiceSourceDescriptor | public sealed class APIShared.Audio.UnitVoiceSourceDescriptor
 APIShared.Audio.UnitVoiceSourceDescriptor | public APIShared.Audio.UnitVoiceEvidence Evidence { get; }
 APIShared.Audio.UnitVoiceSourceDescriptor | public string Description { get; }
@@ -3802,6 +3813,7 @@ APIShared.Presentation.LordMessageVideo | public static APIShared.Presentation.L
 APIShared.Presentation.LordMessageVideo | public string Path { get; }
 APIShared.Presentation.LordVariantPackage | public sealed class APIShared.Presentation.LordVariantPackage
 APIShared.Presentation.LordVariantPackage | public .ctor(string name, APIShared.Presentation.LordVariantSelector selector, System.Collections.Generic.IReadOnlyDictionary<System.ValueTuple<int, int>, UnityEngine.Sprite> sprites, System.Collections.Generic.IReadOnlyDictionary<int, UnityEngine.Texture2D> teamMasks = null, int? ownerRadius = null, int priority = 0, bool replaceExtenderOverrides = false, System.Func<int, int, int> resolveOwner = null)
+APIShared.Presentation.LordVariantPackage | public APIShared.Presentation.LordVariantPackage WithUnitVariant(string ownerGuid, string variantId)
 APIShared.Presentation.LordVariantPackage | public APIShared.Presentation.LordVariantPackage WithWallCornerOwner(System.Func<APIShared.WorldWallCorner, int> selectOwner)
 APIShared.Presentation.LordVariantPackage | public APIShared.Presentation.LordVariantSelector Selector { get; }
 APIShared.Presentation.LordVariantPackage | public System.Collections.Generic.IReadOnlyDictionary<System.ValueTuple<int, int>, UnityEngine.Sprite> Sprites { get; }
@@ -3812,6 +3824,8 @@ APIShared.Presentation.LordVariantPackage | public int OwnerRadius { get; }
 APIShared.Presentation.LordVariantPackage | public int Priority { get; }
 APIShared.Presentation.LordVariantPackage | public static APIShared.Presentation.LordVariantPackage CreateForTiles(string name, System.Func<APIShared.WorldTileInfo, bool> matches, System.Collections.Generic.IReadOnlyDictionary<System.ValueTuple<int, int>, UnityEngine.Sprite> sprites, System.Collections.Generic.IReadOnlyDictionary<int, UnityEngine.Texture2D> teamMasks = null, int priority = 0, bool replaceExtenderOverrides = false)
 APIShared.Presentation.LordVariantPackage | public string Name { get; }
+APIShared.Presentation.LordVariantPackage | public string UnitVariantId { get; }
+APIShared.Presentation.LordVariantPackage | public string UnitVariantOwner { get; }
 APIShared.Presentation.LordVariantSelector | public sealed class APIShared.Presentation.LordVariantSelector
 APIShared.Presentation.LordVariantSelector | public .ctor(System.Collections.Generic.IEnumerable<string> customLords = null, System.Collections.Generic.IEnumerable<string> aiLords = null, System.Collections.Generic.IEnumerable<int> lordGraphicsTypes = null, System.Collections.Generic.IEnumerable<APIShared.Presentation.LordCulture> cultures = null, bool allAi = false, bool includeHumans = false)
 APIShared.Presentation.LordVariantSelector | public System.Collections.Generic.IReadOnlyList<APIShared.Presentation.LordCulture> Cultures { get; }
@@ -4856,6 +4870,7 @@ APIShared.Units.TroopCommandInputEvents | public static class APIShared.Units.Tr
 APIShared.Units.TroopCommandInputEvents | public static bool TryRegister(string ownerGuid, string registrationId, System.Action<APIShared.Units.TroopCommandInput> callback, out string reason, int order = 0)
 APIShared.Units.UnitCatalog | public static class APIShared.Units.UnitCatalog
 APIShared.Units.UnitCatalog | public const char Separator = ':'
+APIShared.Units.UnitCatalog | public static APIShared.Units.UnitVariantValues GetValues(APIShared.Units.UnitCatalogEntry entry)
 APIShared.Units.UnitCatalog | public static System.Collections.Generic.IReadOnlyList<APIShared.Units.UnitCatalogEntry> Entries { get; }
 APIShared.Units.UnitCatalog | public static bool TryFind(string ownerGuid, string variantId, out APIShared.Units.UnitCatalogEntry entry)
 APIShared.Units.UnitCatalog | public static bool TryGet(int unitId, uint globalId, out APIShared.Units.UnitIdentitySnapshot identity)
@@ -4994,14 +5009,46 @@ APIShared.Units.UnitSettledNotification | public int PlayerId { get; }
 APIShared.Units.UnitSettledNotification | public int SimulationTick { get; }
 APIShared.Units.UnitSettledNotification | public int TicksObserved { get; }
 APIShared.Units.UnitSettledNotification | public int UnitId { get; }
+APIShared.Units.UnitVariantGoodsCost | public struct APIShared.Units.UnitVariantGoodsCost
+APIShared.Units.UnitVariantGoodsCost | public .ctor(SHCDESE.Interop.eGoods good, int amount)
+APIShared.Units.UnitVariantGoodsCost | public SHCDESE.Interop.eGoods Good { get; }
+APIShared.Units.UnitVariantGoodsCost | public int Amount { get; }
+APIShared.Units.UnitVariantGoodsCost | public override string ToString()
+APIShared.Units.UnitVariantRecruitCharge | public sealed class APIShared.Units.UnitVariantRecruitCharge
+APIShared.Units.UnitVariantRecruitCharge | public .ctor(string description, System.Func<int, bool> canPay, System.Func<int, int, uint, bool> pay)
+APIShared.Units.UnitVariantRecruitCharge | public System.Func<int, bool> CanPay { get; }
+APIShared.Units.UnitVariantRecruitCharge | public System.Func<int, int, uint, bool> Pay { get; }
+APIShared.Units.UnitVariantRecruitCharge | public override string ToString()
+APIShared.Units.UnitVariantRecruitCharge | public string Description { get; }
 APIShared.Units.UnitVariantRegistration | public sealed class APIShared.Units.UnitVariantRegistration
 APIShared.Units.UnitVariantRegistration | public APIShared.Units.UnitIdentityAcquisitionResult MarkAfter(APIShared.Units.UnitIdentityAcquisition acquire, out string reason)
+APIShared.Units.UnitVariantRegistration | public APIShared.Units.UnitVariantValues GetValues()
 APIShared.Units.UnitVariantRegistration | public System.Collections.Generic.IReadOnlyList<APIShared.Units.UnitIdentitySnapshot> GetMembers()
 APIShared.Units.UnitVariantRegistration | public bool TryMark(int unitId, uint globalId, out string reason)
+APIShared.Units.UnitVariantRegistration | public bool TrySetValues(APIShared.Units.UnitVariantValues values, out string reason)
 APIShared.Units.UnitVariantRegistration | public bool TryUnmark(int unitId, uint globalId, out string reason)
 APIShared.Units.UnitVariantRegistration | public int NativeType { get; }
 APIShared.Units.UnitVariantRegistration | public string OwnerGuid { get; }
 APIShared.Units.UnitVariantRegistration | public string VariantId { get; }
+APIShared.Units.UnitVariantValues | public sealed class APIShared.Units.UnitVariantValues
+APIShared.Units.UnitVariantValues | public .ctor()
+APIShared.Units.UnitVariantValues | public APIShared.Units.UnitVariantRecruitCharge RecruitCharge { get; set; }
+APIShared.Units.UnitVariantValues | public System.Collections.Generic.IReadOnlyList<APIShared.Units.UnitVariantGoodsCost> RecruitGoods { get; set; }
+APIShared.Units.UnitVariantValues | public const int MaximumAttackRange = 200
+APIShared.Units.UnitVariantValues | public const int MaximumDamage = 100000
+APIShared.Units.UnitVariantValues | public const int MaximumRecruitCost = 100000
+APIShared.Units.UnitVariantValues | public const int MaximumSpeed = 20
+APIShared.Units.UnitVariantValues | public const int PathfindingTypeCount = 89
+APIShared.Units.UnitVariantValues | public int? ArrowDamageTaken { get; set; }
+APIShared.Units.UnitVariantValues | public int? AttackRange { get; set; }
+APIShared.Units.UnitVariantValues | public int? BoltDamageTaken { get; set; }
+APIShared.Units.UnitVariantValues | public int? JavelinDamageTaken { get; set; }
+APIShared.Units.UnitVariantValues | public int? PathfindingAs { get; set; }
+APIShared.Units.UnitVariantValues | public int? RecruitGold { get; set; }
+APIShared.Units.UnitVariantValues | public int? SlingDamageTaken { get; set; }
+APIShared.Units.UnitVariantValues | public int? Speed { get; set; }
+APIShared.Units.UnitVariantValues | public string RecruitBuilding { get; set; }
+APIShared.Units.UnitVariantValues | public string VoiceBank { get; set; }
 APIShared.Wildlife.ChickenPopulationContext | public struct APIShared.Wildlife.ChickenPopulationContext
 APIShared.Wildlife.ChickenPopulationContext | public .ctor(int playerId, int vanillaTarget, int currentChickens)
 APIShared.Wildlife.ChickenPopulationContext | public int CurrentChickens { get; }

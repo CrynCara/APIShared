@@ -86,6 +86,13 @@ units were not recruited. Garrison, siege and supplemental moat recruitment,
 other unit types and missions without an active rule keep the game's behavior.
 The recruitment hook returns through the existing Fixes horse-purchasing hook
 when it starts at the adjacent continuation.
+The same hook also serves troop variants from lord files: a garrison, raid, siege
+or moat digger entry that names a variant with `UnitVariantValues.RecruitBuilding`
+is recruited without the carrier's native building (barracks, mercenary post,
+Bedouin palisade) while the AI player owns a living building of that variant.
+Two more hooks do the same for bodyguards and economy protection troops. The building becomes
+the recruitment building of that entry; this needs no `AiRaidAdmission` rule and
+is not used in real multiplayer.
 Existing AI military admission recognizes the profile while it is active.
 Several consumers can request the same audited combination. Any enabled
 contribution is sufficient locally, and all peers must have an enabled

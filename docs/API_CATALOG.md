@@ -1063,6 +1063,9 @@ multiplayer resync are shared. See
 [consumer-owned acquisition](UNIT_IDENTITIES.md#check-identity-capacity-before-a-purchase).
 `UnitCatalog` lets other mods name these troops by key and read any owner's marks
 ([naming another mod's troops](UNIT_IDENTITIES.md#naming-another-mods-troops)).
+`UnitVariantRegistration.TrySetValues` gives a variant its own values (projectile damage, speed,
+range, pathfinding, voice, AI recruitment building and price); the
+[guide to own troops and barracks](CUSTOM_TROOPS.md) puts these pieces together.
 
 ## Native gold and virtual goods
 
@@ -1166,7 +1169,9 @@ actions. `UnitVoiceCatalog`, `UnitVoiceSelection` and `UnitVoiceResources` provi
 discovery, source/player/situation filters and prepared private mod/map voices,
 including process-scoped owned-memory PCM16 preparation without a resource index.
 Rules compose request gain or suppress presentation. Emission identity and
-playback-time locale/mission evidence remain distinct; no live unit ID is invented.
+playback-time locale/mission evidence remain distinct; `UnitVoiceSource.UnitId` names
+the speaking unit only where the source proves it. `UnitVoiceBanks` and
+`UnitVariantValues.VoiceBank` give troop variants their own voices.
 See [unit-voice contracts and limits](AUDIO.md#unit-voices) and the
 [compiled example](../examples/ThirdPartyMod/UnitVoiceExample.cs).
 

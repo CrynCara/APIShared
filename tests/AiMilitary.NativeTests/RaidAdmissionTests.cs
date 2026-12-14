@@ -29,6 +29,7 @@ internal static unsafe partial class Program
         RaidVanillaResolverTests(file);
         RaidRouteFailureTests(file);
         RaidRecruitmentTests(file);
+        RaidGuardAdmissionTests(file);
     }
 
     private static void RaidRecruitmentTests(byte[] file)
@@ -79,6 +80,177 @@ internal static unsafe partial class Program
             if (scenario.Branch == 1) registers[3] = (uint)scenario.Type;
             CheckRaidRegisters(registers, scenario.Name);
         }
+        RaidVariantAdmissionTests(rva);
+    }
+
+    // Troop variant building admission: the entry just read (defence/raid/wall cursor - 1, moat_digger_type with R12D set,
+    // or the siege subrole's single field at [rsp+0x30]) continues with the variant building when its table slot names the
+    // same carrier; everything else keeps the Vanilla and tunneler paths. Every recruit that goes ahead records its source.
+    private static void RaidVariantAdmissionTests(int rva)
+    {
+        const int frame = 0x40, siege = 2;
+        const int moatDigger = AiRaidAdmissionNative.VariantMoatDiggerSlot, siegeSingle = AiRaidAdmissionNative.VariantSiegeSlot;
+        const int wall = AiRaidAdmissionNative.VariantWallSlot;
+        ulong afterSpan = M + (uint)(rva + AiRaidAdmissionNative.RecruitBytes.Length);
+        WriteCode(afterSpan, a => a.AddUnrestrictedJmp(Code(CapturingRaidEndpoint(1, frame))));
+        WriteCode(M + 0x40C4B, a => a.AddUnrestrictedJmp(Code(CapturingRaidEndpoint(2, frame))));
+        WriteCode(M + 0x40CE4, a => a.AddUnrestrictedJmp(Code(CapturingRaidEndpoint(3, frame))));
+        WriteCode(M + 0x40D69, a => a.AddUnrestrictedJmp(Code(CapturingRaidEndpoint(4, frame))));
+        foreach (var s in new[]
+        {
+            (Name: "variant defence entry", Pass: 0, Defence: 3, Raid: 0, Wall: 0, Subrole: 0, Slot: 2, Carrier: 83, Type: 83, Variant: 1234, Building: 0, Moat: 0, Player: 8, Branch: 2, Rax: 1234),
+            (Name: "variant raid entry", Pass: 1, Defence: 0, Raid: 1, Wall: 0, Subrole: 0, Slot: 8, Carrier: 83, Type: 83, Variant: 77, Building: 0, Moat: 0, Player: 8, Branch: 2, Rax: 77),
+            (Name: "variant last raid entry", Pass: 1, Defence: 0, Raid: 8, Wall: 0, Subrole: 0, Slot: 15, Carrier: 26, Type: 26, Variant: 9, Building: 0, Moat: 0, Player: 1, Branch: 2, Rax: 9),
+            (Name: "variant engineer entry", Pass: 0, Defence: 8, Raid: 0, Wall: 0, Subrole: 0, Slot: 7, Carrier: 30, Type: 30, Variant: 55, Building: 0, Moat: 0, Player: 8, Branch: 1, Rax: 55),
+            (Name: "variant carrier differs", Pass: 0, Defence: 3, Raid: 0, Wall: 0, Subrole: 0, Slot: 2, Carrier: 84, Type: 83, Variant: 1234, Building: 0, Moat: 0, Player: 8, Branch: 4, Rax: 0),
+            (Name: "variant in another entry", Pass: 0, Defence: 4, Raid: 0, Wall: 0, Subrole: 0, Slot: 2, Carrier: 83, Type: 83, Variant: 1234, Building: 0, Moat: 0, Player: 8, Branch: 4, Rax: 0),
+            (Name: "variant defence slot in raid pass", Pass: 1, Defence: 3, Raid: 3, Wall: 0, Subrole: 0, Slot: 2, Carrier: 83, Type: 83, Variant: 1234, Building: 0, Moat: 0, Player: 8, Branch: 4, Rax: 0),
+            (Name: "variant defence slot in siege pass", Pass: siege, Defence: 3, Raid: 3, Wall: 3, Subrole: 0x10, Slot: 2, Carrier: 83, Type: 83, Variant: 1234, Building: 0, Moat: 0, Player: 8, Branch: 4, Rax: 0),
+            (Name: "variant cursor zero", Pass: 0, Defence: 0, Raid: 0, Wall: 0, Subrole: 0, Slot: 2, Carrier: 83, Type: 83, Variant: 1234, Building: 0, Moat: 0, Player: 8, Branch: 4, Rax: 0),
+            (Name: "variant cursor beyond list", Pass: 0, Defence: 9, Raid: 0, Wall: 0, Subrole: 0, Slot: 7, Carrier: 83, Type: 83, Variant: 1234, Building: 0, Moat: 0, Player: 8, Branch: 4, Rax: 0),
+            (Name: "moat work reads no list slot", Pass: 0, Defence: 3, Raid: 0, Wall: 0, Subrole: 0, Slot: 2, Carrier: 83, Type: 83, Variant: 1234, Building: 0, Moat: 1, Player: 8, Branch: 4, Rax: 0),
+            (Name: "variant moat digger", Pass: 0, Defence: 3, Raid: 0, Wall: 0, Subrole: 0, Slot: moatDigger, Carrier: 83, Type: 83, Variant: 4321, Building: 0, Moat: 1, Player: 8, Branch: 2, Rax: 4321),
+            (Name: "variant moat digger in siege pass", Pass: siege, Defence: 0, Raid: 0, Wall: 0, Subrole: 0x14, Slot: moatDigger, Carrier: 26, Type: 26, Variant: 12, Building: 0, Moat: 1, Player: 3, Branch: 2, Rax: 12),
+            (Name: "moat digger slot without moat work", Pass: 0, Defence: 3, Raid: 0, Wall: 0, Subrole: 0, Slot: moatDigger, Carrier: 83, Type: 83, Variant: 4321, Building: 0, Moat: 0, Player: 8, Branch: 4, Rax: 0),
+            (Name: "variant siege moat troop", Pass: siege, Defence: 0, Raid: 0, Wall: 0, Subrole: 0xB, Slot: siegeSingle, Carrier: 78, Type: 78, Variant: 31, Building: 0, Moat: 0, Player: 8, Branch: 2, Rax: 31),
+            (Name: "variant siege storm troop", Pass: siege, Defence: 0, Raid: 0, Wall: 0, Subrole: 0x10, Slot: siegeSingle + 5, Carrier: 83, Type: 83, Variant: 32, Building: 0, Moat: 0, Player: 8, Branch: 2, Rax: 32),
+            (Name: "variant siege reserve troop", Pass: siege, Defence: 0, Raid: 0, Wall: 0, Subrole: 0x13, Slot: siegeSingle + 8, Carrier: 26, Type: 26, Variant: 33, Building: 0, Moat: 0, Player: 1, Branch: 2, Rax: 33),
+            (Name: "siege slot of another subrole", Pass: siege, Defence: 0, Raid: 0, Wall: 0, Subrole: 0x11, Slot: siegeSingle + 5, Carrier: 83, Type: 83, Variant: 32, Building: 0, Moat: 0, Player: 8, Branch: 4, Rax: 0),
+            (Name: "siege engineer subrole", Pass: siege, Defence: 0, Raid: 0, Wall: 0, Subrole: 0xA, Slot: siegeSingle, Carrier: 30, Type: 30, Variant: 32, Building: 0, Moat: 0, Player: 8, Branch: 4, Rax: 0),
+            (Name: "siege subrole beyond the wall", Pass: siege, Defence: 0, Raid: 0, Wall: 1, Subrole: 0x15, Slot: wall, Carrier: 83, Type: 83, Variant: 32, Building: 0, Moat: 0, Player: 8, Branch: 4, Rax: 0),
+            (Name: "variant wall entry", Pass: siege, Defence: 0, Raid: 0, Wall: 3, Subrole: 0x14, Slot: wall + 2, Carrier: 83, Type: 83, Variant: 34, Building: 0, Moat: 0, Player: 8, Branch: 2, Rax: 34),
+            (Name: "variant last wall entry", Pass: siege, Defence: 0, Raid: 0, Wall: 24, Subrole: 0x14, Slot: wall + 23, Carrier: 30, Type: 30, Variant: 35, Building: 0, Moat: 0, Player: 8, Branch: 1, Rax: 35),
+            (Name: "wall cursor zero", Pass: siege, Defence: 0, Raid: 0, Wall: 0, Subrole: 0x14, Slot: wall, Carrier: 83, Type: 83, Variant: 34, Building: 0, Moat: 0, Player: 8, Branch: 4, Rax: 0),
+            (Name: "wall cursor beyond list", Pass: siege, Defence: 0, Raid: 0, Wall: 25, Subrole: 0x14, Slot: wall + 23, Carrier: 83, Type: 83, Variant: 34, Building: 0, Moat: 0, Player: 8, Branch: 4, Rax: 0),
+            (Name: "wall slot in the raid pass", Pass: 1, Defence: 0, Raid: 3, Wall: 3, Subrole: 0x14, Slot: wall + 2, Carrier: 83, Type: 83, Variant: 34, Building: 0, Moat: 0, Player: 8, Branch: 4, Rax: 0),
+            (Name: "variant of another player", Pass: 0, Defence: 3, Raid: 0, Wall: 0, Subrole: 0, Slot: 2, Carrier: 83, Type: 83, Variant: 1234, Building: 0, Moat: 0, Player: -7, Branch: 4, Rax: 0),
+            (Name: "variant slot without building", Pass: 0, Defence: 3, Raid: 0, Wall: 0, Subrole: 0, Slot: 2, Carrier: 83, Type: 83, Variant: 0, Building: 0, Moat: 0, Player: 8, Branch: 4, Rax: 0),
+            (Name: "variant with invalid player", Pass: 0, Defence: 3, Raid: 0, Wall: 0, Subrole: 0, Slot: 2, Carrier: 83, Type: 83, Variant: 1234, Building: 0, Moat: 0, Player: 0, Branch: 4, Rax: 0),
+            (Name: "native building first", Pass: 0, Defence: 3, Raid: 0, Wall: 0, Subrole: 0, Slot: 2, Carrier: 83, Type: 83, Variant: 1234, Building: 7, Moat: 0, Player: 8, Branch: 2, Rax: 7),
+            (Name: "native building in the siege pass", Pass: siege, Defence: 0, Raid: 0, Wall: 0, Subrole: 0xD, Slot: 2, Carrier: 83, Type: 83, Variant: 1234, Building: 9, Moat: 0, Player: 2, Branch: 2, Rax: 9),
+            (Name: "native engineer building with moat work", Pass: 0, Defence: 0, Raid: 0, Wall: 0, Subrole: 0, Slot: 2, Carrier: 83, Type: 30, Variant: 1234, Building: 6, Moat: 1, Player: 5, Branch: 1, Rax: 6),
+        })
+        {
+            // A negative player fills the row of -Player while the code runs for player -Player - 1.
+            int row = s.Player < 0 ? -s.Player : s.Player == 0 ? 8 : s.Player;
+            int runs = s.Player < 0 ? -s.Player - 1 : s.Player;
+            int offset = Math.Max(runs, 1) * RaidFixturePlayerStride;
+            for (int i = 0; i < AiRaidAdmissionNative.StateBytes - AiRaidAdmissionNative.VariantTableOffset; i += 4)
+                Marshal.WriteInt32(state, AiRaidAdmissionNative.VariantTableOffset + i, 0);
+            int slot = AiRaidAdmissionNative.VariantTableOffset + (row - 1) * AiRaidAdmissionNative.VariantRowBytes + s.Slot * AiRaidAdmissionNative.VariantSlotBytes;
+            Marshal.WriteInt32(state, slot, s.Carrier);
+            Marshal.WriteInt32(state, slot + 4, s.Variant);
+            Marshal.WriteInt32(state, 0);
+            Marshal.WriteInt32(image, 0x379DEC8 + offset, s.Pass);
+            Marshal.WriteInt32(image, 0x379DED0 + offset, s.Defence);
+            Marshal.WriteInt32(image, 0x379DED4 + offset, s.Raid);
+            Marshal.WriteInt32(image, 0x379DED8 + offset, s.Wall);
+            ulong[] registers = RaidRegisters();
+            registers[0] = (uint)s.Building;
+            registers[4] = (uint)offset;
+            registers[5] = (uint)s.Type;
+            registers[12] = (uint)s.Moat;
+            registers[14] = (uint)runs;
+            Check(ExecuteRaidFixture(RaidWrapper(M + (uint)rva, registers, frame, (uint)s.Subrole)) == s.Branch, "raid recruitment continuation " + s.Name);
+            registers[0] = (uint)s.Rax;
+            if (s.Branch == 1) registers[3] = (uint)s.Type;
+            CheckRaidRegisters(registers, s.Name);
+            // The recruit that goes ahead (branches 1 and 2) leaves its source for the recruit hook; no other path does.
+            for (int player = 1; player <= 8; player++)
+            {
+                int context = AiRaidAdmissionNative.ContextOffset + (player - 1) * AiRaidAdmissionNative.ContextBytes;
+                bool recruits = s.Branch <= 2 && player == runs;
+                Check(Marshal.ReadInt32(state, context) == (recruits ? AiRaidAdmissionNative.ContextRecruitment : 0), "recorded kind " + s.Name + " player " + player);
+                if (!recruits) continue;
+                Check(Marshal.ReadInt32(state, context + 4) == s.Type, "recorded type " + s.Name);
+                Check(Marshal.ReadInt32(state, context + 8) == s.Moat, "recorded moat flag " + s.Name);
+                Check(Marshal.ReadInt32(state, context + 12) == s.Subrole, "recorded siege subrole " + s.Name);
+            }
+        }
+        for (int i = 0; i < AiRaidAdmissionNative.StateBytes - AiRaidAdmissionNative.VariantTableOffset; i += 4)
+            Marshal.WriteInt32(state, AiRaidAdmissionNative.VariantTableOffset + i, 0);
+    }
+
+    // Bodyguards (0x40230) and economy protection (0x40430): the relocated building read, the variant admission from the
+    // player's single-field slot when the read is 0, and the source record for the recruit hook.
+    private static void RaidGuardAdmissionTests(byte[] file)
+    {
+        foreach (var site in new[]
+        {
+            (Name: "bodyguard", Rva: AiRaidAdmissionNative.BodyguardBuildingRva, Kind: AiRaidAdmissionNative.ContextBodyguard,
+                Slot: AiRaidAdmissionNative.VariantBodyguardSlot, Other: AiRaidAdmissionNative.VariantEconomyProtectionSlot),
+            (Name: "economy protection", Rva: AiRaidAdmissionNative.EconomyProtectionBuildingRva, Kind: AiRaidAdmissionNative.ContextEconomyProtection,
+                Slot: AiRaidAdmissionNative.VariantEconomyProtectionSlot, Other: AiRaidAdmissionNative.VariantBodyguardSlot),
+        })
+        {
+            byte[] original = AiRaidAdmissionNative.GuardBuildingBytes;
+            Check(ReadRva(file, site.Rva, original.Length).SequenceEqual(original), "canonical " + site.Name + " building read");
+            Marshal.Copy(original, 0, image + site.Rva, original.Length);
+            ulong done = Code(CapturingRaidEndpoint(1));
+            WriteCode(M + (uint)(site.Rva + original.Length), a => a.AddUnrestrictedJmp(done));
+            using var hook = new X64InlineHook(M + (uint)site.Rva, original.Length);
+            Check(hook.DisplacedByteCount == original.Length, site.Name + " actual RedBird span");
+            if (site.Kind == AiRaidAdmissionNative.ContextBodyguard)
+                hook.Generate((assembler, displaced, back) => AiRaidAdmissionNative.GenerateBodyguardBuilding(assembler, displaced, back, M, S));
+            else hook.Generate((assembler, displaced, back) => AiRaidAdmissionNative.GenerateEconomyProtectionBuilding(assembler, displaced, back, M, S));
+            hook.Enable();
+            Check(hook.IsInstalled, site.Name + " actual RedBird installation");
+            foreach (var s in new[]
+            {
+                (Name: "barracks", Type: 22, Barracks: 5, Post: 0, Palisade: 0, Slot: -1, Carrier: 0, Variant: 0, Player: 8, Rax: 5),
+                (Name: "mercenary post", Type: 70, Barracks: 5, Post: 6, Palisade: 0, Slot: -1, Carrier: 0, Variant: 0, Player: 1, Rax: 6),
+                (Name: "palisade", Type: 83, Barracks: 5, Post: 6, Palisade: 7, Slot: -1, Carrier: 0, Variant: 0, Player: 4, Rax: 7),
+                (Name: "last mercenary type", Type: 77, Barracks: 0, Post: 6, Palisade: 0, Slot: -1, Carrier: 0, Variant: 0, Player: 4, Rax: 6),
+                (Name: "native building first", Type: 83, Barracks: 0, Post: 0, Palisade: 7, Slot: site.Slot, Carrier: 83, Variant: 99, Player: 4, Rax: 7),
+                (Name: "variant without palisade", Type: 83, Barracks: 5, Post: 6, Palisade: 0, Slot: site.Slot, Carrier: 83, Variant: 1234, Player: 8, Rax: 1234),
+                (Name: "variant without barracks", Type: 22, Barracks: 0, Post: 6, Palisade: 7, Slot: site.Slot, Carrier: 22, Variant: 55, Player: 2, Rax: 55),
+                (Name: "variant carrier differs", Type: 83, Barracks: 0, Post: 0, Palisade: 0, Slot: site.Slot, Carrier: 84, Variant: 1234, Player: 8, Rax: 0),
+                (Name: "variant slot without building", Type: 83, Barracks: 0, Post: 0, Palisade: 0, Slot: site.Slot, Carrier: 83, Variant: 0, Player: 8, Rax: 0),
+                (Name: "slot of the other guard", Type: 83, Barracks: 0, Post: 0, Palisade: 0, Slot: site.Other, Carrier: 83, Variant: 1234, Player: 8, Rax: 0),
+                (Name: "slot of another player", Type: 83, Barracks: 0, Post: 0, Palisade: 0, Slot: -site.Slot, Carrier: 83, Variant: 1234, Player: 8, Rax: 0),
+                (Name: "invalid player", Type: 83, Barracks: 0, Post: 0, Palisade: 0, Slot: site.Slot, Carrier: 83, Variant: 1234, Player: 0, Rax: 0),
+                (Name: "nothing", Type: 26, Barracks: 0, Post: 0, Palisade: 0, Slot: -1, Carrier: 0, Variant: 0, Player: 3, Rax: 0),
+            })
+            {
+                for (int i = 0; i < AiRaidAdmissionNative.StateBytes - AiRaidAdmissionNative.VariantTableOffset; i += 4)
+                    Marshal.WriteInt32(state, AiRaidAdmissionNative.VariantTableOffset + i, 0);
+                // A negative slot fills that slot in the row of player 7 while player 8 recruits; player 0 fills player 8's row.
+                int row = s.Slot < 0 ? 7 : s.Player == 0 ? 8 : s.Player;
+                if (s.Slot != -1)
+                {
+                    int slot = AiRaidAdmissionNative.VariantTableOffset + (row - 1) * AiRaidAdmissionNative.VariantRowBytes +
+                        Math.Abs(s.Slot) * AiRaidAdmissionNative.VariantSlotBytes;
+                    Marshal.WriteInt32(state, slot, s.Carrier);
+                    Marshal.WriteInt32(state, slot + 4, s.Variant);
+                }
+                int block = 0x379ADD0 + s.Player * RaidFixturePlayerStride;
+                Marshal.WriteInt32(image, block + 0x15C, s.Barracks);
+                Marshal.WriteInt32(image, block + 0x24C, s.Post);
+                Marshal.WriteInt32(image, block + 0x29C, s.Palisade);
+                ulong[] registers = RaidRegisters();
+                registers[0] = 0x55555555;
+                registers[1] = (uint)s.Type;
+                registers[6] = (uint)s.Player;
+                registers[9] = (uint)(s.Player * RaidFixturePlayerStride);
+                registers[13] = M + 0x366C210;
+                Check(ExecuteRaidFixture(RaidWrapper(M + (uint)site.Rva, registers)) == 1, site.Name + " continuation " + s.Name);
+                registers[0] = (uint)s.Rax;
+                CheckRaidRegisters(registers, site.Name + " " + s.Name);
+                for (int player = 1; player <= 8; player++)
+                {
+                    int context = AiRaidAdmissionNative.ContextOffset + (player - 1) * AiRaidAdmissionNative.ContextBytes;
+                    bool recruits = s.Rax != 0 && player == s.Player;
+                    Check(Marshal.ReadInt32(state, context) == (recruits ? site.Kind : 0), site.Name + " recorded kind " + s.Name + " player " + player);
+                    if (recruits) Check(Marshal.ReadInt32(state, context + 4) == s.Type && Marshal.ReadInt32(state, context + 8) == 0 &&
+                        Marshal.ReadInt32(state, context + 12) == 0, site.Name + " recorded source " + s.Name);
+                }
+                Marshal.WriteInt32(image, block + 0x15C, 0);
+                Marshal.WriteInt32(image, block + 0x24C, 0);
+                Marshal.WriteInt32(image, block + 0x29C, 0);
+            }
+        }
+        for (int i = 0; i < AiRaidAdmissionNative.StateBytes - AiRaidAdmissionNative.VariantTableOffset; i += 4)
+            Marshal.WriteInt32(state, AiRaidAdmissionNative.VariantTableOffset + i, 0);
     }
 
     private static void RaidClassificationTests(byte[] file)
@@ -256,7 +428,8 @@ internal static unsafe partial class Program
 
     private static ulong[] RaidRegisters() => Enumerable.Range(0, Regs.Length).Select(index => 0x94812000UL + (uint)index).ToArray();
 
-    private static Action<Assembler> CapturingRaidEndpoint(int branch) => assembler =>
+    // frame: bytes the wrapper reserved below the saved registers (the caller's locals, e.g. 0x40740's [rsp+0x30]).
+    private static Action<Assembler> CapturingRaidEndpoint(int branch, int frame = 0) => assembler =>
     {
         assembler.pushfq();
         assembler.push(rax);
@@ -269,17 +442,23 @@ internal static unsafe partial class Program
         assembler.mov(__qword_ptr[rax + 56], rdx);
         assembler.mov(rdx, __qword_ptr[rsp + 8]);
         assembler.mov(__qword_ptr[rax + 128], rdx);
-        assembler.add(rsp, 16);
+        assembler.add(rsp, 16 + frame);
         assembler.pop(r15); assembler.pop(r14); assembler.pop(r13); assembler.pop(r12);
         assembler.pop(rdi); assembler.pop(rsi); assembler.pop(rbp); assembler.pop(rbx);
         assembler.mov(eax, branch);
         assembler.ret();
     };
 
-    private static ulong RaidWrapper(ulong entry, ulong[] registers) => Code(assembler =>
+    private static ulong RaidWrapper(ulong entry, ulong[] registers, int frame = 0, ulong local30 = 0) => Code(assembler =>
     {
         assembler.push(rbx); assembler.push(rbp); assembler.push(rsi); assembler.push(rdi);
         assembler.push(r12); assembler.push(r13); assembler.push(r14); assembler.push(r15);
+        if (frame > 0)
+        {
+            assembler.sub(rsp, frame);
+            assembler.mov(rax, local30);
+            assembler.mov(__qword_ptr[rsp + 0x30], rax);
+        }
         assembler.mov(rax, C);
         assembler.mov(__qword_ptr[rax + 248], rsp);
         assembler.mov(rax, RaidFixtureFlags);

@@ -44,6 +44,12 @@ namespace APIShared.Units
         /// <remarks>Allocation-free lookup without the engine lock. The list contains only this registered variant, including pending
         /// recruits. It grants no native liveness, thread or gameplay authority; revalidate exact live identity before simulation work.</remarks>
         public IReadOnlyList<UnitIdentitySnapshot> GetMembers() => runtime.Members(Definition);
+        /// <summary>Sets this variant's own values (its type row); null properties keep the carrier's values.</summary>
+        /// <remarks>The values are copied. Set them during startup, identically on every peer. A later call replaces the row.</remarks>
+        /// <exception cref="ArgumentNullException"><paramref name="values"/> is null.</exception>
+        public bool TrySetValues(UnitVariantValues values, out string reason) => UnitVariantValuesRuntime.Set(Definition, values, out reason);
+        /// <summary>A copy of this variant's values, or null when none were set.</summary>
+        public UnitVariantValues GetValues() => UnitVariantValuesRuntime.Get(Definition.Owner, Definition.Id);
     }
 
     /// <summary>Owner-bound registration and lock-free presentation reads for shared troop variant identities.</summary>

@@ -3245,15 +3245,20 @@ without a custom subtitle, and original pass-through when a hook is invalid.
 
 The raid feature is tied to CrusaderDE.dll SHA-256
 `FBCB93195FC7EFCA9BDAC5204852EFDD76F9818F59A6711750D77C9CEF2831E2`.
-The three spans publish together. An unsupported image or foreign patch leaves the
+The five spans publish together. An unsupported image or foreign patch leaves the
 feature unavailable. There is no pattern fallback for the coupled code and layouts.
 
 | Span (half open) | Native contract |
 | --- | --- |
 | `[0x2B813, 0x2B821)` | Instruction lengths 3/6/5. After the type scan, EAX=28 is the miss; R9D is the current type and R10 points to the pending signed word. For a registered tunneler use EBX=184 and resume at 0x2B821. The stock last class uses EBX=185. An unresolved miss resumes at 0x2B8C0. |
 | `[0x199D2A, 0x199D3D)` | Instruction lengths 5/7/7 after the structural-exit predicate. RBX is the native unit row. Skip the two 0x6E setup writes only for a registered raid tunneler whose nonzero group identity matches its owner’s slot 184 and the live group record. Resume at the original epilogue. |
-| `[0x40BF3, 0x40C02)` | Instruction lengths 2/6/3/2/2 in the AI recruitment pass 0x40740. EAX is the recruitment building of the type in EDI (0 = none), RSI the player's byte offset; every type branch enters at 0x40BF3 and no branch targets the interior. The stub relocates both branches: found continues with the `edi == 0x1E` test (0x40C4B or 0x40C02); missing ends the pass at 0x40D69 except for a registered tunneler while the pass selector at player +0x379DEC8 is 1 (raid) and R12D is zero (ordinary raid-list selection, no supplemental moat worker), which continues at the next-entry step 0x40CE4. That step reloads RDX and clears EBX. A Fixes jump may begin at the validated 0x40C02 continuation and remains on the original hiring path. |
+| `[0x40BF3, 0x40C02)` | Instruction lengths 2/6/3/2/2 in the AI recruitment pass 0x40740. EAX is the recruitment building of the type in EDI (0 = none), RSI the player's byte offset; every type branch enters at 0x40BF3 and no branch targets the interior. The stub relocates both branches: found continues with the `edi == 0x1E` test (0x40C4B or 0x40C02); missing ends the pass at 0x40D69 except for a registered tunneler while the pass selector at player +0x379DEC8 is 1 (raid) and R12D is zero (ordinary raid-list selection, no supplemental moat worker), which continues at the next-entry step 0x40CE4. That step reloads RDX and clears EBX. A Fixes jump may begin at the validated 0x40C02 continuation and remains on the original hiring path. Troop variants: with EAX 0 the stub looks up the player's (R14D) row of the variant table by source: R12D set = moat work (slot 16, moat_digger_type read at 0x40A61); pass 0/1 = defence/raid cursor PB+0x3100/0x3104 minus 1; pass 2 = siege subrole saved at [rsp+0x30] by 0x40B3A (0xB..0x13 single fields from slot 17, 0x14 the wall list with cursor PB+0x3108 minus 1 from slot 26, as 0x2D120 reads them). On the found path it records { kind 1, EDI, R12D, [rsp+0x30] } per player for the recruit hook. |
+| `[0x402E5, 0x4030B)` | Bodyguard recruitment 0x40230: the type's building read (lengths 3/2/8/2/3/2/8/2/8; all branches internal, 0x402E3 joins at the end). EBX type (bodyguard_type, lord +0x15C via [rdi-0x488]), R9 the player's byte offset, R13 = image + 0x366C210, EBP the player. The stub repeats the read; with EAX 0 it admits slot 50 of the variant table when its carrier equals EBX, and records { kind 2, EBX } when EAX ends nonzero. Continuation 0x4030B (`test eax,eax; je 0x4040B`); a Fixes hook starts at 0x40313. |
+| `[0x404F4, 0x4051A)` | Economy protection recruitment 0x40430 (economy_protection_type, lord +0x154 via [rdi-0x490]): identical bytes and registers; slot 51, kind 3. Continuation 0x4051A (`test eax,eax; je 0x405FB`); a Fixes hook starts at 0x40522. |
 
+For the variant spans also recheck the siege subrole table 0x2CEDA0, the field reads of
+0x2D120 and the wall cursor, the role writes of 0x294B0, 0x29360 (5), 0x403D8 (7) and
+0x405C8 (6), and the bodyguard/economy protection callers 0x2AEB2/0x2AEBC.
 Recheck the typed recruitment caller (0x292F0), both classifier operands, table
 length, slot ID/global ranges and stride, group allocator and membership path.
 Confirm the normal command-9 type dispatch and building damage (0x11E960,

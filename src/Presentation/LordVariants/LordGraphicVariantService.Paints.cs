@@ -72,8 +72,10 @@ namespace APIShared.Presentation
                 }
                 if (!activePackages || paint.IsClaimed || !units.TryGet(renderer, out int unitId)) return;
                 if (!TryGetFrame(world.GetSprite(renderer), PaintSite.BodySprite, paint.File, paint.Image, out long key, out bool extenderOverride)) return;
-                Sprite variant = Pick(world.UnitOwner(unitId), key, true, extenderOverride, out LordVariantEntry chosen,
-                    warnIfUnmasked: true);
+                LordVariantEntry chosen = null;
+                Sprite variant = unitVariantPackages ? PickUnitVariant(unitId, key, extenderOverride, out chosen) : null;
+                if (ReferenceEquals(variant, null))
+                    variant = Pick(world.UnitOwner(unitId), key, true, extenderOverride, out chosen, warnIfUnmasked: true);
                 if (ReferenceEquals(variant, null)) return;
                 Material[] materials = MaterialsFor(chosen, paint.File);
                 if (materials == null) return;

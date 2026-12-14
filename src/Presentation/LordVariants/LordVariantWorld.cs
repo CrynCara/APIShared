@@ -31,6 +31,7 @@ namespace APIShared.Presentation
         bool TryGetTilemapView(out int tilemapSize, out int quarterTurns);
         /// <summary>Controlling player of a unit, or a value &lt;= 0.</summary>
         int UnitOwner(int unitId);
+        uint UnitGlobalId(int unitId);
         bool RefreshSpriteIndex();
         bool TryIdentifyPaintSprite(Sprite sprite, PaintSite site, int file, int image,
             out int realSlot, out bool extenderOverride);

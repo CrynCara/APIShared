@@ -97,10 +97,16 @@ namespace APIShared.Audio
     public readonly struct UnitVoiceSource
     {
         internal UnitVoiceSource(int? requestingPlayerId, int? ownerPlayerId, int? requestedUnitType,
-            string voiceBankKey, string originalCueKey, UnitVoiceSituation situation, UnitVoiceEvidence evidence, long sessionId, string sourceKey = null)
+            string voiceBankKey, string originalCueKey, UnitVoiceSituation situation, UnitVoiceEvidence evidence, long sessionId, string sourceKey = null,
+            int? unitId = null, uint? unitGlobalId = null, UnitVoiceEvidence unitEvidence = UnitVoiceEvidence.Unknown,
+            string variantOwner = null, string variantId = null)
         {
             RequestingPlayerId = requestingPlayerId; OwnerPlayerId = ownerPlayerId; RequestedUnitType = requestedUnitType;
             VoiceBankKey = voiceBankKey; OriginalCueKey = originalCueKey; Situation = situation; Evidence = evidence; SessionId = sessionId; SourceKey = sourceKey;
+            bool known = unitId.HasValue && unitId.Value > 0 && unitGlobalId.HasValue;
+            UnitId = known ? unitId : null; UnitGlobalId = known ? unitGlobalId : null;
+            UnitEvidence = known ? unitEvidence : UnitVoiceEvidence.Unknown;
+            VariantOwner = known ? variantOwner : null; VariantId = known && variantOwner != null ? variantId : null;
         }
         /// <summary>One-based requesting/view player at emission, only where the source proves it; otherwise null.</summary>
         public int? RequestingPlayerId { get; }
@@ -120,6 +126,24 @@ namespace APIShared.Audio
         public long SessionId { get; }
         /// <summary>Stable native source key, independent of the chosen file; null without source attribution.</summary>
         public string SourceKey { get; }
+        /// <summary>One-based unit game ID of the unit this voice speaks for, read on the simulation thread at emission; null
+        /// when the source does not prove one. Troop dispatcher voices: the local player's selected, living units of
+        /// <see cref="RequestedUnitType"/> (the predicate of the game's own voice-type choice), grouped by troop variant; the
+        /// lowest ID of the group holding a strict majority, else null. The spearman's ladder push: the native current unit,
+        /// checked for type, owner and life. Civilian comments: the selected civilian. Engineer actions inherit an enclosing
+        /// dispatcher's unit. Recruitment acknowledgements stay null.</summary>
+        /// <remarks>Presentation data only: never feed it back into the simulation. The unit may have died or its slot may
+        /// have been reused before Unity playback; compare <see cref="UnitGlobalId"/> before a live lookup, for example
+        /// <c>UnitCatalog.TryGet(UnitId, UnitGlobalId)</c> for the unit's troop variant.</remarks>
+        public int? UnitId { get; }
+        /// <summary><c>GameUnit.r_GlobalId</c> of <see cref="UnitId"/> at emission; null exactly when UnitId is null.</summary>
+        public uint? UnitGlobalId { get; }
+        /// <summary>Evidence for <see cref="UnitId"/>: NativeAudited for the selection and civilian rules, Inferred for the
+        /// current-unit global; Unknown when UnitId is null.</summary>
+        public UnitVoiceEvidence UnitEvidence { get; }
+        // Troop variant of UnitId at emission (UnitCatalog presentation read), used by variant voice banks.
+        internal string VariantOwner { get; }
+        internal string VariantId { get; }
     }
 
     /// <summary>Immutable original Unity playback request. Source fields describe emission, while live queries in callbacks describe playback time.</summary>

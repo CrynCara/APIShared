@@ -1099,6 +1099,7 @@ namespace APISharedTests
 
             public bool TryGetTilemapView(out int tilemapSize, out int quarterTurns) { tilemapSize = TilemapSize; quarterTurns = QuarterTurns; return true; }
             public int UnitOwner(int unitId) => UnitOwners.TryGetValue(unitId, out int owner) ? owner : -1;
+            public uint UnitGlobalId(int unitId) => 0;
             private object indexedSource;
             public bool RefreshSpriteIndex()
             {

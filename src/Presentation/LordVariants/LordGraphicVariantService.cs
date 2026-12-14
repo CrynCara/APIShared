@@ -64,6 +64,8 @@ namespace APIShared.Presentation
         private IUiFrameWorkRegistration refreshWork;
         private bool spriteIndexReady;
         private bool activePackages;
+        // True while an active package is bound to a troop variant (checked per unit paint before the identity lookup).
+        private bool unitVariantPackages;
 
         // Registration state, under the registration lock.
         private readonly object registration = new object();
@@ -251,11 +253,12 @@ namespace APIShared.Presentation
         // Under the registration lock.
         private void RefreshActivation()
         {
-            activePackages = false;
+            activePackages = false; unitVariantPackages = false;
             foreach (LordVariantEntry entry in packages)
             {
                 if (!entry.Active) continue;
                 activePackages = true;
+                if (entry.Package.IsUnitVariant) unitVariantPackages = true;
             }
         }
 
@@ -528,9 +531,11 @@ namespace APIShared.Presentation
         }
 
         private bool TryVariant(LordVariantEntry entry, long key, bool requireMask, bool extenderOverride, out Sprite sprite,
-            bool warnIfUnmasked = false)
+            bool warnIfUnmasked = false, bool unitVariantPass = false)
         {
             sprite = null;
+            // Variant packages draw only the units of their troop variant; lord, tile and layer selection skip them.
+            if (entry.Package.IsUnitVariant != unitVariantPass) return false;
             if (extenderOverride && !entry.Package.ReplaceExtenderOverrides) return false;
             if (!entry.Sprites.TryGetValue(key, out sprite)) return false;
             if (!requireMask || entry.Package.TeamMasks.ContainsKey(FileOf(key))) return true;
@@ -538,6 +543,26 @@ namespace APIShared.Presentation
                 WarnOnce("unit-mask:" + entry.Label + ":" + FileOf(key),
                     "[" + entry.Label + "] unit sprites of file " + FileOf(key) + " skipped: no team-colour mask.");
             return false;
+        }
+
+        // Troop-variant packages for an exact unit: its published identity (any owner's mark) picks the package.
+        private Sprite PickUnitVariant(int unitId, long key, bool extenderOverride, out LordVariantEntry chosen)
+        {
+            chosen = null;
+            uint globalId = world.UnitGlobalId(unitId);
+            if (globalId == 0 || !APIShared.Units.UnitIdentityRuntime.Instance.TryGetAny(unitId, globalId,
+                out APIShared.Units.UnitIdentitySnapshot identity)) return null;
+            Sprite best = null;
+            foreach (LordVariantEntry entry in packages)
+            {
+                if (!entry.Active || !entry.Package.IsUnitVariant ||
+                    !string.Equals(entry.Package.UnitVariantOwner, identity.OwnerGuid, StringComparison.Ordinal) ||
+                    !string.Equals(entry.Package.UnitVariantId, identity.VariantId, StringComparison.Ordinal)) continue;
+                // packages are kept in ascending priority: a later match wins
+                if (TryVariant(entry, key, true, extenderOverride, out Sprite sprite, true, unitVariantPass: true))
+                { best = sprite; chosen = entry; }
+            }
+            return best;
         }
 
         private OrderCache OrderFor(int owner, LordIdentity who)

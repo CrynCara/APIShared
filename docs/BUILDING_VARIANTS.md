@@ -134,6 +134,30 @@ Buildings the AI places outside its castle plan, such as farms, are not covered,
 initial keep, which the start builds outside any observed build step. A mod can mark those from its
 own simulation code.
 
+### Building variants in AI lord files
+
+Without code, an AI lord file (`.lordjson` in the custom or extended lord folders) can name building
+variants for that lord's castles. The game ignores the extra field; it may sit at the top level or
+inside `"lord"`:
+
+    "building_variants": [
+      { "variant": "xcara.sultansbarracks:sultans-barracks", "replaces": "STRUCT_BARRACKS_STONE", "nth": 2 }
+    ]
+
+In every castle plan of that lord, the `nth` step (default 1, counted in plan order) which builds the
+native structure `replaces` gets the variant, with the step's own mapper, so cost, size and placement
+stay Vanilla. `replaces` is an `eStructs` or `eMappers` name, with or without its prefix, or an
+`eStructs` number, and must be the variant's building type. A castle with fewer such steps keeps them
+all ordinary; for example `"nth": 2` leaves a castle with one stone barracks unchanged and keeps the
+first one ordinary in a castle with two. APIShared's own planner reads the lord of each AI player from
+the skirmish setup, so this applies to skirmish and single-player custom games only, never to real
+multiplayer, the campaign, missions or the map editor. The variant must be registered and enabled; the
+log names every assignment and every entry that could not be used.
+
+An AI keeps only one stone barracks: in a castle plan with two, it rebuilds the two steps in turn and the
+mark moves with each new building. For the stone barracks use `"nth": 1` in castles with one. Troops
+recruited in such a building: [own troops and barracks](CUSTOM_TROOPS.md).
+
 ## Saving
 
 APIShared owns one [versioned record](SAVE_DATA.md) `APIShared.BuildingVariants` (version 1,

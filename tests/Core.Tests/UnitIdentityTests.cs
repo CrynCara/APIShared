@@ -86,6 +86,26 @@ namespace APISharedTests
         }
 
         [TestMethod]
+        public void PendingRecruitKeepsItsMarkThroughTheNativeTransformationStatesButNotDeath()
+        {
+            var f = new Fixture(); f.Unit(type: 1, transform: 2); var own = f.Variant(); f.Mark(own);
+            // The native transformation leaves the alive state for a few ticks (states 1, 4, 5) before the carrier appears.
+            f.Units[7] = new UnitIdentityProbe { Alive = false, Transient = true, GlobalId = 42, NativeType = 1, TransformType = 2 };
+            f.Registry.Reconcile();
+            Assert.IsTrue(f.Registry.TryGet("owner", 7, 42, out var pending), "A transforming recruit must keep its mark.");
+            Assert.IsTrue(pending.IsPendingRecruitment);
+            f.Units[7] = new UnitIdentityProbe { Alive = false, Transient = true, GlobalId = 42, NativeType = 2 };
+            f.Registry.Reconcile();
+            Assert.IsTrue(f.Registry.TryGet("owner", 7, 42, out var carrier));
+            Assert.IsFalse(carrier.IsPendingRecruitment);
+            f.Unit(type: 2); f.Registry.Reconcile();
+            Assert.IsTrue(f.Registry.TryGet("owner", 7, 42, out _));
+            f.Units[7] = new UnitIdentityProbe { Alive = false, Transient = false, GlobalId = 42, NativeType = 2 };
+            f.Registry.Reconcile();
+            Assert.IsFalse(f.Registry.TryGet("owner", 7, 42, out _), "A dead or deleted unit loses its mark.");
+        }
+
+        [TestMethod]
         public void PaidPeasantIdentitySurvivesOnlyTheNativeMatchingTransformation()
         {
             var f = new Fixture(); f.Unit(type: 1, transform: 2); var own = f.Variant(); f.Mark(own);

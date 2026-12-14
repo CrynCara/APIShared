@@ -24,6 +24,10 @@ namespace APIShared.Audio
         // and reaches its only speech output (0x3B20) only when they differ.
         internal const int PreviousCivilianRva = 0x2D9E58;
         internal const int SoundManagerRva = 0x88E72D0, SpeechPathOffset = 0x41A6;
+        // Unit attribution of troop dispatcher voices: the unit manager's slot count (0x11A1E0 bounds the voice-type count with it),
+        // the native current unit of a unit update (also read by the soldier sound sources) and the ladder-push situation passed
+        // only by 0x143B16.
+        internal const int UnitCountRva = 0x67E8400, CurrentUnitRva = 0x9302C4, LadderPushSituation = 0x21;
         internal static readonly UnitVoiceNativeTarget[] Targets = {
             new UnitVoiceNativeTarget("Troop.Dispatcher", 0x3BC0, 0, 1244, "40535556574883EC78488B05D8473300"),
             new UnitVoiceNativeTarget("Engineer.SpecialActions", 0x3770, 1, 300, "83FA270F8722010000534883EC70"),
@@ -47,7 +51,8 @@ namespace APIShared.Audio
             if (!string.Equals(hash, Hash, StringComparison.OrdinalIgnoreCase))
                 throw new InvalidOperationException("Unit voice context requires the audited native binary identity.");
             if (original.Length < SoundManagerRva + SpeechPathOffset + 128 || original.Length < SelectedCivilianRva + 4 ||
-                original.Length < NativePlayerRva + 4 || original.Length < PreviousCivilianRva + 4)
+                original.Length < NativePlayerRva + 4 || original.Length < PreviousCivilianRva + 4 ||
+                original.Length < UnitCountRva + 4 || original.Length < CurrentUnitRva + 4)
                 throw new InvalidOperationException("Unit voice native globals are outside the image.");
         }
 

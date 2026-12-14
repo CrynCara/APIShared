@@ -147,6 +147,7 @@ namespace APIShared.Units.AiMilitary
 
         private static void Initializing(MissionLifecycleNotification notification)
         {
+            if (notification.IsBeforeInitialization) AiRaidAdmissionNative.ClearVariantState();
             if (!notification.IsBeforeInitialization || notification.Context.Mode.IsRealMultiplayer ||
                 notification.Context.SessionId == localSession) return;
             localSession = notification.Context.SessionId;
@@ -156,6 +157,7 @@ namespace APIShared.Units.AiMilitary
 
         private static void Ended(MissionLifecycleNotification notification)
         {
+            AiRaidAdmissionNative.ClearVariantState();
             if (notification.Context.SessionId != localSession) return;
             localSession = 0;
             localAdmission = false;

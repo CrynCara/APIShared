@@ -20,6 +20,7 @@ namespace APIShared
         internal const string AivBuildStep = "Diagnostics.AivBuildStep";
         internal const string MarketPrices = "Economy.MarketPrices";
         internal const string HealthInitialization = "Health.TypeInitialization";
+        internal const string VariantSpeed = "Units.VariantTileSpeed";
         internal const string PlagueHeight = "Projectiles.PlagueHeight";
         internal const string AiMarketSell = "Economy.AiMarketSell";
         internal const string AssassinPath = "Pathfinding.AssassinPath";
@@ -149,6 +150,12 @@ namespace APIShared
             Observe(Health.HealthNativeObserver.Rva + 10, Health.HealthNativeObserver.Entry.Length - 10)
         };
 
+        internal static NativeSiteSpan[] VariantSpeedSpans() => new[]
+        {
+            Exclusive(Units.UnitVariantSpeedNative.Rva, 10),
+            Observe(Units.UnitVariantSpeedNative.Rva + 10, Units.UnitVariantSpeedNative.Entry.Length - 10)
+        };
+
         internal static NativeSiteSpan[] MarketPriceSpans() => new[]
         {
             Exclusive(MarketPriceNativeRuntime.BuyRva, MarketPriceNativeRuntime.DisplacedLength),
@@ -232,6 +239,11 @@ namespace APIShared
             Group(WeaponProductionTransferNativeRuntime.SiteGroup, WeaponProductionTransferNativeRuntime.Spans()),
             Group(WorkerProductionCriticalSaveRuntime.SiteGroup, WorkerProductionCriticalSaveRuntime.Spans()),
             Group(HealthInitialization, HealthInitializationSpans()),
+            Group(VariantSpeed, VariantSpeedSpans()),
+            Group(Units.UnitVariantRangeNative.SiteGroup, Units.UnitVariantRangeNative.Spans()),
+            Group(Units.UnitVariantPathNative.SiteGroup, Units.UnitVariantPathNative.Spans()),
+            Group(Units.UnitVariantRecruitNative.SiteGroup, Units.UnitVariantRecruitNative.Spans()),
+            Group(Units.UnitVariantRecruitSpawnNative.SiteGroup, Units.UnitVariantRecruitSpawnNative.Spans()),
             Group(PlagueHeight, PlagueHeightSpans()),
             Group(AiMarketSell, AiMarketSellSpans()),
             Group(AiMarketNativeRuntime.SiteName, AiMarketNativeRuntime.Spans()),

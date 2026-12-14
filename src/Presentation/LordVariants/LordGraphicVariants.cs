@@ -96,6 +96,25 @@ namespace APIShared.Presentation
             return copy;
         }
 
+        /// <summary>Returns a copy of this package that draws only units marked as the given troop variant
+        /// (<see cref="APIShared.Units.UnitCatalog"/>), whoever owns them. Lord selection no longer applies to the copy.</summary>
+        /// <remarks>Variant packages win over lord packages for the units they match. Only unit body sprites are drawn;
+        /// unit files need team-colour masks as usual.</remarks>
+        public LordVariantPackage WithUnitVariant(string ownerGuid, string variantId)
+        {
+            if (string.IsNullOrWhiteSpace(ownerGuid)) throw new ArgumentException("An owner GUID is required.", nameof(ownerGuid));
+            if (string.IsNullOrWhiteSpace(variantId)) throw new ArgumentException("A variant ID is required.", nameof(variantId));
+            var copy = (LordVariantPackage)MemberwiseClone();
+            copy.UnitVariantOwner = ownerGuid; copy.UnitVariantId = variantId;
+            return copy;
+        }
+
+        /// <summary>Owner GUID of the troop variant this package is bound to, or null for a lord or tile package.</summary>
+        public string UnitVariantOwner { get; private set; }
+        /// <summary>Variant ID of the troop variant this package is bound to, or null.</summary>
+        public string UnitVariantId { get; private set; }
+        internal bool IsUnitVariant => UnitVariantOwner != null;
+
         internal Func<WorldWallCorner, int> WallCornerOwner { get; private set; }
         internal Func<WorldTileInfo, bool> TileMatches { get; }
 

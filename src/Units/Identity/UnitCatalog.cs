@@ -112,6 +112,10 @@ namespace APIShared.Units
             return false;
         }
 
+        /// <summary>A copy of a registered variant's values (type row), or null when its owner set none.</summary>
+        public static UnitVariantValues GetValues(UnitCatalogEntry entry) =>
+            entry.OwnerGuid == null ? null : UnitVariantValuesRuntime.Get(entry.OwnerGuid, entry.VariantId);
+
         /// <summary>Published variant of an exact unit, whichever mod marked it. Lock-free presentation read, as
         /// <see cref="UnitIdentityClient.TryGet"/>; pass the GlobalId observed at the caller's own boundary.</summary>
         public static bool TryGet(int unitId, uint globalId, out UnitIdentitySnapshot identity) =>

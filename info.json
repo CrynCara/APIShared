@@ -13,7 +13,10 @@
     {
       "Version": "0.88.0",
       "Changes": [
-        "Provide checked stable horse availability, reservation, transfer, release and consumption APIs for gameplay mods."
+        "Provide checked stable horse availability, reservation, transfer, release and consumption APIs for gameplay mods.",
+        "Give troop variants their own values beside the carrier's: projectile damage taken, walking speed, attack range with matching flight, pathfinding rules of another type and a voice bank.",
+        "Let AI lord files name troop variants in every troop field and building variants for castle plan steps; AI players then build the variant building, recruit the variant only while they own it, send the recruit there and pay the variant's gold, goods and owner charges, also without the carrier's native building.",
+        "Keep troop variant marks of AI recruits while the peasant turns into the carrier."
       ]
     },
     {

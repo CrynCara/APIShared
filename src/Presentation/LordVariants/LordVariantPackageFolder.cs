@@ -24,6 +24,8 @@ namespace APIShared.Presentation
         internal int? OwnerRadius;
         internal int Priority;
         internal bool ReplaceExtenderOverrides;
+        // Troop variant the package is bound to ("unitVariant" in package.json), else null.
+        internal string UnitVariantOwner, UnitVariantId;
         internal readonly List<LordVariantGroupPlan> Groups = new List<LordVariantGroupPlan>();
     }
 
@@ -88,8 +90,12 @@ namespace APIShared.Presentation
                 if (!LordVariantManifest.TryReadPackage(json, out LordVariantSelector selector, out _, out int? ownerRadius,
                     out int priority, out bool replaceExtenderOverrides, out string error2, message => note("[" + name + "] " + message)))
                 { note("[" + name + "] " + error2); continue; }
+                if (!LordVariantManifest.TryReadUnitVariant(json, out string variantOwner, out string variantId, out string error3))
+                { note("[" + name + "] " + error3); continue; }
                 var plan = new LordVariantPackagePlan
                 {
+                    UnitVariantOwner = variantOwner,
+                    UnitVariantId = variantId,
                     Name = name,
                     Selector = selector,
                     OwnerRadius = ownerRadius,
@@ -276,8 +282,10 @@ namespace APIShared.Presentation
                     }
                 }
             }
-            return sprites.Count == 0 ? null : new LordVariantPackage(plan.Name, plan.Selector, sprites,
+            if (sprites.Count == 0) return null;
+            var package = new LordVariantPackage(plan.Name, plan.Selector, sprites,
                 masks, plan.OwnerRadius, plan.Priority, plan.ReplaceExtenderOverrides);
+            return plan.UnitVariantOwner == null ? package : package.WithUnitVariant(plan.UnitVariantOwner, plan.UnitVariantId);
         }
 
         /// <summary>Destroys the sprites, atlas textures and masks of a package created by <see cref="Load"/> that was

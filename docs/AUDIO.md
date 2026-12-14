@@ -346,13 +346,25 @@ Vanilla's silence.
 | `VoiceBankKey` / `OriginalCueKey` | Bank and file actually selected by Vanilla. |
 | `Situation` / `Evidence` | Source-specific action interpretation and its confidence. |
 | `SessionId` | Process-local originating mission generation. |
+| `UnitId` / `UnitGlobalId` / `UnitEvidence` | Unit the voice speaks for, read on the simulation thread at emission, or null (see below). |
 
 The spearman column and the pikeman column of the troop table both point to
 `spear_ladder1-3.wav` for pushing an enemy ladder off a wall. Only the spearman
 handler requests that situation, so these files always belong to the spearman
 bank; Vanilla has no pikeman ladder speech to replace.
 
-No unit ID or native pointer is promised. Unknown facts remain nullable; do not
+`UnitId` is set only where the source proves it. Troop dispatcher voices are
+always the local player's: the game takes their type from the local selection
+(0x11A1B0 counts living units of the local player with the selection flag
+`GameUnit+0x30`). APIShared applies the same predicate to the requested type,
+groups those units by troop variant and reports the lowest ID of the group with a
+strict majority (`NativeAudited`); a tie gives null. The spearman's ladder push
+reports the native current unit after a type, owner and life check (`Inferred`);
+its cue has no situation, so variant voice banks leave it unchanged. Civilian
+comments report the selected civilian. Engineer actions inherit the enclosing
+dispatcher's unit; recruitment acknowledgements report none. No native pointer is
+promised, and the unit may be gone by playback: compare `UnitGlobalId` before a
+live lookup such as `UnitCatalog.TryGet`. Other unknown facts remain nullable; do not
 reconstruct them from a basename, late selection or current player. A cue's own
 `Situation` classifies a file, whereas the source describes its use: recruitment,
 for example, may reuse an ordinary selection file. `NativeAudited` does not mean
@@ -452,6 +464,22 @@ The [compiled consumer example](../examples/ThirdPartyMod/UnitVoiceExample.cs)
 shows player/situation filtering, gain, a Vanilla donor, private mod preparation,
 map preparation and logical activation. It applies no unit-specific policy and
 does not register itself automatically.
+
+### Troop variant voices
+
+`UnitVariantValues.VoiceBank` gives a troop variant its own voice. It names
+either a native bank of `UnitVoiceCatalog.VoiceBanks` (for example `assassin`) or
+an owner bank `"<ownerGuid>:<bankId>"` registered with
+`UnitVoiceBanks.TryRegister(ownerGuid, bankId, lines, out reason)` from prepared
+`UnitVoiceResources` handles, one `UnitVoiceBankLine(situation, handle)` per line.
+While any variant names a bank, APIShared registers one `UnitVoiceEvents` rule
+(`APIShared_Serp/unit-variant-voices`, order `int.MinValue`, so mod rules still
+decide last). For a request whose `UnitId` belongs to such a variant it picks the
+target bank's cue of the original cue's situation and position (native bank) or
+the line at that position modulo the lines of that situation (owner bank). A
+missing situation, an unknown cue situation or a resource that is not ready keeps
+the carrier's voice. Death and pain sounds are SFX: use `SoundSourceEvents`, whose
+soldier sources carry the unit's ID and GlobalId, for variant-specific sounds.
 
 ### Coverage, implementation and acceptance limits
 
