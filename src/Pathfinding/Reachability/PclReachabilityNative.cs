@@ -23,12 +23,15 @@ namespace APIShared.Pathfinding
         [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
         internal delegate int NativeCall(IntPtr manager, int player, int first, int second, int mode);
         [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
-        internal delegate int AttributedCall(IntPtr manager, ulong playerAndReturnLow, ulong firstAndReturnHigh, int second, int mode);
+        internal delegate int AttributedCall(IntPtr manager, ulong playerAndReturnLow, ulong firstAndReturnHigh, ulong secondAndActor, int mode);
 
         private static readonly NativeCall Callback = InvokeUnattributed;
         private static readonly AttributedCall Attributed = Invoke;
         private static readonly StartupDemandEntry<NativeCall> Owner = new StartupDemandEntry<NativeCall>(
-            Site, AuditedHash, Rva, DisplacedLength, Entry, Callback, demand => new PclQueryBridge(Attributed, demand));
+            Site, AuditedHash, Rva, DisplacedLength, Entry, Callback,
+            demand => new PclQueryBridge(Attributed, demand, module + GroundPortalMixedNative.UnitQueryReturn));
+        private static readonly object DemandSync = new object();
+        private static bool brokerDemand, groundDemand, mixedDemand;
         private static ManualLogSource log;
         private static ulong module;
         private static uint imageLength;
@@ -58,7 +61,25 @@ namespace APIShared.Pathfinding
 
         internal static NativeSiteSpan[] Spans() => Owner.Spans();
         internal static void EnsureInstalled() => Owner.EnsureInstalled();
-        internal static void SetDemand(bool enabled) => Owner.SetDemand(enabled);
+        internal static bool IsReady => Owner.IsReady;
+        internal static void VerifyGroundInstallTarget() => Owner.VerifyInstallTarget();
+        internal static void EnsureInstalledForGroundPortal() => Owner.EnsureInstalledUnderEngineMonitor();
+        internal static void SetDemand(bool enabled) => SetDemand(ref brokerDemand, enabled);
+        internal static void SetGroundDemand(bool enabled) => SetDemand(ref groundDemand, enabled);
+        internal static void SetMixedDemand(bool enabled) => SetDemand(ref mixedDemand, enabled);
+
+        private static byte NativeDemand => mixedDemand ? (byte)2 : brokerDemand || groundDemand ? (byte)1 : (byte)0;
+
+        private static void SetDemand(ref bool ownerDemand, bool enabled)
+        {
+            lock (DemandSync)
+            {
+                byte previous = NativeDemand;
+                ownerDemand = enabled;
+                byte next = NativeDemand;
+                if (previous != next) Owner.SetDemand(next);
+            }
+        }
 
         internal static NativeDetour<NativeCall> PrepareHook(IntPtr target, NativeCall callback, PclQueryBridge bridge)
             => StartupDemandEntry<NativeCall>.PrepareHook(Site, target, callback, bridge);
@@ -150,11 +171,13 @@ namespace APIShared.Pathfinding
             return live.SequenceEqual(expected);
         }
 
-        private static int Invoke(IntPtr manager, ulong playerAndReturnLow, ulong firstAndReturnHigh, int second, int mode)
+        private static int Invoke(IntPtr manager, ulong playerAndReturnLow, ulong firstAndReturnHigh, ulong secondAndActor, int mode)
         {
             ulong returnAddress = UnpackReturnAddress(playerAndReturnLow, firstAndReturnHigh);
-            return PclReachabilityBroker.Dispatch(manager, unchecked((int)playerAndReturnLow), unchecked((int)firstAndReturnHigh), second, mode,
-                ClassifyReturnAddress(module, imageLength, returnAddress), Owner.Original);
+            int returnRva = ClassifyReturnAddress(module, imageLength, returnAddress);
+            return PclReachabilityBroker.Dispatch(manager, unchecked((int)playerAndReturnLow), unchecked((int)firstAndReturnHigh),
+                unchecked((int)secondAndActor), mode, returnRva, Owner.Original,
+                actor: unchecked((int)(secondAndActor >> 32)));
         }
 
         private static int InvokeUnattributed(IntPtr manager, int player, int first, int second, int mode)

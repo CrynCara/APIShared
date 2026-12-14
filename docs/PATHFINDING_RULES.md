@@ -152,3 +152,45 @@ When no observers are enabled, a published native guard jumps straight to the or
 trampoline. The registry publishes immutable enabled snapshots through activation changes.
 See the [example](../examples/ThirdPartyMod/PathfindingReplacementExample.cs) and the
 [native update contract](../UpdateToNewDLL.md#tile-refresh-observation).
+
+
+### Optional ground portals
+
+Use this publisher for a physically walkable boundary split across two native
+ground components. Register under your mod GUID on the Unity thread. Publish
+the complete list of directed packed-tile transitions under the game engine
+monitor during the active mission. Submit both directions if both are
+permitted. For a guarded transition include the gate building ID, global
+identity and its reciprocal aperture tiles. Set bit 0 for neutral queries and
+bits 1 through 8 for players. Update the publication with changes in physical
+access or your mod's admission policy. APIShared verifies live reciprocal
+edges, component generation, world identity and any supplied guard before use.
+
+The service only supplements existing native rejections with a proved ground
+route containing a published transition. Existing native portal IDs and
+ladder-only queries retain their normal records and semantics. Publication
+does not edit the movement grid. Subscribers remain responsible for their
+terrain or admission policy, for invoking the full detailed movement probe,
+and for synchronizing gameplay settings and transitions in multiplayer.
+
+Clear a registration when it is no longer needed, or dispose it when the
+publisher is retired. The service discards data at mission boundaries. A
+failed native installation leaves the optional feature inactive.
+
+
+#### Optional dry ladder continuation
+
+A publisher can opt in through the overload of the transition publication method.
+The engine uses a known physical ladder slot and keeps the original climb
+registration and movement. A supplemental route must use a published transition
+and include a live ladder that the actual unit can use. The route may include
+the extra ground transition before or after its first ladder. Ladder-only modes,
+wet starts and existing successful native routes retain their original results.
+
+Callers that dry-run an actor can use the actor-specific read-only route query.
+It remains a coarse proof. The actual probe should consume the verified ladder
+selection and prove the ground prefix and continuation for that actor before
+accepting the preview. Neither query reserves a participant slot.
+
+This optional adapter is independently demand-gated. If its native entry
+cannot be acquired, ordinary ground publications still work.

@@ -270,6 +270,8 @@ namespace APIShared
             Group(Pathfinding.TileRefreshNative.Site, Pathfinding.TileRefreshNative.Spans()),
             Group(WorldMutations.TerrainCellEditNative.SiteGroup, WorldMutations.TerrainCellEditNative.Spans()),
             Group(Pathfinding.PclReachabilityNative.Site, Pathfinding.PclReachabilityNative.Spans()),
+            Group(Pathfinding.GroundPortalNative.Site, Pathfinding.GroundPortalNative.Spans()),
+            Group(Pathfinding.GroundPortalMixedNative.Site, Pathfinding.GroundPortalMixedNative.Spans()),
             Group(AllyTransferChatNative.Site, AllyTransferChatNative.Spans()),
             Group("Units.AiMilitary.Calls", Units.AiMilitary.Native.AiMilitaryNativeBindings.CallOnlySpans()),
             Group(Units.AiMilitary.Native.AiRaidAdmissionNative.SiteName, Units.AiMilitary.Native.AiRaidAdmissionNative.Spans()),

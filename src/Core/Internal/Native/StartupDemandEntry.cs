@@ -11,7 +11,8 @@ namespace APIShared
 {
     // Owns one validated Indirect native entry. Its site is claimed and its callback and
     // trampoline are rooted before Enable. A potentially published entry stays rooted
-    // with zero demand after failure. Install facts change on the startup thread only.
+    // with zero demand after failure. Installation is serialized across startup and the
+    // explicitly synchronized late-acquisition path.
     internal sealed class StartupDemandEntry<T> where T : Delegate
     {
         private readonly string site, auditedHash;
@@ -19,6 +20,7 @@ namespace APIShared
         private readonly byte[] bytes;
         private readonly T callback;
         private readonly Func<IntPtr, INativeDemandBridge> makeBridge;
+        private readonly object installGate = new object();
         private IntPtr target, demand;
         private int ready;
         private NativeDetour<T> native;
@@ -68,9 +70,42 @@ namespace APIShared
         {
             if (!UnityMainThreadDispatch.IsMainThread || !NativeStartupPatchWindow.IsOpen)
                 throw new InvalidOperationException("Register " + site + " on the Unity thread during LibraryLoaded.");
+            lock (installGate) Install();
+        }
+
+        // Opt-in acquisition for a live world publisher. The regular registration path still
+        // requires LibraryLoaded. Outside its window PrepareHook keeps RedBird suspension on.
+        internal void EnsureInstalledUnderEngineMonitor()
+        {
             if (IsReady) return;
+            object engine = EngineMonitor.Current;
+            if (!Environment.Is64BitProcess || Environment.OSVersion.Platform != PlatformID.Win32NT ||
+                engine == null || !Monitor.IsEntered(engine))
+                throw new InvalidOperationException(site + ": late installation requires the live Win64 engine monitor.");
+            lock (installGate) Install();
+        }
+
+        internal void VerifyInstallTarget()
+        {
+            lock (installGate)
+            {
+                if (IsReady) return;
+                RequireCandidate();
+                NativeForeignPatchGuard.RequireUnpatched(unchecked((ulong)target.ToInt64()), bytes.Length, site, site);
+                NativeIndirectEntry.VerifyBytes(target, bytes);
+            }
+        }
+
+        private void RequireCandidate()
+        {
             if (target == IntPtr.Zero) throw new InvalidOperationException(site + ": " + unavailable);
             if (failure != null) throw new InvalidOperationException(site + ": " + failure.Message, failure);
+        }
+
+        private void Install()
+        {
+            if (IsReady) return;
+            RequireCandidate();
 
             NativeOwnershipRegistry sites = ApiSharedRuntime.ProcessInstance.NativeOwnership;
             bool claimed = false, publicationStarted = false;
@@ -131,6 +166,7 @@ namespace APIShared
             return (NativeDetour<T>)backend.CreateDetour(in request);
         }
 
-        internal void SetDemand(bool enabled) => Marshal.WriteByte(demand, enabled ? (byte)1 : (byte)0);
+        internal void SetDemand(bool enabled) => SetDemand(enabled ? (byte)1 : (byte)0);
+        internal void SetDemand(byte mode) => Marshal.WriteByte(demand, mode);
     }
 }

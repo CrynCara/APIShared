@@ -3248,6 +3248,42 @@ APIShared.Patching.SafeIlHook | public string Id { get; }
 APIShared.Patching.SafeIlHook | public string OwnerGuid { get; }
 APIShared.Patching.SafeTranspiler | public static class APIShared.Patching.SafeTranspiler
 APIShared.Patching.SafeTranspiler | public static System.Collections.Generic.IEnumerable<HarmonyLib.CodeInstruction> Run(string ownerGuid, string id, System.Collections.Generic.IEnumerable<HarmonyLib.CodeInstruction> instructions, System.Func<System.Collections.Generic.IEnumerable<HarmonyLib.CodeInstruction>, System.Collections.Generic.IEnumerable<HarmonyLib.CodeInstruction>> transform, BepInEx.Logging.ManualLogSource log, System.Action<bool> outcome = null)
+APIShared.Pathfinding.GroundPortalLadderProbe | public sealed class APIShared.Pathfinding.GroundPortalLadderProbe : System.IDisposable
+APIShared.Pathfinding.GroundPortalLadderProbe | public bool TryGetSelection(out APIShared.Pathfinding.GroundPortalLadderSelection result)
+APIShared.Pathfinding.GroundPortalLadderProbe | public void Dispose()
+APIShared.Pathfinding.GroundPortalLadderSelection | public struct APIShared.Pathfinding.GroundPortalLadderSelection
+APIShared.Pathfinding.GroundPortalLadderSelection | public bool Forward { get; }
+APIShared.Pathfinding.GroundPortalLadderSelection | public int EntryComponent { get; }
+APIShared.Pathfinding.GroundPortalLadderSelection | public int EntryTile { get; }
+APIShared.Pathfinding.GroundPortalLadderSelection | public int ExitComponent { get; }
+APIShared.Pathfinding.GroundPortalLadderSelection | public int ExitTile { get; }
+APIShared.Pathfinding.GroundPortalLadderSelection | public int Slot { get; }
+APIShared.Pathfinding.GroundPortalLadderSelection | public uint RecordSerial { get; }
+APIShared.Pathfinding.GroundPortalLadderSelection | public uint SubjectGlobal { get; }
+APIShared.Pathfinding.GroundPortalMixedLadders | public static class APIShared.Pathfinding.GroundPortalMixedLadders
+APIShared.Pathfinding.GroundPortalMixedLadders | public static APIShared.Pathfinding.GroundPortalLadderProbe BeginProbe(int actorId, int sourceComponent, int destinationComponent)
+APIShared.Pathfinding.GroundPortalRegistration | public sealed class APIShared.Pathfinding.GroundPortalRegistration : System.IDisposable
+APIShared.Pathfinding.GroundPortalRegistration | public bool TryPublish(System.ReadOnlySpan<APIShared.Pathfinding.GroundPortalTransition> transitions, bool allowDryLadderRoutes, out string reason)
+APIShared.Pathfinding.GroundPortalRegistration | public bool TryPublish(System.ReadOnlySpan<APIShared.Pathfinding.GroundPortalTransition> transitions, out string reason)
+APIShared.Pathfinding.GroundPortalRegistration | public void Clear()
+APIShared.Pathfinding.GroundPortalRegistration | public void Dispose()
+APIShared.Pathfinding.GroundPortalTransition | public struct APIShared.Pathfinding.GroundPortalTransition : System.IEquatable<APIShared.Pathfinding.GroundPortalTransition>
+APIShared.Pathfinding.GroundPortalTransition | public .ctor(int fromTile, int toTile, ushort allowedPlayerMask, int guardBuildingId = 0, uint guardGlobalId = 0, int apertureFromTile = -1, int apertureToTile = -1)
+APIShared.Pathfinding.GroundPortalTransition | public bool Equals(APIShared.Pathfinding.GroundPortalTransition other)
+APIShared.Pathfinding.GroundPortalTransition | public int ApertureFromTile { get; }
+APIShared.Pathfinding.GroundPortalTransition | public int ApertureToTile { get; }
+APIShared.Pathfinding.GroundPortalTransition | public int FromTile { get; }
+APIShared.Pathfinding.GroundPortalTransition | public int GuardBuildingId { get; }
+APIShared.Pathfinding.GroundPortalTransition | public int ToTile { get; }
+APIShared.Pathfinding.GroundPortalTransition | public override bool Equals(object obj)
+APIShared.Pathfinding.GroundPortalTransition | public override int GetHashCode()
+APIShared.Pathfinding.GroundPortalTransition | public uint GuardGlobalId { get; }
+APIShared.Pathfinding.GroundPortalTransition | public ushort AllowedPlayerMask { get; }
+APIShared.Pathfinding.GroundPortals | public static class APIShared.Pathfinding.GroundPortals
+APIShared.Pathfinding.GroundPortals | public static bool HasActiveDryLadderRoutes { get; }
+APIShared.Pathfinding.GroundPortals | public static bool TryGetDryLadderRoute(int player, int first, int second, int actor, out int next)
+APIShared.Pathfinding.GroundPortals | public static bool TryGetNextComponent(int player, int first, int second, out int next)
+APIShared.Pathfinding.GroundPortals | public static bool TryRegister(string ownerGuid, string registrationId, out APIShared.Pathfinding.GroundPortalRegistration registration, out string reason)
 APIShared.Pathfinding.PathComponentRefresh | public static class APIShared.Pathfinding.PathComponentRefresh
 APIShared.Pathfinding.PathComponentRefresh | public static bool IsAvailable { get; }
 APIShared.Pathfinding.PathComponentRefresh | public static bool TryRefresh(bool force, out bool rebuilt, out string reason)

@@ -2708,6 +2708,113 @@ and 37.83 ns with one pass-through transform. Both managed scenarios allocated
 zero bytes per call. These are fixture timings for the compiled dispatcher.
 They exclude live native work, the bridge and caller-byte reads.
 
+## Additional ground portal connections
+
+The optional ground graph shares the `0xE2610` broker and owns the separate
+native ground precheck through `GroundPortalNative`. Both entries bind the
+reference hash above. Unsupported images and unknown layout leave the ground
+graph inactive. There is no signature fallback for the path manager and its
+scratch offsets.
+
+The Win64 `0xE2F60` arguments are the manager in RCX, player in EDX, source
+PCL in R8D and target PCL in R9D. Its EAX result is the next PCL, zero on
+failure. The `Indirect` patch displaces 12 bytes
+`40 55 57 41 57 48 81 EC 80 09 00 00` and resumes at `0xE2F6C`, with the
+security-cookie load and XOR verified by the next ten bytes
+`48 8B 05 35 54 25 00 48 33 C4`. Its native caller is `0xF4930`, at
+`0xF49C8`, with only the zero/nonzero result consumed there. `0xE2F94`
+increments manager `+0xC8` only for unequal components. The helper does
+not set `0xE2610`'s phase words. The adapter runs the original exactly once
+and only augments a rejected query on the canonical manager. The ordinary
+argument-preserving `NativeDemandBridge` jumps directly to the trampoline
+while dormant. The Windows fixture verifies both bridge paths with the actual
+RedBird backend, original prefix and Win64 arguments.
+
+For `0xE2610`, confirm the manager at RVA `0x60AD660`. First-phase success
+sets its phase word `+0xC0` to zero and leaves `+0x98` unchanged. The later
+phase writes `+0xC0` at `0xE297E/0xE2996`, and the fallback state at global
+`0x60AD6F8` (manager `+0x98`) at `0xE298A/0xE29A5/0xE2C29`. Normal
+query accounting remains in the original at `0xE2660` (manager `+0xC4`).
+Modes 0 and 1 can be augmented with a pure ground path only when the original
+rejects and existing transforms leave that result unmodified. At an accepted
+ground augmentation, the broker sets `+0xC0=0` and restores the incoming
+`+0x98` before final observers. `0xDF720` then returns the existing ordinary
+continuation sentinel 200, with no synthetic portal ID or waypoint. Revalidate
+`0xDF720`, its callers `0x11B520`, `0x18E1E0`, `0x196280`, and the
+`0xF4630` early return for phase zero. Mode 2 and mixed ladder routes retain
+the native continuation protocol.
+
+First valid nonempty publication acquires the native owners under the live
+engine monitor. The preflight checks both entry windows. Any published bridge
+stays rooted even if acquiring the other entry fails. The paired ground
+demand stays off in that case. RedBird suspends other threads outside the
+startup patch window. Reuse an installed `0xE2610` owner, preserving its
+independent broker demand. The separate `0xE2F60` owner turns off native-to-
+managed dispatch when the last graph is withdrawn. On a new hash, re-audit
+the complete bodies, native caller uses, entry and continuation spans, the
+manager pointer and scratch write sites, and the engine-monitor contract
+before allowing publication.
+
+
+## Optional dry ground-and-ladder routes
+
+The mixed route stage uses the same canonical hash and `0xE2610` broker.
+A provider must explicitly authorize ladders when publishing the ground graph.
+Only an original zero in mode 1, with no legacy replacement or ordinary
+ground answer, can arm this stage. No game state is changed simply by asking
+the read-only mixed reachability API.
+
+The demand byte has three states. Zero tail-jumps to the original. State 1
+retains the ordinary return-address attribution. State 2 additionally packs
+the actual actor into the high half of R9, leaving the target PCL in R9D and
+the fifth argument in its original stack slot. The actor is ESI for the
+single-unit request and R15D for the group and cursor-probe requests. The
+managed callback accepts only these paired CALL windows, including their
+result uses:
+
+| Actor context | E2610 call / return | DF720 call / return |
+| --- | --- | --- |
+| Single unit | 196523 / 196528 | 196548 / 19654D |
+| Group representative | 11B755 / 11B75A | 11B7C7 / 11B7CC |
+| Dry probe | 18E3B9 / 18E3BE | 18E3D6 / 18E3DB |
+
+The completed-moat probe pair `18E366 / 18E36B` and `18E383 / 18E388`
+is excluded. The single-unit and group pairs share a wet-source branch.
+For those calls, match the actor's actual dry start PCL and reject the
+completed-moat flag (`0x40000000`, packed tile properties RVA `0x48F71B0`).
+Single-unit movement may start at Next2, while a probe and group use Current.
+For the group, the native access player comes from the tribe, and the
+representative is used for ladder class and approach.
+
+The `0xDF720` Indirect detour displaces `40 57 41 54 41 55`. The next
+six bytes cover the continuation push and stack allocation through `0xDF72C` (`41 56 48 83 EC 58`, six bytes). Its Win64 arguments
+are RCX manager, EDX actor, R8D source, R9D next PCL. The optional active
+bridge preserves them and attributes the return address without changing
+the native frame. No pending selection means original exactly once.
+Selected mixed continuation uses a single-use native marker bound to the
+paired return, manager, mission and component generation, actor and global
+identity, and source/next PCL. Revalidate the actual active and enabled
+ladder, owner access, unit class, serial, installed subject identity, slot
+capacity, directional endpoints and live endpoint PCL before publishing.
+Never use a synthetic portal ID.
+
+A mixed acceptance sets manager `+0xC0=1` and fallback `+0x98=1`. Its
+selected continuation writes approach coordinates to manager `+0x18/+0x1C`
+and a ushort direction (0 at A, 1 at B) at native unit slot `+0x8F4`,
+public GameUnit offset `+0x298`. The positive result is the actual slot.
+`0x196280` stores the next PCL at raw unit `+0x900` and the selected slot
+at `+0x8EC`. `0xF4630` registers capacity and serial for movement.
+`0x1988F0` and `0x19AB10` consume them and replan to the actual original
+destination after climbing. No occupancy is reserved from a probe, which
+reports the selected real slot through the caller-thread capture and the
+existing saved scratch frame. Outer cursor and command admission can use
+the read-only mixed query before running the native proof.
+
+On a new hash, re-audit the complete call windows and actor registers,
+the native mode and start rules, no incoming control flow in the displaced
+spans, the path and unit layouts, `0x181E00` and the actual ladder lifecycle
+before enabling this optional stage.
+
 ## Tile refresh observation
 
 `TileRefreshNative` binds the reference image
