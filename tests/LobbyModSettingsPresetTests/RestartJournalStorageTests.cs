@@ -24,6 +24,7 @@ namespace LobbyModSettingsPresetTests
             Directory.CreateDirectory(root);
             previousDocuments = PersonalDataFile.TestDocumentsDirectory;
             PersonalDataFile.TestDocumentsDirectory = () => Path.Combine(root, "Documents");
+            PersonalSettingsPaths.TestLauncherRoot = null;
             ModSettingsApplication.ResetForTests(null);
         }
 
@@ -33,6 +34,7 @@ namespace LobbyModSettingsPresetTests
             PersonalDataIO.TestBeforeOperation = null;
             ModSettingsApplication.ResetForTests(null);
             PersonalDataFile.TestDocumentsDirectory = previousDocuments;
+            PersonalSettingsPaths.TestLauncherRoot = null;
             if (Directory.Exists(root)) Directory.Delete(root, true);
         }
 
@@ -75,6 +77,32 @@ namespace LobbyModSettingsPresetTests
             CollectionAssert.AreEqual(bytes, File.ReadAllBytes(target));
             ModSettingsApplication.EnterContext("mission|first");
             Assert.IsNotNull(ModSettingsApplication.ResumeSnapshot("probe"));
+        }
+
+        [TestMethod]
+        public void SettingsRootVariableAlsoRedirectsTheRestartJournal()
+        {
+            string apiShared = Path.Combine(root, "Copy", "_profile", "APIShared");
+            string config = Config("copy");
+            string documentsTarget = ModSettingsApplication.ResetJournalStorageForTests(config);
+            StringAssert.StartsWith(documentsTarget, Path.Combine(root, "Documents", "SHCDE", "APIShared", "Inst") + Path.DirectorySeparatorChar);
+            byte[] documentsBytes = Journal("mission|normal");
+            ModSettingsApplication.CreateJournalStorage(config).WriteAllBytes(documentsBytes);
+
+            PersonalSettingsPaths.TestLauncherRoot = PersonalSettingsPaths.CaptureLauncherRoot(() => apiShared);
+            string target = ModSettingsApplication.ResetJournalStorageForTests(config);
+            Assert.IsFalse(ModSettingsApplication.HasRestartPreparation, "An isolated launch read the normal journal.");
+            ModSettingsApplication.CreateJournalStorage(config).WriteAllBytes(Journal("mission|copy"));
+
+            Assert.IsTrue(ModSettingsApplication.HasRestartPreparation);
+            StringAssert.StartsWith(target, Path.Combine(apiShared, "Inst") + Path.DirectorySeparatorChar);
+            Assert.IsTrue(File.Exists(target));
+
+            PersonalSettingsPaths.TestLauncherRoot = null;
+            Assert.AreEqual(documentsTarget, ModSettingsApplication.ResetJournalStorageForTests(config));
+            ModSettingsApplication.EnterContext("mission|normal");
+            Assert.IsNotNull(ModSettingsApplication.ResumeSnapshot("probe"));
+            CollectionAssert.AreEqual(documentsBytes, File.ReadAllBytes(documentsTarget));
         }
 
         [TestMethod]

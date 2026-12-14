@@ -196,6 +196,68 @@ namespace LobbyModSettingsPresetTests
                 () => false).Number == 74, "Installations did not share Documents state.");
         }
 
+        // Parallel game copies of one Windows user each set their own root (launcher opt-in).
+        [TestMethod]
+        public void SettingsRootVariableIsolatesCopiesAndLeavesDocumentsUntouched()
+        {
+            string documents = Path.Combine(testRoot, "Documents");
+            string documentsRoot = Path.Combine(documents, "SHCDE", "APIShared");
+            StartDocuments().Number = 74;
+            string normalFile = NewFile;
+            byte[] normalBytes = File.ReadAllBytes(normalFile);
+            string normalPreset = WritePersonal(PersonalDirectory(testRoot), "normal", 74);
+            byte[] normalPresetBytes = File.ReadAllBytes(normalPreset);
+
+            string copyA = Path.Combine(testRoot, "CopyA", "_profile", "APIShared");
+            string copyB = Path.Combine(testRoot, "CopyB", "_profile", "APIShared");
+            string root = copyA;
+            PersonalSettingsPaths.TestLauncherRoot = PersonalSettingsPaths.CaptureLauncherRoot(() => root);
+
+            Assert(NewFile == Path.Combine(copyA, TargetGuid, "settings.msgpack"), "The root did not replace Documents/SHCDE/APIShared.");
+            StartDocuments().Number = 11;
+            string presetPath = StartDocuments().System_SavePersonalPreset("copy-a", "copy-a", "", new[]
+            {
+                new PresetSaveSelection { PropertyName = nameof(FakeSettings.Number), Mode = PublishedPresetValueMode.Fixed }
+            }, true);
+            Assert(presetPath.StartsWith(Path.Combine(copyA, TargetGuid, "Presets") + Path.DirectorySeparatorChar),
+                "Personal presets did not follow the root.");
+            root = copyB;
+            Assert(NewFile == Path.Combine(copyA, TargetGuid, "settings.msgpack") &&
+                PersonalSettingsPaths.ApiSharedRoot(() => documents) == copyA,
+                "The running process switched roots after its launcher selection.");
+            PersonalSettingsPaths.TestLauncherRoot = PersonalSettingsPaths.CaptureLauncherRoot(() => copyB);
+            var b = StartDocuments();
+            Assert(b.Number == 5 && b.System_TestPublishedPresets.All(p => p.Id != "copy-a" && p.Id != "normal"),
+                "Copy B saw another profile's state.");
+            b.Number = 22;
+            PersonalSettingsPaths.TestLauncherRoot = PersonalSettingsPaths.CaptureLauncherRoot(() => copyA);
+            Assert(StartDocuments().Number == 11, "Copy A lost its value after copy B wrote.");
+            PersonalSettingsPaths.TestLauncherRoot = PersonalSettingsPaths.CaptureLauncherRoot(() => copyB);
+            Assert(StartDocuments().Number == 22, "Copy B lost its value after a restart.");
+
+            PersonalSettingsPaths.TestLauncherRoot = PersonalSettingsPaths.CaptureLauncherRoot(() => "  ");
+            Assert(NewFile == Path.Combine(documentsRoot, TargetGuid, "settings.msgpack"),
+                "A blank override changed the normal Documents location.");
+            var normal = StartDocuments();
+            Assert(normal.Number == 74 && normal.System_TestPublishedPresets.Single(p => p.Id == "normal").SourcePath == normalPreset,
+                "A normal start did not reopen its existing settings and preset.");
+            CollectionAssert.AreEqual(normalBytes, File.ReadAllBytes(normalFile));
+            CollectionAssert.AreEqual(normalPresetBytes, File.ReadAllBytes(normalPreset));
+        }
+
+        [TestMethod]
+        [DataRow("relative\\APIShared")]
+        [DataRow("\\APIShared")]
+        [DataRow("C:APIShared")]
+        public void RelativeSettingsRootFailsWithoutFallingBackToDocuments(string value)
+        {
+            PersonalSettingsPaths.TestLauncherRoot = PersonalSettingsPaths.CaptureLauncherRoot(() => value);
+            bool rejected = false;
+            try { StartDocuments(); }
+            catch (IOException) { rejected = true; }
+            Assert(rejected && !Directory.Exists(Path.Combine(testRoot, "Documents")), "A relative root was not rejected.");
+        }
+
         [TestMethod]
         public void UnreadableLegacyFileDoesNotCommitRelocationAndCanBeRetried()
         {
