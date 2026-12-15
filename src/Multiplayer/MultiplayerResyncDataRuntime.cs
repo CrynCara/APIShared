@@ -46,6 +46,9 @@ namespace APIShared.Multiplayer
         private static bool frozen;
         private static string manifestDigest;
         private static MultiplayerResyncDataSession session;
+        private static Presentation.IUiFrameWorkRegistration progressFrame;
+        private static string progressText;
+        private static long shownMiB = -1, shownExpected;
         internal static bool IsAvailable => channel != null && MultiplayerResyncNativeRuntime.IsDataAvailable;
         // An elected world rejects completion even before its local attempt has opened.
         internal static bool HasActiveAttempt => SimulationAgreement.IsResyncCohortAdmitted;
@@ -84,6 +87,9 @@ namespace APIShared.Multiplayer
                     Snapshot = packet => packet, // Formatter makes an immutable, private packet.
                     IsEnabled = () => HasActiveAttempt
                 });
+            if (!ApiShared.ForMod(APISharedPlugin.PluginGuid).Ui.TryRegisterBeforeRender(
+                "resync-transfer", RenderProgress, out progressFrame, out string reason))
+                NativeApiLog.Warning(log, "Resync progress unavailable: " + reason);
         }
         internal static bool TryRegister(Record record, out string reason)
         {
@@ -138,7 +144,7 @@ namespace APIShared.Multiplayer
                     checkpointProviders = Providers.Where(record => record.CaptureCheckpoint != null).ToArray();
                 }
                 frozen = true;
-                try { log?.LogInfo($"RESYNC_MANIFEST records={Providers.Count}/{MaxRecords} declared={Providers.Sum(r => (long)r.Maximum)} snapshotLimit={MaxTotalBytes}"); }
+                try { log?.LogInfo($"RESYNC_MANIFEST records={Providers.Count}/{MaxRecords} declared={Providers.Sum(r => (long)r.Maximum)} bufferBudget={BufferBudget}"); }
                 catch { /* Logging must not alter admission. */ }
                 return manifestDigest;
             }
@@ -162,18 +168,54 @@ namespace APIShared.Multiplayer
         private static void ApplyAgreement(bool enabled)
         {
             session?.Reset();
+            progressFrame?.Request();
             ResetCheckpoints();
         }
         internal static long? ActiveRepair => session?.ActiveRepair;
-        internal static void OnNativeStart() => session?.OnNativeStart();
+        internal static void OnNativeStart()
+        {
+            session?.OnNativeStart();
+            progressFrame?.SetContinuous(true);
+        }
+
+        // Vanilla resets the progress label in HUD_MPResync.Update. Use its existing
+        // text binding only. Never intercept ESC, change hit testing or cover other messages.
+        private static void RenderProgress()
+        {
+            if (session.ActiveRepair == null)
+            {
+                progressFrame.SetContinuous(false);
+                // A new native start can race the last frame of the previous repair.
+                if (session.ActiveRepair != null) progressFrame.SetContinuous(true);
+                var previous = CrusaderDE.MainViewModel.Instance;
+                if (progressText != null && previous != null && previous.MP_ResyncInfo == progressText)
+                    previous.MP_ResyncInfo = string.Empty;
+                progressText = null;
+                shownMiB = -1;
+                return;
+            }
+            if (!session.TryObserveTransfer(out long bytes, out long expected)) return;
+            const long unit = 1024 * 1024;
+            if (bytes < unit && expected < unit) return;
+            var view = CrusaderDE.MainViewModel.Instance;
+            if (view == null || !view.Show_HUD_MPResync ||
+                (!string.IsNullOrEmpty(view.MP_ResyncInfo) && view.MP_ResyncInfo != progressText)) return;
+            long mib = bytes / unit;
+            if (shownMiB != mib || shownExpected != expected)
+            {
+                shownMiB = mib;
+                shownExpected = expected;
+                progressText = expected < 0 ? $"Mods  ↑ {mib} MiB" :
+                    $"Mods  ↓ {(bytes == expected ? (expected + unit - 1) / unit : mib)} / {(expected + unit - 1) / unit} MiB";
+            }
+            view.MP_ResyncInfo = progressText;
+        }
         internal static void OnEngineRun() => session?.OnEngineRun();
         internal static bool AllowHostCompletion(long manager) => session?.AllowHostCompletion(manager) ?? !HasActiveAttempt;
         internal static bool AllowRemoteRepairPacket(int sender) => session?.AllowRemoteRepairPacket(sender) == true;
         internal static bool AllowRemoteCompletion(long manager, int sender) => session?.AllowRemoteCompletion(manager, sender) ?? !HasActiveAttempt;
         internal static bool BeforeNativeComplete() => session?.BeforeNativeComplete() ?? !HasActiveAttempt;
         internal static void OnNativeCompleted() => session?.OnNativeCompleted();
-        internal static byte[][] CaptureRecords(IReadOnlyList<Record> providers, byte[][] records, bool earlyOnly) =>
-            MultiplayerResyncDataSession.CaptureRecords(providers, records, earlyOnly);
         private static void ReportFault(MultiplayerResyncDataSession.Fault fault)
         {
             var owner = fault.ProviderFailure ? fault.Record.Owner : APISharedPlugin.PluginGuid;
@@ -196,7 +238,7 @@ namespace APIShared.Multiplayer
         {
             lock (Economy.WorkerProductionWorldSafety.EngineGate) action();
         }
-        private static void Completed(long repair, int records, int requested, int transferred)
+        private static void Completed(long repair, int records, int requested, long transferred)
         {
             CompleteCheckpointGeneration(repair);
             NativeApiLog.Info(log, $"RESYNC_DATA_COMPLETED repair={repair} records={records} " +

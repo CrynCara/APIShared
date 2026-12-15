@@ -478,7 +478,8 @@ host-authoritative restoration before Vanilla releases a repair. Registration
 options support periodic state comparisons and a deterministic rebuild selected
 by the host. Matching
 local records are reused and changed records are transferred in bounded
-windows. See [the provider contract](THIRD_PARTY_GUIDE.md#host-authoritative-mod-data-during-repair).
+windows. Snapshots above the 128 MiB memory budget use temporary storage
+within the same Vanilla repair. See [the provider contract](THIRD_PARTY_GUIDE.md#host-authoritative-mod-data-during-repair).
 
 `TryRegisterEarlyCapture` (0.67.0) opts a frozen record into early host
 capture. See [when to use early capture](THIRD_PARTY_GUIDE.md#early-capture-for-frozen-records).

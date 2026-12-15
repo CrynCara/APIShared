@@ -1206,10 +1206,15 @@ Keep Unity APIs, nested engine runs, saves and loads out of the callbacks.
 Registration is retained for the process. Use your own mission lifecycle to
 scope state and your own save record for persistence. The service accepts up
 to 1024 records in 0.89.0 (32 previously), with 16 MiB per record and
-128 MiB of actual serialized data per snapshot. Declared maxima do not reserve
-space. Capture includes frozen and late records together. Exceeding the limit
-fails the repair before publication. Keep snapshots compact to limit memory
-and transfer time. Protocol 4 peers must agree on the same manifest.
+a 128 MiB in-memory cache for serialized records on each peer. The cache
+budget does not limit total snapshot size. A larger repair uses one private
+temporary file on each peer that needs it, with automatic deletion on close.
+Frozen data is never recaptured. A client may temporarily store both discarded
+local data and incoming replacements on disk. Allow enough space for both.
+Unavailable storage, damaged data or a provider failure stops the repair
+before publication. Prepared replacements, capture results, protocol buffers
+and the managed heap need additional memory. Keep them compact.
+Protocol 5 requires the same manifest on all peers.
 Declare the consumer's actual bound; increasing the shared ceiling does not allocate
 that capacity eagerly or change the chunk size. Larger snapshots use the same
 versioned, hashed, bounded-window transfer. Peers must admit matching record
@@ -1228,6 +1233,9 @@ data. Repeated handshakes or progress notifications do not renew deadlines.
 There is no absolute duration limit for a steadily advancing transfer. The internal
 wire protocol changes the cohort digest, so older and newer implementations cannot
 admit the same repair cohort; consumer signatures and record schemas are unchanged.
+Long transfers display mod payload in MiB on the existing resync bar. The host
+counts bytes sent across all peers. Each client shows received and requested
+bytes. The normal ESC menu and its quit confirmation remain available.
 A changed roster, an exceeded inactivity deadline or a provider failure stops
 the agreed world through the existing terminal boundary. The guarantee
 requires the supported native image and matching gameplay packages.

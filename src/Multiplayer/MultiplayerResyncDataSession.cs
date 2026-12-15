@@ -30,7 +30,7 @@ namespace APIShared.Multiplayer
             internal Func<ulong, MultiplayerResyncDataPacket, NetworkSendResult> Send;
             internal Action<Action> UnderEngineMonitor;
             internal Action<Fault> ReportFault;
-            internal Action<long, int, int, int> Completed;
+            internal Action<long, int, int, long> Completed;
         }
         private readonly object Gate = new object();
         private readonly IReadOnlyList<Record> providers;
@@ -49,9 +49,37 @@ namespace APIShared.Multiplayer
             bindWorld = BindWorldOnUnity;
         }
         internal long? ActiveRepair => current?.Repair;
+        internal long TransferredBytes => current?.TransferredBytes ?? 0;
+
+        // Unity must not wait on capture/prepare or hold a UI lock during transport.
+        // Validate departures even while a peer has stopped sending packets.
+        internal bool TryObserveTransfer(out long bytes, out long expected)
+        {
+            bytes = expected = 0;
+            if (!Monitor.TryEnter(Gate)) return false;
+            try
+            {
+                var attempt = current;
+                if (!Live(attempt) || attempt.Released || attempt.Committed) return false;
+                long now = services.Timestamp();
+                if (now >= attempt.NextRosterCheck)
+                {
+                    attempt.NextRosterCheck = now + services.Frequency;
+                    if (!services.VerifyRoster(attempt.World))
+                    {
+                        Fail(attempt, "roster-changed", "transfer", "A participant left during multiplayer repair.");
+                        return false;
+                    }
+                }
+                bytes = attempt.TransferredBytes;
+                expected = attempt.IsHost ? -1 : attempt.ExpectedBytes;
+                return true;
+            }
+            finally { Monitor.Exit(Gate); }
+        }
         internal void Reset()
         {
-            lock (Gate) { current = null; observedWorld = null; repairNumber = 0; }
+            lock (Gate) { current?.Discard(); current = null; observedWorld = null; repairNumber = 0; }
         }
         private int EarlyRecordCount
         {
@@ -61,6 +89,7 @@ namespace APIShared.Multiplayer
         {
             internal Attempt(World world, long repair, int recordCount, Func<ulong> nonce)
             {
+                Records = new ResyncSnapshot(recordCount);
                 World = world; Repair = repair; IsHost = world.Host == world.Local;
                 foreach (int slot in world.Peers.Keys) PlayerMask |= 1 << slot;
                 if (IsHost)
@@ -77,14 +106,22 @@ namespace APIShared.Multiplayer
             internal readonly ulong Nonce;
             internal readonly Dictionary<ulong, Peer> Peers;
             internal readonly int PlayerMask;
-            internal byte[][] Local, Records;
+            internal readonly ResyncSnapshot Records;
+            internal byte[] Incoming;
+            internal void Discard()
+            {
+                Incoming = null;
+                Prepared = null;
+                Records.Dispose();
+            }
             internal byte[] Manifest, ManifestHash;
             internal object[] Prepared;
-            internal long Deadline, NextHello;
+            internal long Deadline, NextHello, NextRosterCheck;
             internal bool RosterVerified, ReadySubmitted, Released, Committed;
             internal Fault Fault;
             internal int ReceiveIndex = -1, Received;
-            internal int RequestedRecords, TransferredBytes, Advance;
+            internal int RequestedRecords, Advance;
+            internal long TransferredBytes, ExpectedBytes;
         }
 
         internal sealed class Fault
@@ -141,14 +178,15 @@ namespace APIShared.Multiplayer
                 { Fail(current, "overlapping-repair", "start", "A new native repair overlapped an unfinished repair."); return; }
                 if (!ReferenceEquals(observedWorld, world))
                 { observedWorld = world; repairNumber = 0; }
+                current?.Discard();
                 var attempt = current = new Attempt(world, ++repairNumber, providers.Count, services.NewNonce);
                 try
                 {
                     if (!attempt.IsHost)
-                        attempt.Local = CaptureRecords(providers, new byte[providers.Count][], earlyOnly: false);
+                        CaptureRecords(providers, attempt.Records, earlyOnly: false);
                     else if (EarlyRecordCount != 0)
                     {
-                        attempt.Records = CaptureRecords(providers, new byte[providers.Count][], earlyOnly: true);
+                        CaptureRecords(providers, attempt.Records, earlyOnly: true);
                         if (EarlyRecordCount == providers.Count) SetManifest(attempt);
                     }
                 }
@@ -202,9 +240,10 @@ namespace APIShared.Multiplayer
                             });
                         }
                     }
-                    if (attempt.Records == null || attempt.ReceiveIndex >= 0 || attempt.Prepared != null ||
+                    if (attempt.Manifest == null || attempt.ReceiveIndex >= 0 || attempt.Prepared != null ||
                         !services.IsClientReady()) return;
-                    attempt.Prepared = Prepare(attempt.Records);
+                    attempt.Prepared = Prepare(attempt.Records, release: true);
+                    attempt.Records.Dispose();
                     QueueUnity(attempt, () =>
                     {
                         if (!Live(attempt)) return;
@@ -245,7 +284,7 @@ namespace APIShared.Multiplayer
                         long now = services.Timestamp();
                         SetDeadline(attempt, now);
                         foreach (var peer in attempt.Peers.Values) peer.Deadline = attempt.Deadline;
-                        attempt.Records = CaptureRecords(providers, attempt.Records ?? new byte[providers.Count][], earlyOnly: false);
+                        CaptureRecords(providers, attempt.Records, earlyOnly: false);
                         attempt.Prepared = Prepare(attempt.Records);
                         if (attempt.Manifest == null)
                         {
@@ -261,6 +300,7 @@ namespace APIShared.Multiplayer
                     { Fail(attempt, "queue-full", "host-completion", "The host Chore queue is full at resync completion."); return false; }
                     // Vanilla queues the outgoing Chore 67 before executing it locally.
                     // Publish the prepared host state while the queue is still untouched.
+                    attempt.Records.Dispose();
                     Commit(attempt);
                     attempt.Released = true;
                     return true;
@@ -339,6 +379,7 @@ namespace APIShared.Multiplayer
             {
                 completed = current;
                 if (completed?.Committed != true) return;
+                completed.Discard();
                 current = null;
             }
             services.Completed(completed.Repair, providers.Count, completed.RequestedRecords, completed.TransferredBytes);
@@ -364,38 +405,34 @@ namespace APIShared.Multiplayer
         private void SetDeadline(Attempt attempt, long now) =>
             attempt.Deadline = now + TransferTimeoutSeconds * services.Frequency;
 
-        internal static byte[][] CaptureRecords(IReadOnlyList<Record> providers, byte[][] records, bool earlyOnly)
+        internal static void CaptureRecords(IReadOnlyList<Record> providers, ResyncSnapshot records, bool earlyOnly)
         {
-            // Account for previously frozen records before adding any late captures.
-            long total = 0;
-            foreach (var existing in records) total += existing?.Length ?? 0;
-            if (total > MaxTotalBytes) throw new InvalidDataException("Frozen resync snapshot exceeds shared capacity.");
-            for (int i = 0; i < records.Length; i++)
+            for (int i = 0; i < providers.Count; i++)
             {
                 var provider = providers[i];
-                if (records[i] != null || earlyOnly && !provider.CaptureAtStart) continue;
-                byte[] bytes;
+                if (records.Has(i) || earlyOnly && !provider.CaptureAtStart) continue;
                 try
                 {
-                    bytes = provider.Capture();
+                    byte[] bytes = provider.Capture();
                     if (bytes == null || bytes.Length > provider.Maximum)
                         throw new InvalidDataException("Resync provider exceeded its declared bound: " + provider.Id);
-                    if ((total += bytes.Length) > MaxTotalBytes)
-                        throw new InvalidDataException("Combined resync snapshot exceeds shared capacity at " + provider.Id);
+                    records.Store(i, bytes);
                 }
                 catch (Exception error) { throw new RecordFailure(provider, "capture", error); }
-                records[i] = (byte[])bytes.Clone();
             }
-            return records;
         }
 
-        private object[] Prepare(byte[][] bytes)
+        private object[] Prepare(ResyncSnapshot records, bool release = false)
         {
             var replacement = new object[providers.Count];
             for (int i = 0; i < replacement.Length; i++)
             {
                 var provider = providers[i];
-                try { replacement[i] = provider.Prepare(bytes[i]); }
+                try
+                {
+                    replacement[i] = provider.Prepare(records.Read(i));
+                    if (release) records.Remove(i);
+                }
                 catch (Exception error) { throw new RecordFailure(provider, "prepare", error); }
             }
             return replacement;
@@ -423,7 +460,12 @@ namespace APIShared.Multiplayer
                 phase, reason, attempt?.Repair, record, peerSlot,
                 providerFailure?.InnerException ?? error, providerFailure != null,
                 holdsEngineMonitor ? services.SampleFaultTick?.Invoke(attempt?.World.Session) : null);
-            if (attempt != null) attempt.Fault = fault;
+            if (attempt != null)
+            {
+                attempt.Fault = fault;
+                try { attempt.Discard(); }
+                catch (IOException) { /* The original fault must still reach the terminal guard. */ }
+            }
             if (holdsEngineMonitor)
             {
                 ReportFault(fault);

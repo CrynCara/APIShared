@@ -200,7 +200,8 @@ namespace APISharedTests
                 state => state.Length.ToString(), _ => { }, new MultiplayerResyncRecordOptions<string>(), out var required, out reason), reason);
             Assert.AreSame(snapshot, required.Capture());
             snapshot = null;
-            var failure = Assert.Throws<Exception>(() => MultiplayerResyncDataRuntime.CaptureRecords(new[] { required }, new byte[1][], false));
+            using var missing = new ResyncSnapshot(1);
+            var failure = Assert.Throws<Exception>(() => MultiplayerResyncDataSession.CaptureRecords(new[] { required }, missing, false));
             Assert.IsInstanceOfType<System.IO.InvalidDataException>(failure.InnerException);
         }
 
@@ -330,17 +331,18 @@ namespace APISharedTests
                 new MultiplayerResyncDataRuntime.Record("mod", "late", 1, 1,
                     () => { lateCaptures++; return new[] { history[0] }; }, _ => null, _ => { }, false)
             };
-            var records = MultiplayerResyncDataRuntime.CaptureRecords(providers, new byte[2][], earlyOnly: true);
+            using var records = new ResyncSnapshot(2);
+            MultiplayerResyncDataSession.CaptureRecords(providers, records, earlyOnly: true);
             Assert.AreEqual(1, earlyCaptures);
             Assert.AreEqual(0, lateCaptures);
-            Assert.IsNull(records[1]);
+            Assert.IsFalse(records.Has(1));
 
             history[0] = 42;
-            MultiplayerResyncDataRuntime.CaptureRecords(providers, records, earlyOnly: false);
+            MultiplayerResyncDataSession.CaptureRecords(providers, records, earlyOnly: false);
             Assert.AreEqual(1, earlyCaptures);
             Assert.AreEqual(1, lateCaptures);
-            CollectionAssert.AreEqual(new byte[] { 17 }, records[0]);
-            CollectionAssert.AreEqual(new byte[] { 42 }, records[1]);
+            CollectionAssert.AreEqual(new byte[] { 17 }, records.Read(0));
+            CollectionAssert.AreEqual(new byte[] { 42 }, records.Read(1));
         }
 
         [TestMethod]
