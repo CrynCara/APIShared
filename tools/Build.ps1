@@ -82,7 +82,7 @@ try {
             Invoke-Tool 'dotnet' @('test', (Join-Path $root ('tests/' + $project)), '--configuration', 'Release', "-p:GameDir=$game", "-p:ExtenderDir=$extender", '--logger', ('trx;LogFileName='+$resultName), '--results-directory', $results)
         }
     }
-    foreach ($suite in @('AiMarketSell.NativeTests','PlagueHeight.NativeTests','AiMilitary.NativeTests','WorkerProductionBonus.NativeTests','RegionSearchCapacity.NativeTests')) {
+    foreach ($suite in @('AiMarketSell.NativeTests','PlagueHeight.NativeTests','AiMilitary.NativeTests','WorkerProductionBonus.NativeTests','RegionSearchCapacity.NativeTests','FoodRations.NativeTests')) {
         Invoke-ApiBuildStep $context $suite -Action {
             Invoke-Tool 'dotnet' @('run', '--project', (Join-Path $root ("tests/$suite/$suite.csproj")),
                 '--configuration', 'Release', "-p:GameDir=$game", "-p:ExtenderDir=$extender", '--',
