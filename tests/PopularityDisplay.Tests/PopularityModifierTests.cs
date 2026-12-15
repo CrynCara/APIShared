@@ -15,16 +15,16 @@ public sealed class PopularityModifierTests
         const PopularitySource five = PopularitySource.FoodVarietyPopModifierFiveOrMoreTypes;
         string owner = Guid.NewGuid().ToString();
         Assert.IsTrue(PopularityOverrides.TryRegister(owner, "four", out var baseline, out _));
-        Assert.IsTrue(PopularityOverrides.TryRegister(owner, "five", out var extended, out _));
+        Assert.IsTrue(PopularityOverrides.TryRegister(owner, "five", out var extended, out _, 10));
 
-        void Check(int role, bool fiveOrMore, int expected)
+        void Check(int role, int count, int expected)
         {
             var selection = PopularitySelection.ForKind(role);
-            Assert.AreEqual(expected, PopularitySelection.ResolveFoodVariety(75, selection, fiveOrMore));
+            Assert.AreEqual(expected, PopularitySelection.ResolveFoodVariety(75, selection, count));
             var parameters = new APIShared.ScriptExtenderFixes.PopularityParameters(new SHCDESE.GameGlobals.GameGlobalsManager());
             var report = new APIShared.ScriptExtenderFixes.PopularityReport
                 { FoodTypes = 4, Population = 10, FoodAvailable = 4, Variety = 75, Rations = 25, Food = 100, Total = 125 };
-            var corrected = report.Correct(parameters.Refresh(selection, fiveOrMore), selection);
+            var corrected = report.Correct(parameters.Refresh(selection, count), selection);
             Assert.AreEqual(expected, corrected.Variety);
             Assert.AreEqual(25 + expected, corrected.Food);
             Assert.AreEqual(50 + expected, corrected.Total);
@@ -32,18 +32,37 @@ public sealed class PopularityModifierTests
 
         try
         {
-            Check(1, false, 75);
-            Check(1, true, 100);
-            Assert.AreEqual(50, PopularitySelection.ResolveFoodVariety(50, PopularitySelection.ForKind(1), true));
-            baseline.SetContributions(new Dictionary<PopularitySource, PopularityOverrideValues> { [four] = new(0, -2) });
-            Check(1, true, 0);
-            Check(2, true, -50);
-            Check(1, false, 0);
+            Check(1, 4, 75);
+            Check(1, 5, 100);
+            Check(1, 6, 125);
+            Check(1, 12, 275);
+            Assert.AreEqual(75, PopularitySelection.ResolveFoodVariety(50, PopularitySelection.ForKind(1), 5));
+            baseline.SetContributions(null, 0.5m, 0);
+            Check(1, 4, 75);
+            Check(1, 5, 88);
+            Check(1, 6, 100);
+            Check(1, 12, 175);
+            Check(2, 4, 75);
+            Check(2, 5, 75);
+            Check(2, 6, 75);
+            Check(2, 12, 75);
+            Assert.AreEqual(3.5m.ToString("0.#"),
+                APIShared.ScriptExtenderFixes.PopularityPresentation.FoodPoints(88));
+
+            baseline.SetContributions(new Dictionary<PopularitySource, PopularityOverrideValues> { [four] = new(0, -2) }, 0.5m, 0);
+            Check(1, 5, 13);
+            Check(2, 5, -50);
+            Check(1, 4, 0);
+            Assert.ThrowsExactly<ArgumentOutOfRangeException>(() => baseline.SetContributions(null, 0.25m, null));
+            Check(1, 5, 13);
             extended.SetModifiers(new Dictionary<PopularitySource, PopularityModifierValues>
-                { [five] = new(ValueModifierContribution.FixedValue(2), ValueModifierContribution.Factor(2)) });
-            Check(1, true, 50);
-            Check(2, true, -100);
-            Check(2, false, -50);
+                { [five] = new(ValueModifierContribution.FixedValue(2), ValueModifierContribution.Factor(2)) }, null, 0);
+            Check(1, 5, 50);
+            Check(2, 5, -100);
+            Check(2, 4, -50);
+            extended.SetModifiers(null, 1, null);
+            Check(1, 5, 25);
+            Check(2, 6, -50);
         }
         finally
         {

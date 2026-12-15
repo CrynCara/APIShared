@@ -43,7 +43,7 @@ namespace APIShared.ScriptExtenderFixes
             int player = PlayerPerspectiveAPI.GetViewedPlayerId();
             var selection = Economy.PopularityPlayerRuntime.CaptureReport(player);
             return new PopularityDisplayCapture(current,
-                parameters.Refresh(selection, Economy.FoodRations.GetVarietyEaten(player) >= 5), selection);
+                parameters.Refresh(selection, Economy.FoodRations.GetVarietyEaten(player)), selection);
         }
     }
 }

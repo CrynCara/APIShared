@@ -1191,7 +1191,9 @@ APIShared.Economy.PopularityModifierValues | public APIShared.Modifiers.ValueMod
 APIShared.Economy.PopularityModifierValues | public APIShared.Modifiers.ValueModifierContribution Human { get; }
 APIShared.Economy.PopularityOverrideRegistration | public sealed class APIShared.Economy.PopularityOverrideRegistration
 APIShared.Economy.PopularityOverrideRegistration | public void SetContributions(System.Collections.Generic.IReadOnlyDictionary<APIShared.Economy.PopularitySource, APIShared.Economy.PopularityOverrideValues> contributions)
+APIShared.Economy.PopularityOverrideRegistration | public void SetContributions(System.Collections.Generic.IReadOnlyDictionary<APIShared.Economy.PopularitySource, APIShared.Economy.PopularityOverrideValues> contributions, decimal? humanPerExtraType, decimal? aiPerExtraType)
 APIShared.Economy.PopularityOverrideRegistration | public void SetModifiers(System.Collections.Generic.IReadOnlyDictionary<APIShared.Economy.PopularitySource, APIShared.Economy.PopularityModifierValues> contributions)
+APIShared.Economy.PopularityOverrideRegistration | public void SetModifiers(System.Collections.Generic.IReadOnlyDictionary<APIShared.Economy.PopularitySource, APIShared.Economy.PopularityModifierValues> contributions, decimal? humanPerExtraType, decimal? aiPerExtraType)
 APIShared.Economy.PopularityOverrideValues | public struct APIShared.Economy.PopularityOverrideValues
 APIShared.Economy.PopularityOverrideValues | public .ctor(int? humanPoints, int? aiPoints)
 APIShared.Economy.PopularityOverrideValues | public int? AIPoints { get; }

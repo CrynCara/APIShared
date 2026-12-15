@@ -64,6 +64,7 @@ namespace APIShared.ScriptExtenderFixes
             Events=s.fairs_popularity+s.plague_popularity+s.wolves_popularity+s.bandits_popularity+s.fire_popularity+s.marriage_popularity+s.jester_popularity
         };
         private static string Points(int value) => (value / 25).ToString();
+        internal static string FoodPoints(int value) => (value / 25m).ToString("0.#");
         private static void Apply(MainViewModel vm, EngineInterface.PlayState s, PopularityReport old, PopularityReport value)
         {
             if (value.Total != old.Total)
@@ -77,12 +78,12 @@ namespace APIShared.ScriptExtenderFixes
             {
                 case 4: // Granary, including uncommitted ration preview.
                     if (value.Rations != old.Rations) vm.InGranaryRationsPopText = Points(value.Rations);
-                    if (value.Variety != old.Variety && s.food_types_eaten > 1) vm.InGranaryTypesPopFoodText = Points(value.Variety);
+                    if (value.Variety != old.Variety && s.food_types_eaten > 1) vm.InGranaryTypesPopFoodText = FoodPoints(value.Variety);
                     break;
                 case 2: if (value.Tax != old.Tax) vm.InKeepTaxPopText = Points(value.Tax); break;
                 case 3: if (value.Ale != old.Ale) vm.InInnPopularityText = Points(value.Ale); break;
                 case 69: case 72:
-                    if (value.Food != old.Food) vm.PopReportFoodText = Points(value.Food);
+                    if (value.Food != old.Food) vm.PopReportFoodText = FoodPoints(value.Food);
                     if (value.Tax != old.Tax) vm.PopReportTaxText = Points(value.Tax);
                     if (value.Crowding != old.Crowding) vm.PopReportCrowdingText = Points(value.Crowding);
                     if (value.Fear != old.Fear) vm.PopReportFearFactorText = Points(value.Fear);
@@ -92,7 +93,7 @@ namespace APIShared.ScriptExtenderFixes
                     if (value.Events != old.Events) vm.PopReportEventsText = Points(value.Events);
                     if (value.Events != old.Events && s.app_sub_mode == 72)
                         vm.HUDBuildingPanel.RefShowEventsButton.Visibility = value.Events == 0 ? Noesis.Visibility.Hidden : Noesis.Visibility.Visible;
-                    if (value.Total != old.Total) vm.PopReportTotalText = Points(value.Total);
+                    if (value.Total != old.Total) vm.PopReportTotalText = FoodPoints(value.Total);
                     break;
                 case 73: if (value.Fear != old.Fear) vm.FFReportFearFactorText = Points(value.Fear); break;
                 case 79:

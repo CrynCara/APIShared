@@ -65,8 +65,8 @@ namespace APIShared.Economy
     /// <para>One unit is one native food unit. The ration level changes only how fast food is eaten.
     /// A player whose only food is a registered one is fed.</para>
     /// <para>Food variety: registered foods that are in store when a unit is eaten count as types.
-    /// The native variety value stays capped at four; five or more types use the shared
-    /// <see cref="PopularitySource.FoodVarietyPopModifierFiveOrMoreTypes"/> contribution.</para>
+    /// The native variety value stays capped at four; each type beyond four adds one point by default.
+    /// Popularity registrations may change the increment or override the total.</para>
     /// <para>State: the service owns the eaten but not yet withdrawn units and the "do not eat"
     /// flag per food and player, the food types at the last eat event and the rotation position per
     /// player. It saves them in one versioned record keyed by owner GUID and food ID, restores them

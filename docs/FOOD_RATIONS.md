@@ -52,11 +52,14 @@ and storing the food as before.
 - **Variety.** The native variety value stays capped at four, because the native
   popularity calculation pays for two, three and four types only. While five or more
   types were counted at the last eat event, the existing APIShared popularity calculation
-  and reports use `PopularitySource.FoodVarietyPopModifierFiveOrMoreTypes`. The default
-  is four report points. An effective four-type policy (including an explicit zero)
-  becomes the default for this tier until a mod supplies a five-or-more policy.
-  Use `PopularityOverrides` for separate human and AI values or modifiers.
-  Six types use the same tier as five.
+  and reports add one point per type beyond four to the effective four-type value.
+  The three-argument overloads of `PopularityOverrideRegistration.SetContributions`
+  and `SetModifiers` set separate human and AI increments from 0 to 6 in half points.
+  A null role inherits the next matching registration or the one-point default.
+  With three points at four types and an increment of 0.5, five types give 3.5
+  shown points, six give 4, and twelve give 7. The total increment rounds once to
+  the nearest native unit, rounding half units up. An explicit fixed
+  `PopularitySource.FoodVarietyPopModifierFiveOrMoreTypes` still takes precedence.
 - **Withdrawal.** An eaten unit becomes debt. The service's tick callback asks the owner
   to remove the debt in the next simulation tick. `TryRegisterStoredGood` removes it from
   the player's Granaries, smallest quantity first, then lowest building ID.

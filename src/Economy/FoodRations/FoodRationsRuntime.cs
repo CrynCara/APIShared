@@ -499,12 +499,12 @@ namespace APIShared.Economy
         internal static int ResolveVariety(int original, PopularitySelection selection, int player)
         {
             byte* data = FoodRationsNativeRuntime.Data;
-            bool extended = data != null && player >= 1 && player <= FoodRationsLayout.Players &&
-                *(int*)(data + A.VarietyEaten + 4 * player) > A.NativeFoods;
-            int value = PopularitySelection.ResolveFoodVariety(original, selection, extended);
-            if (extended)
+            int types = data != null && player >= 1 && player <= FoodRationsLayout.Players
+                ? *(int*)(data + A.VarietyEaten + 4 * player) : A.NativeFoods;
+            int value = PopularitySelection.ResolveFoodVariety(original, selection, types);
+            if (types > A.NativeFoods)
             {
-                long difference = (long)value - PopularitySelection.ResolveFoodVariety(original, selection, false);
+                long difference = (long)value - PopularitySelection.ResolveFoodVariety(original, selection, A.NativeFoods);
                 *(int*)(data + A.LastBonus + 4 * player) = (int)Math.Max(int.MinValue, Math.Min(int.MaxValue, difference));
             }
             return value;

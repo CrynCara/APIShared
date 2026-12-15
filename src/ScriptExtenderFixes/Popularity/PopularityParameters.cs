@@ -68,16 +68,16 @@ namespace APIShared.ScriptExtenderFixes
         }
         internal IReadOnlyDictionary<string, int> Refresh()
             => Refresh(Economy.PopularitySelection.Legacy);
-        internal IReadOnlyDictionary<string, int> Refresh(Economy.PopularitySelection selection, bool extendedVariety = false)
+        internal IReadOnlyDictionary<string, int> Refresh(Economy.PopularitySelection selection, int foodVariety = 4)
         {
             changed.Clear();
             foreach (var entry in entries)
             {
                 int value = entry.Read();
-                if (extendedVariety && entry.Source == (int)Economy.PopularitySource.FoodVarietyPopModifierFourTypes)
+                if (foodVariety > 4 && entry.Source == (int)Economy.PopularitySource.FoodVarietyPopModifierFourTypes)
                 {
                     changed.Add(nameof(Economy.PopularitySource.FoodVarietyPopModifierFiveOrMoreTypes),
-                        Economy.PopularitySelection.ResolveFoodVariety(value, selection, true));
+                        Economy.PopularitySelection.ResolveFoodVariety(value, selection, foodVariety));
                 }
                 if(entry.Source>=0) value=Economy.PopularitySelection.Resolve(value,selection,entry.Source);
                 if (value != entry.Vanilla || (entry.Source>=0 && selection?.Sources!=null && selection.Sources[entry.Source].HasValue)) changed.Add(entry.Name, value);

@@ -90,7 +90,7 @@ namespace APIShared.Economy
         /// <summary>Override the SE FairsPopularityEventModifier parameter in whole report points.</summary>
         FairsPopularityEventModifier = 39,
         /// <summary>Total food-variety contribution at five or more types, when FoodRations is active.</summary>
-        /// <remarks>Defaults to four report points, or the effective four-type value if configured.</remarks>
+        /// <remarks>With no explicit override, the four-type value plus the per-type increment applies.</remarks>
         FoodVarietyPopModifierFiveOrMoreTypes = 40,
     }
     /// <summary>Absolute whole report points by controller type. Null leaves that controller type untouched.</summary>
@@ -128,33 +128,42 @@ namespace APIShared.Economy
             }
             diagnostic=null; return true;
         }
-        internal static void Set(PopularityOverrideRegistration registration,IReadOnlyDictionary<PopularitySource,PopularityOverrideValues> values)
+        internal static void Set(PopularityOverrideRegistration registration,IReadOnlyDictionary<PopularitySource,PopularityOverrideValues> values, decimal? humanPerExtraType = null, decimal? aiPerExtraType = null)
         {
+            int? humanStep = ToHalfPoints(humanPerExtraType), aiStep = ToHalfPoints(aiPerExtraType);
             var copied=new Dictionary<PopularitySource,PopularityOverrideValues>();
             if(values!=null) foreach(var pair in values) {
                 if(!Enum.IsDefined(typeof(PopularitySource),pair.Key)) throw new ArgumentException("Unknown popularity source.",nameof(values));
                 copied.Add(pair.Key,new PopularityOverrideValues(ToUnits(pair.Value.HumanPoints),ToUnits(pair.Value.AIPoints)));
             }
             lock(sync) {
+                registration.HumanStep = humanStep; registration.AiStep = aiStep;
                 registration.Values=copied; registration.Modifiers=new Dictionary<PopularitySource,PopularityModifierValues>();
                 Publish();
             }
         }
-        internal static void SetModifiers(PopularityOverrideRegistration registration,IReadOnlyDictionary<PopularitySource,PopularityModifierValues> values)
+        internal static void SetModifiers(PopularityOverrideRegistration registration,IReadOnlyDictionary<PopularitySource,PopularityModifierValues> values, decimal? humanPerExtraType = null, decimal? aiPerExtraType = null)
         {
+            int? humanStep = ToHalfPoints(humanPerExtraType), aiStep = ToHalfPoints(aiPerExtraType);
             var copied=new Dictionary<PopularitySource,PopularityModifierValues>();
             if(values!=null) foreach(var pair in values) {
                 if(!Enum.IsDefined(typeof(PopularitySource),pair.Key)) throw new ArgumentException("Unknown popularity source.",nameof(values));
                 copied.Add(pair.Key,pair.Value);
             }
-            lock(sync) {registration.Values=new Dictionary<PopularitySource,PopularityOverrideValues>();registration.Modifiers=copied;Publish();}
+            lock(sync) {
+                registration.HumanStep = humanStep; registration.AiStep = aiStep;
+                registration.Values=new Dictionary<PopularitySource,PopularityOverrideValues>();registration.Modifiers=copied;Publish();
+            }
         }
         private static void Publish()
         {
                 int count=SourceCount; var human=new int?[count]; var ai=new int?[count];
                 var h=new List<ValueModifierContribution>[count];var a=new List<ValueModifierContribution>[count];
                 var typedH=new bool[count];var typedA=new bool[count];
+                int? humanStep = null, aiStep = null;
                 foreach(var item in entries) {
+                  humanStep = item.HumanStep ?? humanStep;
+                  aiStep = item.AiStep ?? aiStep;
                   foreach(var pair in item.Values) {
                     if(pair.Value.HumanPoints.HasValue) human[(int)pair.Key]=pair.Value.HumanPoints;
                     if(pair.Value.AIPoints.HasValue) ai[(int)pair.Key]=pair.Value.AIPoints;
@@ -170,16 +179,26 @@ namespace APIShared.Economy
                 }
                 var hp=new ValueModifierPlan[count];var ap=new ValueModifierPlan[count];
                 for(int i=0;i<count;i++){if(typedH[i])hp[i]=ValueModifierPlan.Create(h[i]);if(typedA[i])ap[i]=ValueModifierPlan.Create(a[i]);}
-                PopularitySelection.SetSources(human,ai,hp,ap);
+                PopularitySelection.SetSources(human,ai,hp,ap,humanStep,aiStep);
         }
         private static void Add(List<ValueModifierContribution>[] values,int key,ValueModifierContribution value)
         {if(values[key]==null)values[key]=new List<ValueModifierContribution>();values[key].Add(value);}
+        private static int? ToHalfPoints(decimal? points)
+        {
+            if (!points.HasValue) return null;
+            decimal halves = points.Value >= 0 && points.Value <= 6 ? points.Value * 2 : -1;
+            if (halves < 0 || halves != decimal.Truncate(halves))
+                throw new ArgumentOutOfRangeException(nameof(points), "Use 0 to 6 points in half-point increments.");
+            return (int)halves;
+        }
+
         internal static int? ToUnits(int? points) => points.HasValue?(int?)checked(points.Value*25):null;
     }
     /// <summary>A retained ordinary-popularity owner registration; use an empty configuration to deactivate.</summary>
     public sealed class PopularityOverrideRegistration
     {
         internal readonly string Owner,Id; internal readonly int Order;
+        internal int? HumanStep, AiStep;
         internal Dictionary<PopularitySource,PopularityOverrideValues> Values=new Dictionary<PopularitySource,PopularityOverrideValues>();
         internal Dictionary<PopularitySource,PopularityModifierValues> Modifiers=new Dictionary<PopularitySource,PopularityModifierValues>();
         internal PopularityOverrideRegistration(string owner,string id,int order){Owner=owner;Id=id;Order=order;}
@@ -187,11 +206,27 @@ namespace APIShared.Economy
         /// <remarks>Copies inputs. Unknown source keys or points*25 overflow throw without changing active state.
         /// Null role values permit earlier applicable policies or the original SE value; zero is an explicit override.</remarks>
         public void SetContributions(IReadOnlyDictionary<PopularitySource,PopularityOverrideValues> contributions) => PopularityOverrides.Set(this,contributions);
+
+        /// <summary>Atomically sets the sources and the increment per variety type above four.</summary>
+        /// <param name="contributions">Role-specific source policies, or null.</param>
+        /// <param name="humanPerExtraType">Human increment, 0 to 6 in half points, or null to inherit.</param>
+        /// <param name="aiPerExtraType">AI increment, 0 to 6 in half points, or null to inherit.</param>
+        public void SetContributions(IReadOnlyDictionary<PopularitySource, PopularityOverrideValues> contributions,
+            decimal? humanPerExtraType, decimal? aiPerExtraType) =>
+            PopularityOverrides.Set(this, contributions, humanPerExtraType, aiPerExtraType);
         /// <summary>Atomically replaces this registration with staged role-specific modifiers in report points.</summary>
         /// <remarks>Inputs are copied. Null/empty disables both old and typed configuration. Before factors apply to
         /// the original SE contribution; ordered fixed contributions, including legacy registrations, take precedence.
         /// After factors follow the winning fixed value. Final whole points round away from zero and clamp before *25.</remarks>
         public void SetModifiers(IReadOnlyDictionary<PopularitySource,PopularityModifierValues> contributions) => PopularityOverrides.SetModifiers(this,contributions);
+
+        /// <summary>Atomically sets the sources and the increment per variety type above four.</summary>
+        /// <param name="contributions">Role-specific source policies, or null.</param>
+        /// <param name="humanPerExtraType">Human increment, 0 to 6 in half points, or null to inherit.</param>
+        /// <param name="aiPerExtraType">AI increment, 0 to 6 in half points, or null to inherit.</param>
+        public void SetModifiers(IReadOnlyDictionary<PopularitySource, PopularityModifierValues> contributions,
+            decimal? humanPerExtraType, decimal? aiPerExtraType) =>
+            PopularityOverrides.SetModifiers(this, contributions, humanPerExtraType, aiPerExtraType);
     }
     // Combined publication is shared by simulation and UI. Each role object is built
     // on writes, never per calculation; one capture fixes both sources and fear.
@@ -200,39 +235,43 @@ namespace APIShared.Economy
         internal readonly int?[] Sources;
         internal readonly FearPopularity.Selection Fear;
         private readonly ValueModifierPlan[] modifiers;
-        internal PopularitySelection(int?[] sources,FearPopularity.Selection fear,ValueModifierPlan[] modifiers=null){Sources=sources;Fear=fear;this.modifiers=modifiers;}
+        private readonly int extraTypeHalfPoints;
+        internal PopularitySelection(int?[] sources,FearPopularity.Selection fear,ValueModifierPlan[] modifiers=null,int? step=null){Sources=sources;Fear=fear;this.modifiers=modifiers;extraTypeHalfPoints=step ?? 2;}
         private sealed class State {
             internal readonly PopularitySelection Human,AI,Legacy;
             internal readonly bool Targeted;
-            internal State(int?[] h,int?[] a,FearPopularity.Selection fh,FearPopularity.Selection fa,FearPopularity.Selection fl,ValueModifierPlan[] hm=null,ValueModifierPlan[] am=null) {
-                Human=new PopularitySelection(h,fh,hm);AI=new PopularitySelection(a,fa,am);Legacy=new PopularitySelection(null,fl);
-                Targeted=Has(h)||Has(a)||HasPlans(hm)||HasPlans(am)||!ReferenceEquals(fh,fl)||!ReferenceEquals(fa,fl);
+            internal State(int?[] h,int?[] a,FearPopularity.Selection fh,FearPopularity.Selection fa,FearPopularity.Selection fl,ValueModifierPlan[] hm=null,ValueModifierPlan[] am=null,int? hs=null,int? aas=null) {
+                Human=new PopularitySelection(h,fh,hm,hs);AI=new PopularitySelection(a,fa,am,aas);Legacy=new PopularitySelection(null,fl);
+                Targeted=hs.HasValue||aas.HasValue||Has(h)||Has(a)||HasPlans(hm)||HasPlans(am)||!ReferenceEquals(fh,fl)||!ReferenceEquals(fa,fl);
             }
             private static bool HasPlans(ValueModifierPlan[] values){if(values!=null)foreach(var v in values)if(v!=null)return true;return false;}
             private static bool Has(int?[] values){if(values!=null)foreach(var v in values)if(v.HasValue)return true;return false;}
         }
         private static readonly object sync=new object();
         private static int?[] human,ai;
+        private static int? humanStep,aiStep;
         private static ValueModifierPlan[] humanModifiers,aiModifiers;
         private static FearPopularity.Selection fearHuman,fearAI,fearLegacy;
         private static State current=new State(null,null,null,null,null);
         internal static void SetSources(int?[] h,int?[] a)=>SetSources(h,a,null,null);
-        internal static void SetSources(int?[] h,int?[] a,ValueModifierPlan[] hm,ValueModifierPlan[] am){lock(sync){human=h;ai=a;humanModifiers=hm;aiModifiers=am;Volatile.Write(ref current,new State(h,a,fearHuman,fearAI,fearLegacy,hm,am));}}
-        internal static void SetFear(FearPopularity.Selection h,FearPopularity.Selection a,FearPopularity.Selection legacy){lock(sync){fearHuman=h;fearAI=a;fearLegacy=legacy;Volatile.Write(ref current,new State(human,ai,h,a,legacy,humanModifiers,aiModifiers));}}
+        internal static void SetSources(int?[] h,int?[] a,ValueModifierPlan[] hm,ValueModifierPlan[] am,int? hs=null,int? aas=null){lock(sync){human=h;ai=a;humanModifiers=hm;aiModifiers=am;humanStep=hs;aiStep=aas;Volatile.Write(ref current,new State(h,a,fearHuman,fearAI,fearLegacy,hm,am,hs,aas));}}
+        internal static void SetFear(FearPopularity.Selection h,FearPopularity.Selection a,FearPopularity.Selection legacy){lock(sync){fearHuman=h;fearAI=a;fearLegacy=legacy;Volatile.Write(ref current,new State(human,ai,h,a,legacy,humanModifiers,aiModifiers,humanStep,aiStep));}}
         internal static PopularitySelection Legacy => Volatile.Read(ref current).Legacy;
         internal static PopularitySelection Capture(int playerId,IntPtr resources){var state=Volatile.Read(ref current);if(!state.Targeted)return state.Legacy;int kind=PopularityPlayerRuntime.Classify(playerId,resources);return kind==1?state.Human:kind==2?state.AI:state.Legacy;}
         internal static PopularitySelection ForKind(int kind){var s=Volatile.Read(ref current);return kind==1?s.Human:kind==2?s.AI:s.Legacy;}
         internal static bool NeedsPlayer => Volatile.Read(ref current).Targeted;
-        internal static int ResolveFoodVariety(int original, PopularitySelection selection, bool extended)
+        internal static int ResolveFoodVariety(int original, PopularitySelection selection, int types)
         {
             const int four = (int)PopularitySource.FoodVarietyPopModifierFourTypes;
             const int five = (int)PopularitySource.FoodVarietyPopModifierFiveOrMoreTypes;
             int effective = Resolve(original, selection, four);
-            if (!extended) return effective;
+            if (types <= 4) return effective;
 
-            bool configured = original != 75 || selection?.Sources?[four].HasValue == true ||
-                selection?.modifiers?[four] != null;
-            return Resolve(configured ? effective : 100, selection, five);
+            // Convert the total increment once. Half a report point is 12.5 native units.
+            int halfUnits = (types - 4) * (selection?.extraTypeHalfPoints ?? 2) * 25;
+            int increment = (halfUnits + 1) / 2;
+            int extended = (int)Math.Min(int.MaxValue, (long)effective + increment);
+            return Resolve(extended, selection, five);
         }
 
         internal static int Resolve(int original,PopularitySelection selection,int source) =>
