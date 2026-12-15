@@ -1206,6 +1206,7 @@ APIShared.Economy.PopularitySource | AlePopModifierTierTwo = 36
 APIShared.Economy.PopularitySource | CathedralPopModifier = 34
 APIShared.Economy.PopularitySource | ChurchPopModifier = 33
 APIShared.Economy.PopularitySource | FairsPopularityEventModifier = 39
+APIShared.Economy.PopularitySource | FoodVarietyPopModifierFiveOrMoreTypes = 40
 APIShared.Economy.PopularitySource | FoodVarietyPopModifierFourTypes = 9
 APIShared.Economy.PopularitySource | FoodVarietyPopModifierThreeTypes = 8
 APIShared.Economy.PopularitySource | FoodVarietyPopModifierTwoTypes = 7

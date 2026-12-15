@@ -89,6 +89,9 @@ namespace APIShared.Economy
         AlePopModifierTierFour = 38,
         /// <summary>Override the SE FairsPopularityEventModifier parameter in whole report points.</summary>
         FairsPopularityEventModifier = 39,
+        /// <summary>Total food-variety contribution at five or more types, when FoodRations is active.</summary>
+        /// <remarks>Defaults to four report points, or the effective four-type value if configured.</remarks>
+        FoodVarietyPopModifierFiveOrMoreTypes = 40,
     }
     /// <summary>Absolute whole report points by controller type. Null leaves that controller type untouched.</summary>
     public readonly struct PopularityOverrideValues
@@ -220,6 +223,18 @@ namespace APIShared.Economy
         internal static PopularitySelection Capture(int playerId,IntPtr resources){var state=Volatile.Read(ref current);if(!state.Targeted)return state.Legacy;int kind=PopularityPlayerRuntime.Classify(playerId,resources);return kind==1?state.Human:kind==2?state.AI:state.Legacy;}
         internal static PopularitySelection ForKind(int kind){var s=Volatile.Read(ref current);return kind==1?s.Human:kind==2?s.AI:s.Legacy;}
         internal static bool NeedsPlayer => Volatile.Read(ref current).Targeted;
+        internal static int ResolveFoodVariety(int original, PopularitySelection selection, bool extended)
+        {
+            const int four = (int)PopularitySource.FoodVarietyPopModifierFourTypes;
+            const int five = (int)PopularitySource.FoodVarietyPopModifierFiveOrMoreTypes;
+            int effective = Resolve(original, selection, four);
+            if (!extended) return effective;
+
+            bool configured = original != 75 || selection?.Sources?[four].HasValue == true ||
+                selection?.modifiers?[four] != null;
+            return Resolve(configured ? effective : 100, selection, five);
+        }
+
         internal static int Resolve(int original,PopularitySelection selection,int source) =>
             selection?.modifiers!=null&&selection.modifiers[source]!=null?PopularityModifierMath.Resolve(selection.modifiers[source],original):
             selection?.Sources!=null&&selection.Sources[source].HasValue?selection.Sources[source].Value:original;

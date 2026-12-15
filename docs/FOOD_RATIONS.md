@@ -51,8 +51,12 @@ and storing the food as before.
   The ration level changes only how often an eat event happens.
 - **Variety.** The native variety value stays capped at four, because the native
   popularity calculation pays for two, three and four types only. While five or more
-  types were eaten, the service adds `FoodRations.VarietyBonusAboveFour` (25 internal
-  units, one displayed point) once. Six types pay the same as five.
+  types were counted at the last eat event, the existing APIShared popularity calculation
+  and reports use `PopularitySource.FoodVarietyPopModifierFiveOrMoreTypes`. The default
+  is four report points. An effective four-type policy (including an explicit zero)
+  becomes the default for this tier until a mod supplies a five-or-more policy.
+  Use `PopularityOverrides` for separate human and AI values or modifiers.
+  Six types use the same tier as five.
 - **Withdrawal.** An eaten unit becomes debt. The service's tick callback asks the owner
   to remove the debt in the next simulation tick. `TryRegisterStoredGood` removes it from
   the player's Granaries, smallest quantity first, then lowest building ID.
@@ -114,10 +118,11 @@ tick callback, which carries mutation authority on every peer.
 - **Repair.** One bounded [multiplayer repair record](../src/Multiplayer/MultiplayerResyncData.cs)
   carries the same encoding as the save. The host's debt, flags, variety and positions are
   validated against the agreed catalog and published on every peer at the completion
-  gate, before ordinary withdrawals resume. A different catalog fails the repair.
+  gate. Once all records are committed, the service rebuilds edible amounts from the
+  repaired backing stock without withdrawing units. A different catalog fails the repair.
 - **Storage.** The repair record covers the service's state, not the food itself. A food
-  stored through NativeStorage needs NativeStorage's own repair of registered goods;
-  until both are present in a build, treat multiplayer with Granary foods as unsupported.
+  stored through NativeStorage uses its repair of ordinary registered Granary goods.
+  The storage owner's documented multiplayer restrictions still apply.
 - **Requests.** `TrySetForbiddenFromSimulation` and the legacy import are accepted only
   inside a native tick callback or an authenticated Chore with the engine monitor held.
   A stock read or withdrawal that fails is reported through `SimulationAgreement.ReportFault`.
@@ -180,8 +185,8 @@ Per simulation step: the tick callback (order `FoodRations.TickOrder`, after
 NativeStorage's reconcile) withdraws debt, reads each stock, publishes
 `edible = stock - debt` and rewrites the "types in store" value from the previous step's
 native stocks plus the edible registered foods, so that the popularity calculation of the
-same step already sees them. The Extender's popularity event then adds the tier above
-four types. The native step runs the three stubs.
+same step already sees them. The existing managed popularity edit substitutes the
+extended variety value at the four-type read. The native step runs the three stubs.
 
 Without an enabled food the tick callback leaves the native "types in store" value
 alone, and the stubs pick the same foods as the original code.

@@ -1,16 +1,13 @@
 using System;
 using System.Collections.Generic;
 using APIShared.Goods;
-using SHCDESE.API;
-using SHCDESE.Interop;
-using SHCDESE.Interop.Enums;
 
 namespace APIShared.Economy
 {
     // Storage access for a NativeStorage Granary good registered as ration food. Runs inside the
     // ration tick callback (simulation thread, engine monitor held, native-tick mutation authority)
     // and, read-only, at the raw native restore boundary.
-    internal sealed unsafe class FoodRationsStoredGood
+    internal sealed class FoodRationsStoredGood
     {
         private struct Lot { public int BuildingId, Quantity; public NativeStorageSnapshot Storage; }
         private static readonly Comparison<Lot> SmallestFirst = (x, y) =>
@@ -40,28 +37,21 @@ namespace APIShared.Economy
         }
 
         // Raw restore boundary: the storage of the loaded save is prepared but not bound to its world yet.
-        private bool ReadRestoredStock(int playerId, out int quantity) =>
-            NativeStorageRuntime.Instance.TryPeekRestoredStock(good.Key, playerId, out quantity);
+        private bool ReadRestoredStock(long missionSession, int playerId, out int quantity) =>
+            NativeStorageRuntime.Instance.TryPeekRestoredStock(good.Key, missionSession, playerId, out quantity);
 
         // Smallest quantity first, then lowest building ID, as the native removal 0xB7D80 empties Granaries.
         private int Withdraw(int playerId, int amount)
         {
             lots.Clear();
-            Span<GameBuilding> buildings = GameBuildingManagerAPI.Instance.GetBuildingsAsSpan();
-            fixed (GameBuilding* first = buildings)
+            var storageRuntime = NativeStorageRuntime.Instance;
+            foreach (var row in storageRuntime.ObserveGoodRows(good.Key))
             {
-                for (int index = 0; index < buildings.Length; index++)
-                {
-                    GameBuilding* building = first + index;
-                    if (building->r_GlobalId == 0 || building->r_AliveState != AliveState.IsAlive ||
-                        building->r_BuildingType != eStructs.STRUCT_GRANARY || building->r_PlayerIdOwner != playerId)
-                        continue;
-                    if (!NativeStorageRuntime.Instance.TryObserve(index + 1, out NativeStorageSnapshot storage, out _) ||
-                        storage.Pool != NativeStoragePool.Granary || storage.PlayerId != playerId ||
-                        !good.TryGetQuantity(storage, out int quantity, out _) || quantity <= 0)
-                        continue;
-                    lots.Add(new Lot { BuildingId = index + 1, Quantity = quantity, Storage = storage });
-                }
+                if (row.Player != playerId || row.Kind != StoragePool.Granary ||
+                    !storageRuntime.TryObserve(row.Slot, out NativeStorageSnapshot storage, out _) ||
+                    storage.GlobalId != row.GlobalId || storage.Pool != NativeStoragePool.Granary ||
+                    storage.PlayerId != playerId) continue;
+                lots.Add(new Lot { BuildingId = row.Slot, Quantity = row.Quantity, Storage = storage });
             }
             lots.Sort(SmallestFirst);
             int remaining = amount;

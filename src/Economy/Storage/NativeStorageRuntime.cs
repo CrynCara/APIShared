@@ -405,18 +405,26 @@ namespace APIShared.Economy
             reason = string.Empty; return true;
         }
 
-        // Read-only balance at the raw native restore boundary, before the staged load is bound to
-        // its world: the bound state when it already belongs to the current world, else the prepared
-        // one. Never activates, reconciles or blocks anything. Caller holds the engine monitor.
-        internal bool TryPeekRestoredStock(CustomGoodId good, int player, out int quantity)
+        // At the raw boundary the new world is not yet bound. Read only the matching staged
+        // archive and count only stock on unchanged live storage identities.
+        internal bool TryPeekRestoredStock(CustomGoodId good, long missionSession, int player, out int quantity)
         {
             quantity = 0;
-            NativeStorageState source = state != null && boundWorld != null &&
-                ReferenceEquals(boundWorld, MissionLifecycleService.NativeWorld) ? state : staged;
-            if (source == null || !source.TryGetBalance(good, player, out GoodsBalance balance)) return false;
-            quantity = balance.Quantity;
+            if (!CapacityReady || blocked || HasPendingImports || engine == null || !Monitor.IsEntered(engine) ||
+                missionSession <= 0 || missionSession != MissionLifecycleService.ExecutingSessionId ||
+                stagedSession != missionSession || staged == null) return false;
+            foreach (var row in staged.RowsForGood(good))
+            {
+                if (row.Player != player || row.Kind != StoragePool.Granary) continue;
+                var probe = readProbe(row.Slot);
+                if (probe.IsLive && probe.GlobalId == row.GlobalId && probe.PlayerId == player && probe.Kind == row.Kind)
+                    quantity += row.Quantity;
+            }
             return true;
         }
+
+        internal ReadOnlySpan<NativeStorageState.Row> ObserveGoodRows(CustomGoodId good) =>
+            EnsureWorld(out _, out _) ? state.RowsForGood(good) : default;
 
         internal bool TryGetQuantity(NativeStoredGood good, NativeStorageSnapshot expected, out int quantity, out string reason)
         {

@@ -57,7 +57,6 @@ namespace APIShared.Economy
         internal const int VarietyField = 0x20A8;             // food types at the last eat event
         internal const int CursorField = 0x20AC;              // rotation cursor
         internal const int AccumulatorField = 0x20B4;
-        internal const int RationsPopularityField = 0x2160;
         internal const int RbxBias = 0x1D4;                   // inside 0xCEBF0: RBX = P(p) + 0x1D4
         internal const int FirstNativeFood = 10;              // eGoods bread = 10 .. apples = 13
 

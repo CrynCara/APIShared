@@ -3360,7 +3360,7 @@ Layout the stubs rely on: game state `0x366C210`; player record
 `G + 0x12EBC0 + player * 0x583C`; active player when `+0x94` and `+0x1D4` are above zero;
 stocks bread, cheese, meat, apples at `+0x208C` (+4 each, allowed foods only), total
 `+0x209C`, types `+0x20A0`, variety `+0x20A8`, rotation cursor `+0x20AC`, accumulator
-`+0x20B4`, rations popularity share `+0x2160`. Inside `0xCEBF0` at `0xCEE38`:
+`+0x20B4`. Inside `0xCEBF0` at `0xCEE38`:
 `RBX = record + 0x1D4`, `EDI = player`, `RSP` 16-aligned, fifth argument slot `[RSP+0x20]`,
 free registers RAX, RCX, RDX and R8-R11. At `0xCE1AD` inside `0xCDE60` the stack is
 16-aligned with free shadow space (the original code calls there). The native removal is `0xB7D80(manager, player, 10 + cursor, 1, 0)`. `0xCED1F`

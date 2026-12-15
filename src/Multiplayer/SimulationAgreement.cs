@@ -22,6 +22,7 @@ namespace APIShared.Multiplayer
         private sealed class Feature
         {
             internal string Key;
+            internal string CatalogPrefix;
             internal bool Required;
             internal Func<bool> Ready;
             internal Func<bool> ReadyOnRestart;
@@ -136,16 +137,23 @@ namespace APIShared.Multiplayer
         {
             if (!UnityMainThreadDispatch.IsMainThread)
                 throw new InvalidOperationException("Simulation agreement registration requires the Unity thread.");
-            if (!ValidId(ownerGuid) || !ValidId(featurePrefix) || digest != null && !ValidId(featurePrefix + digest))
+            if (!SimulationAgreementPolicy.ValidId(ownerGuid) || !SimulationAgreementPolicy.ValidId(featurePrefix) ||
+                digest != null && !SimulationAgreementPolicy.ValidId(featurePrefix + digest))
                 throw new ArgumentException("Invalid simulation feature identity.");
             if (isReady == null) throw new ArgumentNullException(nameof(isReady));
+            if (manifestCaptured)
+                throw new InvalidOperationException("The simulation agreement manifest is already frozen.");
             string prefix = ownerGuid + "/" + featurePrefix;
-            int existing = Features.FindIndex(item => item.Key.StartsWith(prefix, StringComparison.Ordinal));
-            if (digest != null && existing < 0 && Features.Count == 32)
-                throw new InvalidOperationException("Simulation feature registration refused: " + prefix);
+            int existing = Features.FindIndex(item => item.CatalogPrefix == prefix);
+            string key = prefix + digest;
+            if (digest != null && ((existing < 0 && Features.Count >= 32) ||
+                Features.Exists(item => item.CatalogPrefix != prefix && item.Key == key) ||
+                key.StartsWith(SimulationAgreementPolicy.ResyncCohortKeyPrefix, StringComparison.Ordinal) ||
+                SimulationAgreementPolicy.IsAiBuildingAccess(key)))
+                throw new InvalidOperationException("Simulation catalog registration refused: " + prefix);
             if (existing >= 0) Features.RemoveAt(existing);
             if (digest == null) return;
-            Features.Add(new Feature { Key = prefix + digest, Required = true, Ready = isReady, Apply = _ => { } });
+            Features.Add(new Feature { Key = key, CatalogPrefix = prefix, Required = true, Ready = isReady, Apply = _ => { } });
             Features.Sort((left, right) => string.CompareOrdinal(left.Key, right.Key));
         }
 

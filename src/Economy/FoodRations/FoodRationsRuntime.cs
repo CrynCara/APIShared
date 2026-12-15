@@ -7,8 +7,6 @@ using APIShared.Savegames;
 using APIShared.Simulation;
 using BepInEx.Logging;
 using R3;
-using SHCDESE.EventAPI;
-using SHCDESE.EventAPI.Player;
 using A = APIShared.Economy.FoodRationsNativeAssembly;
 using D = APIShared.Economy.FoodRationsNativeDefinition;
 
@@ -22,7 +20,7 @@ namespace APIShared.Economy
     //      food's debt through its owner, reads the stock, sets Edible = stock - debt (0 while
     //      forbidden, disabled or for an inactive player) and rewrites 0x20A0 from the previous
     //      step's native stocks plus the edible registered foods, so that this step's popularity
-    //      already sees them. Then the Extender's popularity event adds the bonus above four types.
+    //      already sees them. The shared popularity edit resolves the extended variety contribution in the Extender.
     //   2. The native step runs the three stubs (FoodRationsNativeAssembly): totals, types, eat.
     //      They compute with integers and simulation state only and never call managed code; an eaten
     //      unit becomes debt, which the next tick withdraws under the tick's mutation authority.
@@ -54,14 +52,20 @@ namespace APIShared.Economy
         private static int[][] forbidden = Array.Empty<int[]>();
         private static ManualLogSource log;
         private static object engine;
-        private static IDisposable popularity, initialization, ended;
-        private static bool tickRegistered, saveRegistered, restoreRegistered, repairRegistered;
+        private static IDisposable initialization, ended;
+        private static bool tickRegistered, saveRegistered, restoreRegistered, repairRegistered, repairCompletionRegistered;
         private static long session;
-        private static int adoptNextSession, monitorWarned, legacyImportOpen;
+        private static int monitorWarned, legacyImportOpen;
         // Written by Prepared on the archive caller, read at the restore boundary of the same load.
-        private static FoodRationsState prepared;
-        private static long preparedSession;
-        private static bool preparedLegacyCandidate;
+        private sealed class PreparedLoad
+        {
+            internal PreparedLoad(long session, FoodRationsState state, bool legacy)
+            { Session = session; State = state; Legacy = legacy; }
+            internal readonly long Session;
+            internal readonly FoodRationsState State;
+            internal readonly bool Legacy;
+        }
+        private static PreparedLoad prepared;
 
         internal static void Initialize(ManualLogSource logger) => log = logger;
 
@@ -99,8 +103,13 @@ namespace APIShared.Economy
         private static string Prepare(RegisteredFood[] next)
         {
             if (!FoodRationsNativeRuntime.IsAvailable) return FoodRationsNativeRuntime.UnavailableReason;
-            if (!TryStartServices(out string reason)) return reason;
-            return SetAgreedCatalog(next);
+            if (!FearPopularityRuntime.TargetedAvailable)
+                return "The shared player-aware popularity edit is unavailable.";
+            string failure = SetAgreedCatalog(next);
+            if (failure != null) return failure;
+            if (TryStartServices(out failure)) return null;
+            SetAgreedCatalog(Catalog.Foods);
+            return failure;
         }
 
         private static string Publish() => FoodRationsNativeRuntime.TryEnsureInstalled(out string reason) ? null : reason;
@@ -135,11 +144,10 @@ namespace APIShared.Economy
             {
                 if (initialization == null) initialization = MissionEvents.Initialization.Subscribe(OnInitialization);
                 if (ended == null) ended = MissionEvents.Ended.Subscribe(OnEnded);
-                if (popularity == null) popularity = PlayerR3EventHooks.OnPlayerCalculatePopularity.Observable.Subscribe(OnPopularity);
             }
             catch (Exception error)
             {
-                reason = "Ration foods could not subscribe to mission or popularity events: " + error.Message;
+                reason = "Ration foods could not subscribe to mission events: " + error.Message;
                 return false;
             }
             if (!tickRegistered)
@@ -163,6 +171,13 @@ namespace APIShared.Economy
                 { reason = "Ration foods could not join the native restore boundary: " + reason; return false; }
                 restoreRegistered = true;
             }
+            if (!repairCompletionRegistered)
+            {
+                if (!MultiplayerResyncEvents.TryRegister(APISharedPlugin.PluginGuid, RegistrationId,
+                    () => { }, RebuildAfterRepair, out reason))
+                { reason = "Ration foods could not join the multiplayer repair completion: " + reason; return false; }
+                repairCompletionRegistered = true;
+            }
             if (!repairRegistered)
             {
                 if (!MultiplayerResyncData.TryRegister<FoodRationsState>(APISharedPlugin.PluginGuid, RegistrationId, 1,
@@ -181,15 +196,16 @@ namespace APIShared.Economy
             if (notification == null || !notification.IsBeforeInitialization || notification.Context == null) return;
             long id = notification.Context.SessionId;
             if (Interlocked.Exchange(ref session, id) == id) return;
-            // A restore without a known mission already prepared this session's state.
-            if (Interlocked.Exchange(ref adoptNextSession, 0) == 0) Reset();
+            Reset();
         }
 
         private static void OnEnded(MissionLifecycleNotification notification)
         {
-            Interlocked.Exchange(ref session, 0);
-            Interlocked.Exchange(ref adoptNextSession, 0);
-            Reset();
+            if (notification?.Context == null) return;
+            long endedSession = notification.Context.SessionId;
+            PreparedLoad pending = Volatile.Read(ref prepared);
+            if (pending?.Session == endedSession) Interlocked.CompareExchange(ref prepared, null, pending);
+            if (Interlocked.CompareExchange(ref session, 0, endedSession) == endedSession) Reset();
         }
 
         // Under the engine monitor, so that no step (such as the closing step after a load) sees half-cleared values.
@@ -261,9 +277,9 @@ namespace APIShared.Economy
                 legacy = load.Source == VersionedSaveLoadSource.SaveGame || load.Source == VersionedSaveLoadSource.MultiplayerSave;
             else if (load.Status != VersionedSaveLoadStatus.OutOfScope)
                 NativeApiLog.Warning(log, "Ration foods: the saved state cannot be read (" + load.Status + ") and starts empty.");
-            preparedSession = load.MissionSessionId;
-            preparedLegacyCandidate = legacy;
-            Volatile.Write(ref prepared, candidate);
+            if (load.MissionSessionId <= 0 ||
+                load.MissionSessionId != MissionLifecycleService.ExecutingSessionId) return;
+            Volatile.Write(ref prepared, new PreparedLoad(load.MissionSessionId, candidate, legacy));
         }
 
         // Raw native restore boundary: native caller, engine monitor held, after the raw sections and
@@ -276,36 +292,23 @@ namespace APIShared.Economy
             {
                 byte* data = FoodRationsNativeRuntime.Data;
                 if (data == null) return true;
-                long mission = context.Mission?.SessionId ?? 0;
-                FoodRationsState state = Volatile.Read(ref prepared);
-                bool matches = mission == 0 || preparedSession == 0 || mission == preparedSession;
-                Clear();
-                if (mission != 0) Interlocked.Exchange(ref session, mission);
-                else if (Interlocked.Read(ref session) == 0) Interlocked.Exchange(ref adoptNextSession, 1);
-                if (!matches) return true;
+                long mission = MissionLifecycleService.ExecutingSessionId;
+                PreparedLoad pending = Volatile.Read(ref prepared);
+                if (mission <= 0 || pending?.Session != mission ||
+                    (context.Mission != null && context.Mission.SessionId != mission) ||
+                    Interlocked.CompareExchange(ref prepared, null, pending) != pending) return true;
 
-                RegisteredFood[] foods = Catalog.Foods;
+                Clear();
+                Interlocked.Exchange(ref session, mission);
+                FoodRationsState state = pending.State;
                 if (state != null)
                 {
                     state.Apply(Block(data), Volatile.Read(ref identities), Volatile.Read(ref forbidden), out int dropped);
                     if (dropped != 0)
-                        NativeApiLog.Warning(log, "Ration foods: the save holds state of " + dropped + " food(s) that are not registered; it is dropped.");
+                        NativeApiLog.Warning(log, "Ration foods: saved state of " + dropped + " unregistered food(s) was dropped.");
                 }
-                Volatile.Write(ref legacyImportOpen, state == null && preparedLegacyCandidate ? 1 : 0);
-                int edibleEntries = 0;
-                for (int player = 1; player <= 8; player++)
-                {
-                    byte* record = FoodRationsNativeRuntime.PlayerRecord(player);
-                    if (*(int*)(record + D.ActiveA) <= 0 || *(int*)(record + D.ActiveB) <= 0) continue;
-                    foreach (RegisteredFood food in foods)
-                    {
-                        if (Volatile.Read(ref food.Forbidden[player]) != 0 || !IsEnabled(food)) continue;
-                        if (!TryReadRestoredStock(food, player, out int stock)) continue;
-                        int edible = Math.Max(0, stock - *Field(data, A.Debt, food.Slot, player));
-                        *Field(data, A.Edible, food.Slot, player) = edible;
-                        if (edible > 0) edibleEntries++;
-                    }
-                }
+                Volatile.Write(ref legacyImportOpen, pending.Legacy ? 1 : 0);
+                int edibleEntries = RebuildEdible(data, mission);
                 NativeApiLog.Info(log, "Ration foods restored before the first step: record=" + (state != null ? "applied" : "none") +
                     ", legacy import " + (IsLegacyImportOpen ? "open" : "closed") + ", edible food/player entries=" + edibleEntries + ".");
             }
@@ -316,15 +319,47 @@ namespace APIShared.Economy
             return true;
         }
 
-        private static bool TryReadRestoredStock(RegisteredFood food, int player, out int stock)
+        // A restore reads the exact prepared archive; repair reads the newly committed backing store.
+        // Neither path withdraws debt. The next ordinary simulation tick owns that mutation.
+        private static int RebuildEdible(byte* data, long restoreSession)
         {
-            stock = 0;
-            try
+            int entries = 0;
+            RegisteredFood[] foods = Catalog.Foods;
+            for (int player = 1; player <= FoodRationsLayout.Players; player++)
             {
-                FoodStockReader reader = food.Source.ReadRestoredStock ?? food.Source.ReadStock;
-                return reader(player, out stock) && stock >= 0;
+                byte* record = FoodRationsNativeRuntime.PlayerRecord(player);
+                bool active = *(int*)(record + D.ActiveA) > 0 && *(int*)(record + D.ActiveB) > 0;
+                foreach (RegisteredFood food in foods)
+                {
+                    int edible = 0;
+                    if (active && Volatile.Read(ref food.Forbidden[player]) == 0 && IsEnabled(food))
+                    {
+                        bool read = restoreSession != 0 && food.Source.ReadRestoredStock != null
+                            ? food.Source.ReadRestoredStock(restoreSession, player, out int stock)
+                            : restoreSession != 0
+                                ? TryReadDuringRestore(food, player, out stock)
+                                : TryReadStock(food, player, out stock);
+                        if (read) edible = Math.Max(0, stock - *Field(data, A.Debt, food.Slot, player));
+                    }
+                    *Field(data, A.Edible, food.Slot, player) = edible;
+                    if (edible > 0) entries++;
+                }
             }
+            return entries;
+        }
+
+        private static bool TryReadDuringRestore(RegisteredFood food, int player, out int stock)
+        {
+            try { return food.Source.ReadStock(player, out stock) && stock >= 0; }
             catch { stock = 0; return false; }
+        }
+
+        private static void RebuildAfterRepair()
+        {
+            byte* data = FoodRationsNativeRuntime.Data;
+            if (data == null || !SimulationAgreement.IsResyncCohortAdmitted) return;
+            if (!HoldsEngine()) throw new InvalidOperationException("Ration repair requires the engine monitor.");
+            RebuildEdible(data, 0);
         }
 
         // ---------------------------------------------------------------- multiplayer repair
@@ -460,25 +495,19 @@ namespace APIShared.Economy
 
         // ---------------------------------------------------------------- popularity (simulation, every peer)
 
-        // The native calculation pays variety for two, three and four types only. With five or more
-        // types eaten, the tier above four is added on top and shown in the rations/variety share.
-        private static void OnPopularity(PlayerCalculatePopularityEventArgs e)
+        // Called from the existing managed popularity edit at the Extender's four-type read.
+        internal static int ResolveVariety(int original, PopularitySelection selection, int player)
         {
-            try
+            byte* data = FoodRationsNativeRuntime.Data;
+            bool extended = data != null && player >= 1 && player <= FoodRationsLayout.Players &&
+                *(int*)(data + A.VarietyEaten + 4 * player) > A.NativeFoods;
+            int value = PopularitySelection.ResolveFoodVariety(original, selection, extended);
+            if (extended)
             {
-                byte* data = FoodRationsNativeRuntime.Data;
-                if (data == null || e == null) return;
-                int player = e.PlayerId;
-                if (player < 1 || player > 8) return;
-                byte* record = FoodRationsNativeRuntime.PlayerRecord(player);
-                int bonus = *(int*)(data + A.VarietyEaten + 4 * player) > A.NativeFoods &&
-                    *(int*)(record + D.VarietyField) == A.NativeFoods ? FoodRations.VarietyBonusAboveFour : 0;
-                *(int*)(data + A.LastBonus + 4 * player) = bonus;
-                if (bonus == 0) return;
-                e.Popularity += bonus;
-                *(int*)(record + D.RationsPopularityField) += bonus;
+                long difference = (long)value - PopularitySelection.ResolveFoodVariety(original, selection, false);
+                *(int*)(data + A.LastBonus + 4 * player) = (int)Math.Max(int.MinValue, Math.Min(int.MaxValue, difference));
             }
-            catch (Exception error) { Report("popularity: " + error.Message); }
+            return value;
         }
 
         // ---------------------------------------------------------------- owner requests and reads

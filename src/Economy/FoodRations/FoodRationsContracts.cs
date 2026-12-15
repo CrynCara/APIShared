@@ -42,7 +42,8 @@ namespace APIShared.Economy
         /// <summary>Removal of eaten units.</summary>
         public FoodWithdrawal Withdraw { get; }
         // Stock at the raw restore boundary when it differs from ReadStock (prepared NativeStorage state).
-        internal FoodStockReader ReadRestoredStock { get; set; }
+        internal delegate bool RestoredStockReader(long missionSession, int playerId, out int stock);
+        internal RestoredStockReader ReadRestoredStock { get; set; }
         /// <summary>Optional admission, evaluated once per tick on the simulation thread; null means
         /// always. While it returns false the food is not edible, does not count as a type and nothing
         /// is withdrawn. It must return the same value on every multiplayer peer and should change only
@@ -64,8 +65,8 @@ namespace APIShared.Economy
     /// <para>One unit is one native food unit. The ration level changes only how fast food is eaten.
     /// A player whose only food is a registered one is fed.</para>
     /// <para>Food variety: registered foods that are in store when a unit is eaten count as types.
-    /// The native variety value stays capped at four; with five or more types the service adds
-    /// <see cref="VarietyBonusAboveFour"/> once to the popularity calculation.</para>
+    /// The native variety value stays capped at four; five or more types use the shared
+    /// <see cref="PopularitySource.FoodVarietyPopModifierFiveOrMoreTypes"/> contribution.</para>
     /// <para>State: the service owns the eaten but not yet withdrawn units and the "do not eat"
     /// flag per food and player, the food types at the last eat event and the rotation position per
     /// player. It saves them in one versioned record keyed by owner GUID and food ID, restores them
@@ -81,8 +82,7 @@ namespace APIShared.Economy
     {
         /// <summary>Most foods that can be registered in one process.</summary>
         public const int MaximumFoods = FoodRationsNativeAssembly.MaximumFoods;
-        /// <summary>Internal popularity units (25 are one displayed point) added once while five or
-        /// more food types were eaten and the native variety value is four.</summary>
+        /// <summary>Default difference in internal popularity units between four and five or more food types.</summary>
         public const int VarietyBonusAboveFour = 25;
         /// <summary>Order of the service's <see cref="Simulation.SimulationTickEvents"/> callback.
         /// Callbacks that produce food or restore saved state for the same tick use a lower order.</summary>
@@ -125,7 +125,8 @@ namespace APIShared.Economy
         /// <summary>Food types at the player's last eat event, registered foods included (may exceed four); 0 when unavailable.</summary>
         public static int GetVarietyEaten(int playerId) => FoodRationsRuntime.ReadPlayer(FoodRationsNativeAssembly.VarietyEaten, playerId);
         /// <summary>Popularity last added for more than four types, in internal units; 0 when none.</summary>
-        public static int GetLastVarietyBonus(int playerId) => FoodRationsRuntime.ReadPlayer(FoodRationsNativeAssembly.LastBonus, playerId);
+        public static int GetLastVarietyBonus(int playerId) => GetVarietyEaten(playerId) > FoodRationsLayout.NativeFoods
+            ? FoodRationsRuntime.ReadPlayer(FoodRationsNativeAssembly.LastBonus, playerId) : 0;
         /// <summary>Native food units removed by the rotation since the mission started or loaded.</summary>
         public static int GetNativeUnitsEaten(int playerId) => FoodRationsRuntime.ReadPlayer(FoodRationsNativeAssembly.NativeEaten, playerId);
 

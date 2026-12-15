@@ -40,8 +40,10 @@ namespace APIShared.ScriptExtenderFixes
             long current = Interlocked.Read(ref session);
             if (current == 0) return default;
             if (parameters == null) parameters = new PopularityParameters(GameGlobalsManager.Instance);
-            var selection=Economy.PopularityPlayerRuntime.CaptureReport(PlayerPerspectiveAPI.GetViewedPlayerId());
-            return new PopularityDisplayCapture(current,parameters.Refresh(selection),selection);
+            int player = PlayerPerspectiveAPI.GetViewedPlayerId();
+            var selection = Economy.PopularityPlayerRuntime.CaptureReport(player);
+            return new PopularityDisplayCapture(current,
+                parameters.Refresh(selection, Economy.FoodRations.GetVarietyEaten(player) >= 5), selection);
         }
     }
 }
