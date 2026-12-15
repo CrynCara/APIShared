@@ -114,8 +114,8 @@ namespace APIShared
                 ApiSharedNativeSites.Claim(sites, site, Spans(),
                     reason => new InvalidOperationException(site + " site refused: " + reason));
                 claimed = true;
-                NativeIndirectEntry.VerifyBytes(target, bytes);
                 NativeForeignPatchGuard.RequireUnpatched(unchecked((ulong)target.ToInt64()), bytes.Length, site, site);
+                NativeIndirectEntry.VerifyBytes(target, bytes);
                 demand = Marshal.AllocHGlobal(1);
                 Marshal.WriteByte(demand, 0);
                 INativeDemandBridge bridge = makeBridge(demand);
@@ -164,6 +164,19 @@ namespace APIShared
                 SuspendThreadsDuringPatch = NativeStartupPatchWindow.SuspendThreads
             });
             return (NativeDetour<T>)backend.CreateDetour(in request);
+        }
+
+        internal bool CheckIntegrity()
+        {
+            if (!IsReady || !native.IsInstalled ||
+                Marshal.ReadByte(target) != 0xFF || Marshal.ReadByte(target, 1) != 0x25 ||
+                target + 6 + Marshal.ReadInt32(target, 2) != native.PointerSlot ||
+                Marshal.ReadIntPtr(native.PointerSlot) != native.HookEntryPointAddress) return false;
+            for (int i = 6; i < displaced; i++)
+                if (Marshal.ReadByte(target, i) != 0x90) return false;
+            for (int i = displaced; i < bytes.Length; i++)
+                if (Marshal.ReadByte(target, i) != bytes[i]) return false;
+            return true;
         }
 
         internal void SetDemand(bool enabled) => SetDemand(enabled ? (byte)1 : (byte)0);

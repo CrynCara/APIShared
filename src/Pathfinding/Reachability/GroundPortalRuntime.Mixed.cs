@@ -68,7 +68,7 @@ namespace APIShared.Pathfinding
                         (tile.GetTilePropertyFlag(next) & TilePropertyFlag.IsMoat) != 0) return false;
                 }
 
-                if (!path.CanUnitTypeUsePathConnectionClass((eChimps)actor->r_UnitChimp, PathConnectionClass.LadderClimb))
+                if (!UnitPathTraits.CanTypeUseConnection((eChimps)actor->r_UnitChimp, PathConnectionClass.LadderClimb))
                     return false;
 
                 return graph.FindMixed(path, player, source, target,

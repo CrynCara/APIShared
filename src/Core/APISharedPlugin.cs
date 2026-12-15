@@ -19,7 +19,7 @@ namespace APIShared
         /// <summary>Display name of the API plugin.</summary>
         public const string PluginName = "APIShared";
         /// <summary>Current API plugin version.</summary>
-        public const string PluginVersion = "0.89.0";
+        public const string PluginVersion = "0.90.0";
 
         // Services retain this forwarding logger after startup cleanup (failures via RuntimeHealth; Debug only with diagnostics).
         private BepInEx.Logging.ManualLogSource RuntimeLogger => Internal.DebugLogHelper.ForExternalCode(Logger);
@@ -119,6 +119,11 @@ namespace APIShared
                 }),
                 new NativeInitializationStep("quarry pile placement", () => Buildings.QuarryPilePlacement.Initialize(context, hash, RuntimeLogger)),
                 new NativeInitializationStep("path-component refresh", () => Pathfinding.PathComponentRefresh.Initialize(context, hash, RuntimeLogger)),
+                new NativeInitializationStep("shared player command entries", () => Units.NativePlayerCommands.Initialize(context, hash)),
+                new NativeInitializationStep("shared route build entries", () => Pathfinding.NativeRouteBuilds.Initialize(context, hash)),
+                new NativeInitializationStep("gate topology entries", () => Pathfinding.NativeGateTopology.Initialize(context, hash)),
+                new NativeInitializationStep("ladder lifecycle entries", () => Pathfinding.NativeLadderLifecycle.Initialize(context, hash)),
+                new NativeInitializationStep("rally placement context", () => Units.RallyPointPlacement.Initialize(context, hash)),
                 new NativeInitializationStep("tile-refresh observations", () => Pathfinding.TileRefreshNative.Initialize(context, hash, RuntimeLogger)),
                 new NativeInitializationStep("region-search capacity protection", () => StartupFixSettings.Current.InstallRegionSearchProtection(
                     () => Pathfinding.RegionSearchCapacityNative.Initialize(context, hash, RuntimeLogger),

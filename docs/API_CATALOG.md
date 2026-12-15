@@ -10,6 +10,25 @@ See [memory headroom](THIRD_PARTY_GUIDE.md#system-memory-headroom).
 
 `APIShared.DependencyBootstrap.EarlyPluginActivation` (bootstrap companion assembly) observes the actual selected plugin immediately before construction/Awake. Preloader registration or deferred assembly declarations, identity, deadline and failure contracts: [early activation](DEPENDENCY_BOOTSTRAP.md#early-plugin-activation-observers).
 
+## Group command scopes
+
+`APIShared.Units.NativePlayerCommands` exposes the shared entries for staged
+movement, synchronized movement, target chores and waypoint writes.
+`APIShared.Pathfinding.NativeRouteBuilds` provides the common route-builder
+and reconstruction entries and checked unit-route output. See
+[Native commands and route output](PATHFINDING_RULES.md#native-commands-and-route-output).
+
+`APIShared.Units.TribeCommandEvents` coordinates group-move and targeted-order
+publisher lifetimes, with a final target preparation point after Extender Pre
+callbacks. See [group command scopes](THIRD_PARTY_GUIDE.md#group-command-scopes).
+
+## Shared obstacle and rally-point mechanics
+
+APIShared 0.90.0 exposes one native owner for stock ladder placement and climb
+ticks, gate search transitions, portal refreshes and the rally placement
+reachability exception. It also supplies reusable ladder and drawbridge
+topology helpers. See [mechanics and lifetime contracts](PATHFINDING_RULES.md#shared-obstacle-and-rally-point-mechanics).
+
 ## Effective native unit moves
 
 `APIShared.Units.UnitMoveEvents` supplies final effective move arguments, private

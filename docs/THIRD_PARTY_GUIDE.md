@@ -3340,3 +3340,30 @@ See [Human construction costs](HUMAN_CONSTRUCTION_COSTS.md) for owner registrati
 ## Shared unit relocation
 
 Use `APIShared.Units.UnitRelocationService` (0.79.0+) for the common native unit-relocation entry. Acquire it explicitly during LibraryLoaded; register read-only policies with a native type filter and explicit `SetEnabled` transitions, then issue exact-lifetime requests only in the existing admitted simulation-tick scope. Do not retain private scanners, hook owners or return-address assumptions. The service supplies no route/job continuation or network authorization. See [the complete contract](UNIT_RELOCATION.md).
+
+## Integrating obstacle and rally-point mechanics
+
+Register ladder, gate, drawbridge and rally placement consumers with APIShared
+0.90.0 during native LibraryLoaded using a unique owner GUID and registration ID.
+Gate and ladder handlers share the ordered synchronous continuation used by
+player commands. Rally placement combines enabled requests from all owners.
+See [mechanics and lifetime contracts](PATHFINDING_RULES.md#shared-obstacle-and-rally-point-mechanics).
+
+## Group command scopes
+
+For the native movement and waypoint entry points, see [Native commands and route output](PATHFINDING_RULES.md#native-commands-and-route-output).
+
+Register an owner-local participant with `TribeCommandEvents.TryRegister` on
+the Unity thread at plugin startup. See the [compiled example](../examples/ThirdPartyMod/TribeCommandExample.cs). Begin receives the original group ID and
+command kind. Return private state from Begin and release it from End, including
+after an exception or veto. `acceptedTarget` sees the effective mutable target
+arguments after ordinary Script Extender Pre callbacks. It may still veto.
+`returned` sees the publisher's final result, which may be a veto's result.
+Use `TryGetNativeResult` in completion callbacks to check whether the existing
+effective-order observer saw the native routine return. Leave ordinary Extender
+subscribers in place for simpler observation that does not need these boundaries.
+
+Participants are ordered by priority, owner GUID and registration ID. Completion
+unwinds in reverse order. Callbacks run synchronously on the publisher thread.
+Declare the APIShared dependency that supplies this API. A registration failure
+reports unavailable support; features depending on the scope can stay dormant.

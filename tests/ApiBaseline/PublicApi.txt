@@ -2839,6 +2839,14 @@ APIShared.NativeApiState | public enum APIShared.NativeApiState : int
 APIShared.NativeApiState | Pending = 0
 APIShared.NativeApiState | Ready = 1
 APIShared.NativeApiState | Unavailable = 2
+APIShared.NativeCallEntry<TRequest, TResult> | public sealed class APIShared.NativeCallEntry<TRequest, TResult>
+APIShared.NativeCallEntry<TRequest, TResult> | public bool TryRegister(string ownerGuid, string registrationId, System.Func<TRequest, APIShared.NativeCallRegistration<TRequest, TResult>, TResult> handler, out APIShared.NativeCallRegistration<TRequest, TResult> registration, out string reason, int order = 0)
+APIShared.NativeCallRegistration<TRequest, TResult> | public sealed class APIShared.NativeCallRegistration<TRequest, TResult>
+APIShared.NativeCallRegistration<TRequest, TResult> | public TResult Continue(TRequest request)
+APIShared.NativeCallRegistration<TRequest, TResult> | public TResult ReplayOriginal(TRequest request)
+APIShared.NativeCallRegistration<TRequest, TResult> | public bool IsIntact { get; }
+APIShared.NativeCallRegistration<TRequest, TResult> | public bool IsInvoking { get; }
+APIShared.NativeCallRegistration<TRequest, TResult> | public void SetEnabled(bool enabled)
 APIShared.NativeCapabilityDiagnostic | public sealed class APIShared.NativeCapabilityDiagnostic
 APIShared.NativeCapabilityDiagnostic | public .ctor(string capabilityId, APIShared.NativeCapabilityState state, string binaryHash, string reason, string conflictOwnerGuid = null)
 APIShared.NativeCapabilityDiagnostic | public APIShared.NativeCapabilityState State { get; }
@@ -3263,6 +3271,28 @@ APIShared.Patching.SafeIlHook | public string Id { get; }
 APIShared.Patching.SafeIlHook | public string OwnerGuid { get; }
 APIShared.Patching.SafeTranspiler | public static class APIShared.Patching.SafeTranspiler
 APIShared.Patching.SafeTranspiler | public static System.Collections.Generic.IEnumerable<HarmonyLib.CodeInstruction> Run(string ownerGuid, string id, System.Collections.Generic.IEnumerable<HarmonyLib.CodeInstruction> instructions, System.Func<System.Collections.Generic.IEnumerable<HarmonyLib.CodeInstruction>, System.Collections.Generic.IEnumerable<HarmonyLib.CodeInstruction>> transform, BepInEx.Logging.ManualLogSource log, System.Action<bool> outcome = null)
+APIShared.Pathfinding.BridgeGroundCrossing | public struct APIShared.Pathfinding.BridgeGroundCrossing
+APIShared.Pathfinding.BridgeGroundCrossing | public .ctor(int from, int to)
+APIShared.Pathfinding.BridgeGroundCrossing | public APIShared.Pathfinding.BridgeGroundCrossing Reverse()
+APIShared.Pathfinding.BridgeGroundCrossing | public int From { get; }
+APIShared.Pathfinding.BridgeGroundCrossing | public int To { get; }
+APIShared.Pathfinding.DrawbridgeTopology | public static class APIShared.Pathfinding.DrawbridgeTopology
+APIShared.Pathfinding.DrawbridgeTopology | public static bool CollectLandingRegions(APIShared.Pathfinding.IPathDirectionGrid grid, int outside, int inside, int corridor, System.Func<int, bool> onBridge, System.Func<int, bool> isDeck, System.Func<int, bool> otherConnection, System.Func<int, int> component, System.Span<int> footprint, System.Span<int> regions)
+APIShared.Pathfinding.DrawbridgeTopology | public static bool FindNearDeck(APIShared.Pathfinding.IPathDirectionGrid grid, int outside, int inside, System.Func<int, bool> isDeck, System.Func<int, bool> onBridge, out int abutment, out int nearDeck, int maxSteps = 8)
+APIShared.Pathfinding.DrawbridgeTopology | public static bool TryFitPortalRegions(System.ReadOnlySpan<int> first, System.ReadOnlySpan<int> second, int corridor, out int a, out int b, out int c)
+APIShared.Pathfinding.DrawbridgeTopology | public static bool TryGetApertureCrossing(APIShared.Pathfinding.IPathDirectionGrid grid, int outside, int inside, System.Func<int, int> component, out APIShared.Pathfinding.BridgeGroundCrossing crossing)
+APIShared.Pathfinding.DrawbridgeTopology | public static int CollectGroundCrossings(APIShared.Pathfinding.IPathDirectionGrid grid, int outside, System.Func<int, bool> onBridge, System.Func<int, bool> isDeck, System.Func<int, bool> otherConnection, System.Func<int, int> component, System.Span<int> footprint, System.Span<APIShared.Pathfinding.BridgeGroundCrossing> crossings)
+APIShared.Pathfinding.DrawbridgeTopology | public static int CutDeck(APIShared.Pathfinding.IPathDirectionGrid grid, System.Collections.Generic.IReadOnlyList<int> deck, System.Func<int, bool> isDeck, APIShared.Pathfinding.PathDirectionJournal journal)
+APIShared.Pathfinding.DrawbridgeTopology | public static int FindLanding(APIShared.Pathfinding.IPathDirectionGrid grid, int outside, int inside, System.Func<int, bool> onBridge, System.Func<int, int> component, int maxDeckLength = 8)
+APIShared.Pathfinding.DrawbridgeTopology | public static int FindLanding(APIShared.Pathfinding.IPathDirectionGrid grid, int outside, int inside, System.Func<int, bool> onBridge, System.Func<int, int> component, out int landingTile, int maxDeckLength = 8)
+APIShared.Pathfinding.DrawbridgeTopology | public static int Link(APIShared.Pathfinding.IPathDirectionGrid grid, int outside, int inside, bool outsideToInside, bool insideToOutside, APIShared.Pathfinding.PathDirectionJournal journal)
+APIShared.Pathfinding.GateSearchRequest | public struct APIShared.Pathfinding.GateSearchRequest
+APIShared.Pathfinding.GateSearchRequest | public APIShared.Pathfinding.GateSearchTransition Transition { get; }
+APIShared.Pathfinding.GateSearchRequest | public bool IsWorldManager { get; }
+APIShared.Pathfinding.GateSearchTransition | public enum APIShared.Pathfinding.GateSearchTransition : int
+APIShared.Pathfinding.GateSearchTransition | Close = 1
+APIShared.Pathfinding.GateSearchTransition | Open = 2
+APIShared.Pathfinding.GateSearchTransition | Restore = 0
 APIShared.Pathfinding.GroundPortalLadderProbe | public sealed class APIShared.Pathfinding.GroundPortalLadderProbe : System.IDisposable
 APIShared.Pathfinding.GroundPortalLadderProbe | public bool TryGetSelection(out APIShared.Pathfinding.GroundPortalLadderSelection result)
 APIShared.Pathfinding.GroundPortalLadderProbe | public void Dispose()
@@ -3299,9 +3329,64 @@ APIShared.Pathfinding.GroundPortals | public static bool HasActiveDryLadderRoute
 APIShared.Pathfinding.GroundPortals | public static bool TryGetDryLadderRoute(int player, int first, int second, int actor, out int next)
 APIShared.Pathfinding.GroundPortals | public static bool TryGetNextComponent(int player, int first, int second, out int next)
 APIShared.Pathfinding.GroundPortals | public static bool TryRegister(string ownerGuid, string registrationId, out APIShared.Pathfinding.GroundPortalRegistration registration, out string reason)
+APIShared.Pathfinding.IPathDirectionGrid | public interface APIShared.Pathfinding.IPathDirectionGrid
+APIShared.Pathfinding.IPathDirectionGrid | public bool TryGetCoordinates(int tile, out int x, out int y)
+APIShared.Pathfinding.IPathDirectionGrid | public bool TryGetTile(int x, int y, out int tile)
+APIShared.Pathfinding.IPathDirectionGrid | public byte GetDirections(int tile)
+APIShared.Pathfinding.IPathDirectionGrid | public void SetDirections(int tile, byte value)
+APIShared.Pathfinding.LadderClimbTick | public struct APIShared.Pathfinding.LadderClimbTick
+APIShared.Pathfinding.LadderClimbTick | public System.IntPtr Manager { get; }
+APIShared.Pathfinding.LadderClimbTick | public int UnitId { get; }
+APIShared.Pathfinding.LadderGeometry | public struct APIShared.Pathfinding.LadderGeometry
+APIShared.Pathfinding.LadderGeometry | public SHCDESE.Interop.PathConnectionRecord CreateClimbRecord(int ladderId, uint globalId, uint serial)
+APIShared.Pathfinding.LadderGeometry | public System.ValueTuple<int, int> CrestPosition { get; }
+APIShared.Pathfinding.LadderGeometry | public System.ValueTuple<int, int> FootPosition { get; }
+APIShared.Pathfinding.LadderGeometry | public System.ValueTuple<int, int> GetEntryCoordinates(int entry)
+APIShared.Pathfinding.LadderGeometry | public bool ConnectsForPlayer(int playerId, int sourceComponent, int destinationComponent)
+APIShared.Pathfinding.LadderGeometry | public bool TryGetLeg(int playerId, SHCDESE.Interop.eChimps unitType, int sourceComponent, int destinationComponent, out int entry, out int exit)
+APIShared.Pathfinding.LadderGeometry | public readonly int Crest
+APIShared.Pathfinding.LadderGeometry | public readonly int CrestComponent
+APIShared.Pathfinding.LadderGeometry | public readonly int Foot
+APIShared.Pathfinding.LadderGeometry | public readonly int FootComponent
+APIShared.Pathfinding.LadderGeometry | public readonly int Owner
+APIShared.Pathfinding.LadderGeometry | public static bool TryOffset(int direction, out int dx, out int dy)
+APIShared.Pathfinding.LadderGeometry | public static bool TryReadInstalled(int unitId, uint globalId, out APIShared.Pathfinding.LadderGeometry geometry)
+APIShared.Pathfinding.LadderGeometry | public static bool TryReadPlacement(int unitId, uint globalId, out APIShared.Pathfinding.LadderGeometry geometry)
+APIShared.Pathfinding.LadderGeometry | public static bool TryReadPortalRecord(int unitId, uint globalId, out APIShared.Pathfinding.LadderGeometry geometry)
+APIShared.Pathfinding.MovementSurfaceClass | public enum APIShared.Pathfinding.MovementSurfaceClass : int
+APIShared.Pathfinding.MovementSurfaceClass | Any = 0
+APIShared.Pathfinding.MovementSurfaceClass | LargeSearch = 1
+APIShared.Pathfinding.MovementSurfaceClass | RestrictedMovement = 2
+APIShared.Pathfinding.MovementSurfaceRules | public static class APIShared.Pathfinding.MovementSurfaceRules
+APIShared.Pathfinding.MovementSurfaceRules | public static APIShared.Pathfinding.MovementSurfaceClass Resolve(int nativeType, int searchProfile, bool bypass)
+APIShared.Pathfinding.MovementSurfaceRules | public static bool Allows(APIShared.Pathfinding.MovementSurfaceClass surface, byte metadata)
+APIShared.Pathfinding.MovementSurfaceRules | public static byte EncodeTile(uint flags, int buildingId, bool whitelisted, bool valid = true)
+APIShared.Pathfinding.NativeGateTopology | public static class APIShared.Pathfinding.NativeGateTopology
+APIShared.Pathfinding.NativeGateTopology | public static APIShared.NativeCallEntry<APIShared.Pathfinding.GateSearchRequest, APIShared.Units.NativeCommandResult> GateTransition { get; }
+APIShared.Pathfinding.NativeGateTopology | public static APIShared.NativeCallEntry<APIShared.Pathfinding.PortalRefreshRequest, APIShared.Units.NativeCommandResult> PortalRefresh { get; }
+APIShared.Pathfinding.NativeLadderLifecycle | public static class APIShared.Pathfinding.NativeLadderLifecycle
+APIShared.Pathfinding.NativeLadderLifecycle | public static APIShared.NativeCallEntry<APIShared.Pathfinding.LadderClimbTick, APIShared.Units.NativeCommandResult> ClimbTick { get; }
+APIShared.Pathfinding.NativeLadderLifecycle | public static APIShared.NativeCallEntry<int, APIShared.Units.NativeCommandResult> Placement { get; }
+APIShared.Pathfinding.NativeRouteBuild | public struct APIShared.Pathfinding.NativeRouteBuild
+APIShared.Pathfinding.NativeRouteBuild | public .ctor(System.IntPtr manager, int movementClass, int movementProfile)
+APIShared.Pathfinding.NativeRouteBuild | public System.IntPtr Manager { get; }
+APIShared.Pathfinding.NativeRouteBuild | public int MovementClass { get; }
+APIShared.Pathfinding.NativeRouteBuild | public int MovementProfile { get; }
+APIShared.Pathfinding.NativeRouteBuilds | public static class APIShared.Pathfinding.NativeRouteBuilds
+APIShared.Pathfinding.NativeRouteBuilds | public static APIShared.NativeCallEntry<APIShared.Pathfinding.NativeRouteBuild, int> Build { get; }
+APIShared.Pathfinding.NativeRouteBuilds | public static APIShared.NativeCallEntry<APIShared.Pathfinding.NativeRouteBuild, int> Reconstruct { get; }
+APIShared.Pathfinding.NativeRouteBuilds | public static bool TryPublishUnitPath(APIShared.Pathfinding.NativeRouteBuild request, int unitId, uint globalId, System.ReadOnlySpan<byte> packed, int directionCount)
+APIShared.Pathfinding.NativeRouteOutput | public static class APIShared.Pathfinding.NativeRouteOutput
+APIShared.Pathfinding.NativeRouteOutput | public static void RestoreVerified(System.IntPtr manager, System.IntPtr buffer, System.ReadOnlySpan<byte> saved, int directionCount)
+APIShared.Pathfinding.NativeRouteOutput | public static void WriteVerified(System.IntPtr manager, System.IntPtr expectedBuffer, System.ReadOnlySpan<byte> packed, int directionCount, int bytesToReplace)
 APIShared.Pathfinding.PathComponentRefresh | public static class APIShared.Pathfinding.PathComponentRefresh
 APIShared.Pathfinding.PathComponentRefresh | public static bool IsAvailable { get; }
 APIShared.Pathfinding.PathComponentRefresh | public static bool TryRefresh(bool force, out bool rebuilt, out string reason)
+APIShared.Pathfinding.PathDirectionJournal | public sealed class APIShared.Pathfinding.PathDirectionJournal
+APIShared.Pathfinding.PathDirectionJournal | public .ctor(int capacity)
+APIShared.Pathfinding.PathDirectionJournal | public int Count { get; }
+APIShared.Pathfinding.PathDirectionJournal | public void Restore(APIShared.Pathfinding.IPathDirectionGrid grid)
+APIShared.Pathfinding.PathDirectionJournal | public void Write(APIShared.Pathfinding.IPathDirectionGrid grid, int tile, byte value)
 APIShared.Pathfinding.PathReachability | public static class APIShared.Pathfinding.PathReachability
 APIShared.Pathfinding.PathReachability | public static APIShared.Pathfinding.PathReachabilityResult BetweenComponents(int playerId, SHCDESE.Interop.Enums.PathConnectionQueryMode mode, int fromComponent, int toComponent)
 APIShared.Pathfinding.PathReachability | public static APIShared.Pathfinding.PathReachabilityResult BetweenTiles(int playerId, SHCDESE.Interop.Enums.PathConnectionQueryMode mode, int fromX, int fromY, int toX, int toY)
@@ -3312,6 +3397,13 @@ APIShared.Pathfinding.PathReachabilityResult | public enum APIShared.Pathfinding
 APIShared.Pathfinding.PathReachabilityResult | Connected = 2
 APIShared.Pathfinding.PathReachabilityResult | Unknown = 0
 APIShared.Pathfinding.PathReachabilityResult | Unreachable = 1
+APIShared.Pathfinding.PathTileDirections | public static class APIShared.Pathfinding.PathTileDirections
+APIShared.Pathfinding.PathTileDirections | public static System.ReadOnlySpan<byte> Bit { get; }
+APIShared.Pathfinding.PathTileDirections | public static System.ReadOnlySpan<int> Dx { get; }
+APIShared.Pathfinding.PathTileDirections | public static System.ReadOnlySpan<int> Dy { get; }
+APIShared.Pathfinding.PathTileDirections | public static bool IsReciprocal(byte from, byte to, int direction)
+APIShared.Pathfinding.PathTileDirections | public static int FromDelta(int dx, int dy)
+APIShared.Pathfinding.PathTileDirections | public static int Opposite(int direction)
 APIShared.Pathfinding.PclReachabilityBroker | public static class APIShared.Pathfinding.PclReachabilityBroker
 APIShared.Pathfinding.PclReachabilityBroker | public static bool HasRegisteredForeignUnrestrictedTransform(string ownerGuid)
 APIShared.Pathfinding.PclReachabilityBroker | public static bool TryObserve(string ownerGuid, string registrationId, int order, APIShared.Pathfinding.PclReachabilityScope scope, APIShared.Pathfinding.PclReachabilityObserver observer, out APIShared.Pathfinding.PclReachabilityRegistration registration, out string reason)
@@ -3338,6 +3430,8 @@ APIShared.Pathfinding.PclReachabilityScope | AllQueries = 0
 APIShared.Pathfinding.PclReachabilityScope | DispatcherBoolean = 1
 APIShared.Pathfinding.PclReachabilityScope | DispatcherCalleeBoolean = 2
 APIShared.Pathfinding.PclReachabilityTransform | public delegate int? APIShared.Pathfinding.PclReachabilityTransform(in APIShared.Pathfinding.PclReachabilityResult query)
+APIShared.Pathfinding.PortalRefreshRequest | public struct APIShared.Pathfinding.PortalRefreshRequest
+APIShared.Pathfinding.PortalRefreshRequest | public bool IsWorldManager { get; }
 APIShared.Pathfinding.RouteEngineFeatures | public enum APIShared.Pathfinding.RouteEngineFeatures : int
 APIShared.Pathfinding.RouteEngineFeatures | None = 0
 APIShared.Pathfinding.RouteEngineFeatures | ReplanPolicies = 2
@@ -3424,6 +3518,15 @@ APIShared.Pathfinding.TileRefreshHandler | public delegate void APIShared.Pathfi
 APIShared.Pathfinding.TileRefreshRegistration | public sealed class APIShared.Pathfinding.TileRefreshRegistration : System.IDisposable
 APIShared.Pathfinding.TileRefreshRegistration | public void Dispose()
 APIShared.Pathfinding.TileRefreshRegistration | public void SetEnabled(bool enabled)
+APIShared.Pathfinding.UnitPathTraits | public struct APIShared.Pathfinding.UnitPathTraits
+APIShared.Pathfinding.UnitPathTraits | public APIShared.Pathfinding.MovementSurfaceClass Surface { get; }
+APIShared.Pathfinding.UnitPathTraits | public SHCDESE.Interop.Enums.PathConnectionQueryMode ConnectionMode { get; }
+APIShared.Pathfinding.UnitPathTraits | public SHCDESE.Interop.Enums.PathfindingProfile SearchProfile { get; }
+APIShared.Pathfinding.UnitPathTraits | public SHCDESE.Interop.eChimps UnitType { get; }
+APIShared.Pathfinding.UnitPathTraits | public bool CanUseConnection(SHCDESE.Interop.Enums.PathConnectionClass connectionClass)
+APIShared.Pathfinding.UnitPathTraits | public static bool CanTypeUseConnection(SHCDESE.Interop.eChimps unitType, SHCDESE.Interop.Enums.PathConnectionClass connectionClass)
+APIShared.Pathfinding.UnitPathTraits | public static bool TryRead(int unitId, uint globalId, out APIShared.Pathfinding.UnitPathTraits traits)
+APIShared.Pathfinding.UnitPathTraits | public ushort MovementDelay { get; }
 APIShared.PlagueHeightPolicy | public struct APIShared.PlagueHeightPolicy
 APIShared.PlagueHeightPolicy | public .ctor(int walls, int gates, int towers, int keeps)
 APIShared.PlagueHeightPolicy | public bool IsActive { get; }
@@ -4901,6 +5004,40 @@ APIShared.Units.IUnitMoveInvocation | public interface APIShared.Units.IUnitMove
 APIShared.Units.IUnitMoveInvocation | public void Complete(APIShared.Units.UnitMoveCompletion completion)
 APIShared.Units.IUnitMoveObserver | public interface APIShared.Units.IUnitMoveObserver
 APIShared.Units.IUnitMoveObserver | public APIShared.Units.IUnitMoveInvocation TryBegin(APIShared.Units.UnitMoveContext context)
+APIShared.Units.NativeCommandResult | public enum APIShared.Units.NativeCommandResult : int
+APIShared.Units.NativeCommandResult | Completed = 0
+APIShared.Units.NativeGroupMove | public struct APIShared.Units.NativeGroupMove
+APIShared.Units.NativeGroupMove | public .ctor(System.IntPtr manager, int tribeId, int x, int y, int context, int flags)
+APIShared.Units.NativeGroupMove | public System.IntPtr Manager { get; }
+APIShared.Units.NativeGroupMove | public int Context { get; }
+APIShared.Units.NativeGroupMove | public int Flags { get; }
+APIShared.Units.NativeGroupMove | public int TribeId { get; }
+APIShared.Units.NativeGroupMove | public int X { get; }
+APIShared.Units.NativeGroupMove | public int Y { get; }
+APIShared.Units.NativePlayerCommands | public static class APIShared.Units.NativePlayerCommands
+APIShared.Units.NativePlayerCommands | public static APIShared.NativeCallEntry<APIShared.Units.NativeGroupMove, APIShared.Units.NativeCommandResult> ExecuteMove { get; }
+APIShared.Units.NativePlayerCommands | public static APIShared.NativeCallEntry<APIShared.Units.NativeGroupMove, APIShared.Units.NativeCommandResult> StageMove { get; }
+APIShared.Units.NativePlayerCommands | public static APIShared.NativeCallEntry<APIShared.Units.NativeTargetOrderChore, APIShared.Units.NativeCommandResult> ExecuteTargetChore { get; }
+APIShared.Units.NativePlayerCommands | public static APIShared.NativeCallEntry<APIShared.Units.NativeWaypoint, APIShared.Units.NativeCommandResult> AppendWaypoint { get; }
+APIShared.Units.NativeTargetOrderChore | public struct APIShared.Units.NativeTargetOrderChore
+APIShared.Units.NativeWaypoint | public struct APIShared.Units.NativeWaypoint
+APIShared.Units.NativeWaypoint | public .ctor(System.IntPtr manager, int tribeId, ushort x, ushort y, int index, short mode)
+APIShared.Units.NativeWaypoint | public System.IntPtr Manager { get; }
+APIShared.Units.NativeWaypoint | public int Index { get; }
+APIShared.Units.NativeWaypoint | public int TribeId { get; }
+APIShared.Units.NativeWaypoint | public short Mode { get; }
+APIShared.Units.NativeWaypoint | public ushort X { get; }
+APIShared.Units.NativeWaypoint | public ushort Y { get; }
+APIShared.Units.RallyPlacementRegistration | public sealed class APIShared.Units.RallyPlacementRegistration
+APIShared.Units.RallyPlacementRegistration | public void SetEnabled(bool enabled)
+APIShared.Units.RallyPointPlacement | public static class APIShared.Units.RallyPointPlacement
+APIShared.Units.RallyPointPlacement | public static bool TryRegister(string ownerGuid, string registrationId, out APIShared.Units.RallyPlacementRegistration registration, out string reason)
+APIShared.Units.TribeCommandEvents | public static class APIShared.Units.TribeCommandEvents
+APIShared.Units.TribeCommandEvents | public static bool IsAvailable { get; }
+APIShared.Units.TribeCommandEvents | public static bool IsDispatching { get; }
+APIShared.Units.TribeCommandEvents | public static bool IsMovingTribe(int tribeId)
+APIShared.Units.TribeCommandEvents | public static bool TryGetNativeResult(out long result)
+APIShared.Units.TribeCommandEvents | public static bool TryRegister(string ownerGuid, string registrationId, System.Func<int, bool, object> begin, System.Func<object, long, long> returned, System.Action<object> end, System.Action<SHCDESE.EventAPI.Tribes.TribeIssueOrderWithTargetEventArgs> acceptedTarget, out string reason, int order = 0)
 APIShared.Units.TroopCommandInput | public sealed class APIShared.Units.TroopCommandInput
 APIShared.Units.TroopCommandInput | public System.Collections.Generic.IReadOnlyList<int> UnitsUnderCursor { get; }
 APIShared.Units.TroopCommandInput | public int X { get; }

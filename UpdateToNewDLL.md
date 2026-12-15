@@ -3485,3 +3485,27 @@ priority and convergence with UiAcceptance MP-mod-drift and MP-mixed-repair.
 Also exercise roster mismatches and the full-queue refusal. The fixtures
 use altered expected masks and a simulated occupied-slot reader to avoid
 changing live membership or overwriting game commands. See [trigger](src/Multiplayer/MultiplayerResyncTrigger.cs).
+
+## Shared ladder, gate and rally placement entries
+
+`NativeLadderLifecycle`, `NativeGateTopology` and `RallyPointPlacement` use the
+audited `FBCB93195FC7EFCA9BDAC5204852EFDD76F9818F59A6711750D77C9CEF2831E2` image.
+Verify live patch spans, continuation instructions and call sites before
+admitting another image. Publication occurs only during native startup.
+
+- `0x1950B0` stock ladder placement receives the unit ID. `0x19AB10` stock climb
+  update receives the manager and unit ID. Check the entry ABI, connection
+  geometry at `0xD7D50`, direction table at `0x2D2E50` and the installed portal
+  record and live actor identity checks in `LadderGeometry`.
+- `0xC4BF0` applies temporary restore (0), close (1) or open (2) to gate
+  directions. `0xF4540` refreshes portal regions. Audit both callers and confirm
+  how temporary directions and portal fields are restored.
+- Rally placement uses the preview span at `0x912AF` and acceptance branches
+  at `0x912E2`, `0x913D1`, `0x926FC`, `0x927EF`, `0x928E2` and `0x929D5`.
+  Audit all six branches to `0x91FEB` and the preview result selection. The
+  stub group bypasses the reachability failure and replays the remaining
+  instructions. Check with active and inactive requests and verify the other
+  placement restrictions and recruit movement.
+
+The detailed gameplay checks are in Pathfinding's `UpdateToNewDLL.md` in the
+modpack workspace.

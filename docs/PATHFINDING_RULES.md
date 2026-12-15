@@ -42,6 +42,17 @@ wins, otherwise the largest penalty).
   answer; a rule must never make an otherwise valid Vanilla command fail silently.
 - Apply rules to every route the engine publishes, including later live checks of a route.
 
+## Reading an actor's movement rules
+
+Use `UnitPathTraits.TryRead` under the engine monitor with the unit's slot and
+global identity. The copied result includes the search profile, the current
+connection mode, type permissions, surface class and the current base delay.
+It describes the actor at that boundary. It grants no route, reservation or
+continued unit lifetime. `MovementSurfaceRules` evaluates the shared search
+and next-step predicates from copied tile data, including the native stockpile
+and building-whitelist distinctions. A permitted surface still needs any
+applicable detailed route and transition checks.
+
 ## Asking whether a place is reachable
 
 Rules change routes; a mod that only needs to know whether a unit could walk somewhere uses
@@ -194,3 +205,59 @@ accepting the preview. Neither query reserves a participant slot.
 
 This optional adapter is independently demand-gated. If its native entry
 cannot be acquired, ordinary ground publications still work.
+
+## Native commands and route output
+
+Register on Unity during the native LibraryLoaded startup window. A registration
+starts disabled. When your feature is ready, enable it logically using its
+registration. Shared native entries stay installed for the life of the process.
+With no active registrations they jump straight to the native trampoline.
+
+`NativePlayerCommands.StageMove` sees local preparation.
+`ExecuteMove` sees the synchronized move before the group flag changes.
+`ExecuteTargetChore` sees the native transport handler, including its non-execution
+phases. Use `TribeCommandEvents` to observe the accepted target order itself.
+`AppendWaypoint` sees the native indexed write before it changes the group.
+Mods own their gameplay policies, mode selection, synchronization and save data.
+
+Call `Continue` with the request to run the rest of the chain synchronously.
+Entries are ordered by order, owner GUID and registration ID. Omitting
+`Continue` replaces the rest of the invocation. After an exception the broker
+continues with the incoming arguments if the callback has yet to continue.
+When the callback already continued, the downstream result is reused.
+`ReplayOriginal` is for separately issued operations that deliberately
+request the native implementation under the appropriate simulation lock.
+
+`NativeRouteBuilds.Build` and `Reconstruct` use the same registration contract.
+A route provider can publish directions with `TryPublishUnitPath` during its
+callback and return the direction count. Each byte holds two steps, with the
+first direction in the low nibble. A provider must prove that its path is
+legal for the request and its current topology. The checked writer verifies
+the live unit identity and output buffer. Existing advanced consumers can use
+`NativeRouteOutput` after independently validating the layout, owner, buffer
+and route. Keep any write and rollback in the same synchronous invocation.
+
+## Shared obstacle and rally-point mechanics
+
+These APIs require APIShared 0.90.0. Register native consumers on Unity during
+LibraryLoaded and activate their registrations once their feature is ready.
+Each native site has one process-lifetime owner on audited binaries.
+
+- `NativeLadderLifecycle.Placement` wraps stock ladder installation and `ClimbTick`
+  wraps the stock climb update. The climb manager is borrowed for the synchronous
+  call. `LadderGeometry` copies validated endpoint and connection data for a live
+  unit identity. Consumers choose who can climb and how to provide an alternative
+  traversal.
+- `NativeGateTopology.GateTransition` brackets native close, open and restore
+  operations. `PortalRefresh` wraps the native portal rebuild. Check the request
+  comes from the current world manager before accessing world data. Restore a
+  temporary direction journal before the next gate transition, including after
+  setting changes. Consumers decide gate admission and extra connection policy.
+- `DrawbridgeTopology` uses a caller-supplied direction grid to cut or link edges,
+  resolve deck landings and fit region IDs into an existing portal.
+  `PathDirectionJournal` restores exact original tile values. Keep a journal
+  scoped to a native search window and supply current terrain and identity checks.
+- `RallyPointPlacement` relaxes the reachability check for flag placement while any
+  registered owner requests it. Other placement checks and unit movement retain
+  their normal rules. Use the same game and multiplayer authority as the rest of
+  the feature when updating the request.

@@ -138,7 +138,7 @@ namespace APIShared.Pathfinding
         {
             return ladder.r_ConnectionClass == PathConnectionClass.LadderClimb &&
                 UnitAccess.TryGetById(actor, out GameUnit* unit, out _) && UnitAccess.IsReallyAlive(unit) &&
-                GamePathingManagerAPI.Instance.CanUnitTypeUsePathConnectionClass(
+                APIShared.Pathfinding.UnitPathTraits.CanTypeUseConnection(
                     (eChimps)unit->r_UnitChimp, PathConnectionClass.LadderClimb);
         }
 
