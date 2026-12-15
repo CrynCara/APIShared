@@ -68,7 +68,7 @@ namespace APIShared
 namespace APIShared.Simulation { public static class SimulationTickEvents { public static Action<int> Callback;public static bool TryRegister(string owner,string id,Action<int> callback,out string reason,int order=0) { Callback=callback;reason="";return true; } } }
 namespace APIShared.Multiplayer
 {
-    internal static class MultiplayerResyncData
+    internal static class MultiplayerResync
     {
         internal static Func<byte[]> Capture;
         internal static Func<ReadOnlyMemory<byte>,object> Prepare;

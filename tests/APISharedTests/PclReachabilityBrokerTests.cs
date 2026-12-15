@@ -305,6 +305,93 @@ namespace APISharedTests
         }
 
         [TestMethod]
+        public void GroundPortalRescueRestoresOrdinaryStateBeforeObservers()
+        {
+            var registry = new PclReachabilityRegistry(() => { }, _ => { }, (_, __) => { });
+            IntPtr manager = Marshal.AllocHGlobal(0xCC);
+            try
+            {
+                const int oldFallback = 29;
+                int originalCalls = 0, resolverCalls = 0, observations = 0;
+                Marshal.WriteInt32(manager, 0x98, oldFallback);
+                Marshal.WriteInt32(manager, 0xC4, 17);
+                PclReachabilityNative.NativeCall reject = (m, _, __, ___, ____) =>
+                {
+                    originalCalls++;
+                    Marshal.WriteInt32(m, 0x98, 0);
+                    Marshal.WriteInt32(m, 0xC0, 1);
+                    Marshal.WriteInt32(m, 0xC4, Marshal.ReadInt32(m, 0xC4) + 1);
+                    return 0;
+                };
+                GroundPortalNative.ResolveRoute resolve = (IntPtr m, int player, int first, int second, out int next) =>
+                {
+                    resolverCalls++;
+                    Assert.AreEqual((manager, 4, 10, 20), (m, player, first, second));
+                    Assert.AreEqual(1, Marshal.ReadInt32(m, 0xC0));
+                    next = 11;
+                    return true;
+                };
+                Assert.IsTrue(registry.TryObserve("fixture", "after-query", 0, PclReachabilityScope.AllQueries,
+                    (in PclReachabilityResult q) =>
+                    {
+                        observations++;
+                        Assert.AreEqual((0, 11), (q.OriginalResult, q.CurrentResult));
+                        Assert.AreEqual(0, Marshal.ReadInt32(q.Manager, 0xC0));
+                        Assert.AreEqual(oldFallback, Marshal.ReadInt32(q.Manager, 0x98));
+                    }, out var observer, out _));
+
+                observer.SetEnabled(true);
+                Assert.AreEqual(11, registry.Invoke(manager, 4, 10, 20, 1, ComponentReturn, reject, groundPortal: resolve));
+                Assert.AreEqual(1, observations);
+                Assert.AreEqual(0L, registry.CallbackFailures);
+
+                observer.Dispose();
+                Assert.AreEqual(0, registry.Invoke(manager, 4, 10, 20, 2, ComponentReturn, reject, groundPortal: resolve));
+                Assert.AreEqual(1, Marshal.ReadInt32(manager, 0xC0));
+                Assert.AreEqual(0, Marshal.ReadInt32(manager, 0x98));
+                Assert.AreEqual(2, originalCalls);
+                Assert.AreEqual(1, resolverCalls);
+                Assert.AreEqual(19, Marshal.ReadInt32(manager, 0xC4));
+            }
+            finally { Marshal.FreeHGlobal(manager); }
+        }
+
+        [TestMethod]
+        public void GroundPortalRespectsNativeAcceptanceAndExplicitTransformResult()
+        {
+            var registry = new PclReachabilityRegistry(() => { }, _ => { }, (_, __) => { });
+            IntPtr manager = Marshal.AllocHGlobal(0xCC);
+            try
+            {
+                Marshal.WriteInt32(manager, 0x98, 31);
+                GroundPortalNative.ResolveRoute ground = (IntPtr _, int __, int ___, int ____, out int next) =>
+                {
+                    next = 11;
+                    return true;
+                };
+                PclReachabilityNative.NativeCall reject = (m, _, __, ___, ____) =>
+                {
+                    Marshal.WriteInt32(m, 0x98, 0);
+                    Marshal.WriteInt32(m, 0xC0, 1);
+                    return 0;
+                };
+                Assert.AreEqual(34, registry.Invoke(manager, 4, 10, 20, 0, ComponentReturn, Original, groundPortal: ground));
+
+                Assert.IsTrue(registry.TryRegister("fixture", "deny", 0, PclReachabilityScope.AllQueries,
+                    (in PclReachabilityResult _) => 0, out var veto, out _));
+                veto.SetEnabled(true);
+                Assert.AreEqual(0, registry.Invoke(manager, 4, 10, 20, 0, ComponentReturn, reject, groundPortal: ground));
+                Assert.AreEqual(1, Marshal.ReadInt32(manager, 0xC0));
+
+                veto.Dispose();
+                Assert.AreEqual(11, registry.Invoke(manager, 4, 10, 20, 0, ComponentReturn, reject, groundPortal: ground));
+                Assert.AreEqual(0, Marshal.ReadInt32(manager, 0xC0));
+            }
+            finally { Marshal.FreeHGlobal(manager); }
+        }
+
+
+        [TestMethod]
         public void CompiledFastReturnAllocatesNothing()
         {
             using (var module = ModuleDefinition.ReadModule(typeof(PclReachabilityBroker).Assembly.Location))
@@ -367,6 +454,145 @@ namespace APISharedTests
         private delegate int ExecuteCaller();
 
         [TestMethod]
+        public void GroundPrecheckBridgePreservesWin64ArgumentsAndDormantBypass()
+        {
+            var received = new List<(IntPtr Manager, int Player, int First, int Second)>();
+            GroundPortalNative.NativeCall nativeTail = (manager, player, first, second) =>
+            {
+                received.Add((manager, player, first, second));
+                return 87;
+            };
+            using (var template = ExecutableFunction.Create(asm =>
+            {
+                asm.db(GroundPortalNative.Entry);
+                asm.add(rsp, 0x980);
+                asm.pop(r15); asm.pop(rdi); asm.pop(rbp);
+                asm.mov(rax, unchecked((ulong)Marshal.GetFunctionPointerForDelegate(nativeTail).ToInt64()));
+                asm.jmp(rax);
+            }))
+            {
+                // The exact prologue reads a RIP-relative cookie. The synthetic tail restores
+                // the stack and does not check the cookie, but its source page must be mapped.
+                const int cookieOffset = 0x255448;
+                IntPtr target = VirtualAlloc(IntPtr.Zero, new UIntPtr(cookieOffset + 8), 0x3000, 0x40);
+                Assert.AreNotEqual(IntPtr.Zero, target);
+                byte[] body = new byte[48];
+                Marshal.Copy(template.EntryPoint, body, 0, body.Length);
+                Marshal.Copy(body, 0, target, body.Length);
+                IntPtr demand = Marshal.AllocHGlobal(1);
+                Marshal.WriteByte(demand, 0);
+                GroundPortalNative.NativeCall original = null;
+                int dispatches = 0;
+                GroundPortalNative.NativeCall callback = (m, p, a, b) =>
+                {
+                    dispatches++;
+                    return original(m, p, a, b) + 1;
+                };
+                var bridge = new NativeDemandBridge(callback, demand);
+                var hook = GroundPortalNative.PrepareHook(target, callback, bridge);
+                NativeRoots.AddRange(new object[] { nativeTail, callback, demand, bridge, hook });
+                NativeIndirectEntry.Validate(hook, target, GroundPortalNative.Entry, GroundPortalNative.DisplacedLength, installed: false);
+                original = hook.Original;
+                hook.Enable();
+                NativeIndirectEntry.Validate(hook, target, GroundPortalNative.Entry, GroundPortalNative.DisplacedLength, installed: true);
+                bridge.Validate(hook);
+
+                var invoke = Marshal.GetDelegateForFunctionPointer<GroundPortalNative.NativeCall>(target);
+                var manager = new IntPtr(0x1234);
+                Assert.AreEqual(87, invoke(manager, -8, 92, 301));
+                Marshal.WriteByte(demand, 1);
+                Assert.AreEqual(88, invoke(manager, -8, 92, 301));
+                Marshal.WriteByte(demand, 0);
+                Assert.AreEqual(87, invoke(manager, -8, 92, 301));
+                Assert.AreEqual(1, dispatches);
+                CollectionAssert.AreEqual(Enumerable.Repeat((manager, -8, 92, 301), 3).ToArray(), received);
+            }
+        }
+
+
+        [TestMethod]
+        public void MixedDemandAttributesActorsWithoutChangingNativeArguments()
+        {
+            var actors = new List<uint>();
+            var calls = new List<(int Target, int Mode)>();
+            PclReachabilityNative.NativeCall targetTail = (_, __, ___, destination, mode) =>
+            {
+                calls.Add((destination, mode));
+                return 71;
+            };
+            using (var template = ExecutableFunction.Create(asm =>
+            {
+                asm.db(PclReachabilityNative.Entry);
+                asm.add(rsp, 0x988);
+                asm.pop(r14); asm.pop(r13); asm.pop(r12); asm.pop(rbp);
+                asm.mov(rax, unchecked((ulong)Marshal.GetFunctionPointerForDelegate(targetTail).ToInt64()));
+                asm.jmp(rax);
+            }))
+            {
+                IntPtr target = VirtualAlloc(IntPtr.Zero, new UIntPtr(16384), 0x3000, 0x40);
+                Assert.AreNotEqual(IntPtr.Zero, target);
+                byte[] bytes = new byte[64];
+                Marshal.Copy(template.EntryPoint, bytes, 0, bytes.Length);
+                Marshal.Copy(bytes, 0, target, bytes.Length);
+                using (var unitCaller = CreateMixedCaller(target))
+                using (var groupCaller = CreateMixedCaller(target))
+                {
+                    var decoder = SoundBridgeCode.Open(unitCaller.EntryPoint);
+                    Iced.Intel.Instruction instruction;
+                    do { instruction = decoder.Decode(); } while (instruction.Mnemonic != Mnemonic.Call && !instruction.IsInvalid);
+                    Assert.AreEqual(Mnemonic.Call, instruction.Mnemonic);
+                    IntPtr demand = Marshal.AllocHGlobal(1);
+                    Marshal.WriteByte(demand, 0);
+                    PclReachabilityNative.NativeCall raw = null;
+                    PclReachabilityNative.NativeCall fallback = (_, __, ___, ____, _____) => 0;
+                    PclReachabilityNative.AttributedCall attributed = (manager, player, source, targetAndActor, mode) =>
+                    {
+                        actors.Add(unchecked((uint)(targetAndActor >> 32)));
+                        return raw(manager, unchecked((int)player), unchecked((int)source), unchecked((int)targetAndActor), mode);
+                    };
+                    var bridge = new PclQueryBridge(attributed, demand, instruction.NextIP);
+                    var hook = PclReachabilityNative.PrepareHook(target, fallback, bridge);
+                    NativeRoots.AddRange(new object[] { targetTail, fallback, attributed, demand, bridge, hook });
+                    raw = hook.Original;
+                    hook.Enable();
+                    NativeIndirectEntry.Validate(hook, target, PclReachabilityNative.Entry, PclReachabilityNative.DisplacedLength, installed: true);
+                    bridge.Validate(hook);
+
+                    var callUnit = Marshal.GetDelegateForFunctionPointer<ExecuteCaller>(unitCaller.EntryPoint);
+                    var callGroup = Marshal.GetDelegateForFunctionPointer<ExecuteCaller>(groupCaller.EntryPoint);
+                    Assert.AreEqual(71, callUnit());
+                    Marshal.WriteByte(demand, 1);
+                    Assert.AreEqual(71, callUnit());
+                    Marshal.WriteByte(demand, 2);
+                    Assert.AreEqual(71, callUnit());
+                    Assert.AreEqual(71, callGroup());
+                    CollectionAssert.AreEqual(new uint[] { 0, 201, 202 }, actors);
+                    CollectionAssert.AreEqual(Enumerable.Repeat((-815, 1), 4).ToArray(), calls);
+                }
+            }
+        }
+
+        private static ExecutableFunction CreateMixedCaller(IntPtr target) => ExecutableFunction.Create(asm =>
+        {
+            asm.push(rsi);
+            asm.push(r15);
+            asm.sub(rsp, 0x38);
+            asm.mov(esi, 201);
+            asm.mov(r15d, 202);
+            asm.mov(rcx, 0x23100333);
+            asm.mov(edx, 4);
+            asm.mov(r8d, 124);
+            asm.mov(r9d, -815);
+            asm.mov(__dword_ptr[rsp + 0x20], 1);
+            asm.mov(rax, unchecked((ulong)target.ToInt64()));
+            asm.call(rax);
+            asm.add(rsp, 0x38);
+            asm.pop(r15);
+            asm.pop(rsi);
+            asm.ret();
+        });
+
+        [TestMethod]
         public void ProductionBridgePreservesFifthArgumentReturnAddressAndNativeEax()
         {
             var received = new List<(IntPtr Manager, int Player, int First, int Second, int Mode)>();
@@ -399,7 +625,7 @@ namespace APISharedTests
                 PclReachabilityNative.AttributedCall observer = (m, packedPlayer, packedFirst, y, mode) =>
                 {
                     attributed.Add(PclReachabilityNative.UnpackReturnAddress(packedPlayer, packedFirst));
-                    return raw(m, unchecked((int)packedPlayer), unchecked((int)packedFirst), y, mode) + 3;
+                    return raw(m, unchecked((int)packedPlayer), unchecked((int)packedFirst), unchecked((int)y), mode) + 3;
                 };
                 var bridge = new PclQueryBridge(observer, demand);
                 var hook = PclReachabilityNative.PrepareHook(target, fallback, bridge);

@@ -17,7 +17,7 @@ namespace APIShared.Multiplayer
 {
     // Host: gate the specific E8 which sends Chore67 and then executes it locally.
     // Client: gate the already decoded issuer before 23F10 allocates a queue slot.
-    internal static class MultiplayerResyncDataNativeRuntime
+    internal static partial class MultiplayerResyncDataNativeRuntime
     {
         internal const string SiteName = "Multiplayer.ResyncData";
         internal const int ReceiveRva = 0x23F10, ReceiveDisplaced = 6, HostCallRva = 0x281B5;
@@ -54,6 +54,8 @@ namespace APIShared.Multiplayer
 
         internal static NativeSiteSpan[] Spans() => new[]
         {
+            new NativeSiteSpan(DecisionRva, 5, NativeSiteMode.Exclusive),
+            new NativeSiteSpan(DecisionRva + 5, DecisionTail.Length, NativeSiteMode.Observe),
             new NativeSiteSpan(ReceiveRva, ReceiveDisplaced, NativeSiteMode.Exclusive),
             new NativeSiteSpan(ReceiveRva + ReceiveDisplaced, ReceiveEntry.Length - ReceiveDisplaced, NativeSiteMode.Observe),
             new NativeSiteSpan(HostCallRva - HostSetup.Length, HostSetup.Length, NativeSiteMode.Observe),
@@ -83,6 +85,7 @@ namespace APIShared.Multiplayer
             try
             {
                 RequireUnpatched();
+                if (TriggerEnabled) PrepareTrigger();
                 queue = Marshal.GetDelegateForFunctionPointer<QueueCall>(module + QueueRva);
                 ulong callAddress = Address(module + HostCallRva);
                 relayBytes = CodePatch.BuildAbsoluteJump(Address(Marshal.GetFunctionPointerForDelegate(HostCallback)));
@@ -111,6 +114,11 @@ namespace APIShared.Multiplayer
                 {
                     NativeIndirectEntry.VerifyBytes(module + HostCallRva, HostCall);
                     CodePatch.Write(Address(module + HostCallRva), patchedCall);
+                    if (TriggerEnabled)
+                    {
+                        NativeIndirectEntry.VerifyBytes(module + DecisionRva, DecisionEntry);
+                        CodePatch.Write(Address(module + DecisionRva), decisionPatch);
+                    }
                     ValidatePublished();
                 });
                 foreach (NativeSiteSpan span in Spans())
@@ -136,6 +144,12 @@ namespace APIShared.Multiplayer
 
         private static void ValidatePublished()
         {
+            if (TriggerEnabled)
+            {
+                NativeIndirectEntry.VerifyBytes(module + DecisionRva, decisionPatch);
+                NativeIndirectEntry.VerifyBytes(module + DecisionRva + 5, DecisionTail);
+                NativeIndirectEntry.VerifyBytes(decisionRelay, decisionCode);
+            }
             NativeIndirectEntry.Validate(receive.Hook, module + ReceiveRva, ReceiveEntry, ReceiveDisplaced, true);
             NativeIndirectEntry.VerifyBytes(module + HostCallRva - HostSetup.Length, HostSetup);
             NativeIndirectEntry.VerifyBytes(module + HostCallRva, patchedCall);

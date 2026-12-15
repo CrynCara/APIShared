@@ -3,13 +3,50 @@
   "Author": "Serpens66",
   "Name": "APIShared",
   "Description": "Shared typed native infrastructure and extensible lobby ModSettings preset API for Serps and third-party mods.",
-  "Version": "0.88.0",
+  "Version": "0.90.0",
   "Website": "https://github.com/SHCDE-APIShared/APIShared",
   "MinimumScriptExtenderVersion": "2.14.0",
   "MaximumScriptExtenderVersion": "",
   "Manifest": 1,
   "NetworkMode": 1,
   "SerpChangelog": [
+    {
+      "Version": "0.90.0",
+      "Changes": [
+        "Share native player movement, target and waypoint entries, group command scopes and route output among movement mods.",
+        "Expose shared movement surface rules, ladder geometry and lifecycle, gate and portal callbacks, drawbridge topology and rally-point placement requests."
+      ]
+    },
+    {
+      "Version": "0.89.0",
+      "Changes": [
+        "Register multiplayer repair data and callbacks together. The expanded repair protocol requires matching peers."
+      ]
+    },
+    {
+      "Version": "0.88.4",
+      "Changes": [
+        "Add a default-enabled local startup switch for native region-search crash protection under APIShared Mod Options. Disabling it skips both capacity hooks after restart; other mods cannot re-enable it."
+      ]
+    },
+    {
+      "Version": "0.88.3",
+      "Changes": [
+        "Prevent native region searches from overflowing their work buffers when many gate connections share regions. Preserve native admission, route order and fallback state."
+      ]
+    },
+    {
+      "Version": "0.88.2",
+      "Changes": [
+        "Provide opt-in ground connections for drawbridge decks and route continuation through compatible ladders."
+      ]
+    },
+    {
+      "Version": "0.88.1",
+      "Changes": [
+        "Let mods check available system RAM on Windows and Linux, plus remaining system commit where an applicable limit is available."
+      ]
+    },
     {
       "Version": "0.88.0",
       "Changes": [

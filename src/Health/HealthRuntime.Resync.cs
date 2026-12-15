@@ -29,7 +29,7 @@ namespace APIShared.Health
             reason = string.Empty;
             if (resyncEnabled) return true;
             if (!IsAvailable) { reason = UnavailableReason; return false; }
-            resyncEnabled = MultiplayerResyncData.TryRegister(APISharedPlugin.PluginGuid, "health-ledger", 1,
+            resyncEnabled = MultiplayerResync.TryRegister(APISharedPlugin.PluginGuid, "health-ledger", 1,
                 MaximumRepairBytes, CaptureRepair, PrepareRepair, CommitRepair, out reason);
             return resyncEnabled;
         }

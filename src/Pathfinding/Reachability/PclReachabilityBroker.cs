@@ -108,9 +108,10 @@ namespace APIShared.Pathfinding
 
         /// <summary>Whether a different owner has ever registered an all-queries transform. Includes disabled or
         /// disposed transforms so callers can conservatively retire proofs that depend on exclusive control.
-        /// Observers and the two boolean scopes do not count.</summary>
+        /// It also detects a foreign publisher of active additional ground connections. Observers,
+        /// dormant ground publishers and the two boolean scopes do not count.</summary>
         public static bool HasRegisteredForeignUnrestrictedTransform(string ownerGuid) =>
-            Registry.HasRegisteredForeignUnrestrictedTransform(ownerGuid);
+            Registry.HasRegisteredForeignUnrestrictedTransform(ownerGuid) || GroundPortalRuntime.HasForeignPublisher(ownerGuid);
 
         /// <summary>Runs Vanilla through the owned trampoline, including native query effects.
         /// Use on the same game thread and with the same live manager and path-component prerequisites
@@ -118,9 +119,17 @@ namespace APIShared.Pathfinding
         public static int CallOriginal(IntPtr manager, int player, int firstComponent, int secondComponent, int mode)
             => PclReachabilityNative.CallOriginal(manager, player, firstComponent, secondComponent, mode);
 
+        private static readonly GroundPortalNative.ResolveRoute ResolveGroundPortal = GroundPortalRuntime.TryResolve;
+
         internal static int Dispatch(IntPtr manager, int player, int first, int second, int mode, int returnRva,
-            PclReachabilityNative.NativeCall original, bool publishedGateCursor = false)
-            => Registry.Invoke(manager, player, first, second, mode, returnRva, original, publishedGateCursor);
+            PclReachabilityNative.NativeCall original, bool publishedGateCursor = false, int actor = 0)
+        {
+            GroundPortalNative.ResolveRoute groundPortal = GroundPortalRuntime.HasDemand && GroundPortalNative.IsCanonicalManager(manager)
+                ? ResolveGroundPortal : null;
+            bool mixed = actor > 0 && GroundPortalMixedNative.IsDryQuery(returnRva);
+            return Registry.Invoke(manager, player, first, second, mode, returnRva, original, publishedGateCursor,
+                groundPortal, mixed ? actor : 0);
+        }
     }
 
     /// <summary>Process-scoped registration for one reachability callback.</summary>
@@ -215,16 +224,24 @@ namespace APIShared.Pathfinding
         internal void Remove(PclReachabilityRegistration registration) => registrations.Remove(registration);
 
         internal int Invoke(IntPtr manager, int player, int first, int second, int mode, int returnRva,
-            PclReachabilityNative.NativeCall original, bool publishedGateCursor = false)
+            PclReachabilityNative.NativeCall original, bool publishedGateCursor = false,
+            GroundPortalNative.ResolveRoute groundPortal = null, int mixedActor = 0)
         {
             PclReachabilityRegistration[] snapshot = registrations.Active;
+            if (mixedActor != 0 && !notifying)
+                GroundPortalMixedNative.BeginQuery();
+            bool tryGround = groundPortal != null && !notifying && (mode == 0 || mode == 1) &&
+                first > 0 && second > 0 && first != second;
+            int previousFallback = tryGround ? GroundPortalNative.ReadFallback(manager) : 0;
             int originalResult = original(manager, player, first, second, mode);
-            if (snapshot.Length == 0 || notifying) return originalResult;
-            return Apply(snapshot, manager, player, first, second, mode, returnRva, originalResult, publishedGateCursor);
+            if (notifying || (snapshot.Length == 0 && !tryGround)) return originalResult;
+            return Apply(snapshot, manager, player, first, second, mode, returnRva, originalResult, publishedGateCursor,
+                tryGround ? groundPortal : null, previousFallback, mixedActor);
         }
 
         private int Apply(PclReachabilityRegistration[] snapshot, IntPtr manager, int player, int first, int second,
-            int mode, int returnRva, int originalResult, bool publishedGateCursor)
+            int mode, int returnRva, int originalResult, bool publishedGateCursor,
+            GroundPortalNative.ResolveRoute groundPortal, int previousFallback, int mixedActor)
         {
             bool dispatcherBoolean = publishedGateCursor
                 ? verifyGateContinuation?.Invoke() == true
@@ -236,6 +253,7 @@ namespace APIShared.Pathfinding
             try
             {
                 int firstObserver = -1;
+                bool replaced = false;
                 for (int i = 0; i < snapshot.Length; i++)
                 {
                     PclReachabilityRegistration registration = snapshot[i];
@@ -262,13 +280,36 @@ namespace APIShared.Pathfinding
                     if (restricted && next.Value != 0 && next.Value != 1)
                         RecordFailure(registration, null);
                     else
+                    {
+                        replaced = true;
                         result = next.Value;
+                    }
+                }
+                if (!replaced && originalResult == 0 && groundPortal != null &&
+                    groundPortal(manager, player, first, second, out int nextComponent))
+                {
+                    GroundPortalNative.PublishGroundResult(manager, previousFallback);
+                    result = nextComponent;
+                }
+                GroundPortalMixedNative.Pending mixedPlan = default;
+                if (!replaced && originalResult == 0 && result == 0 && groundPortal != null && mode == 1 && mixedActor != 0 &&
+                    GroundPortalMixedNative.TryStage(manager, player, first, second, mixedActor, returnRva, out mixedPlan))
+                {
+                    GroundPortalMixedNative.PublishPhase(manager);
+                    result = mixedPlan.Route.NextComponent;
                 }
                 if (firstObserver >= 0)
                 {
                     var query = new PclReachabilityResult(manager, player, first, second, mode, returnRva,
                         dispatcherBoolean, calleeBoolean, originalResult, result);
                     NotifyObservers(snapshot, firstObserver, in query);
+                }
+                // A reentrant observer must never consume the movement call's pending ladder.
+                if (mixedPlan.Actor != 0)
+                {
+                    if (firstObserver >= 0)
+                        GroundPortalMixedNative.PublishPhase(manager);
+                    GroundPortalMixedNative.PublishPending(in mixedPlan);
                 }
             }
             finally { notifying = false; }

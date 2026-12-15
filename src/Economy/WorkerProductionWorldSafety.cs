@@ -253,10 +253,20 @@ namespace APIShared.Economy
         private static void Terminate(long expectedGeneration, long expectedSession, string message, bool showMessage)
         {
             if (Generation != expectedGeneration || !IsFaulted || session != expectedSession) return;
-            // A stale callback can never stop a replacement mission. stopGameSim invokes
-            // Vanilla's local simulation stop and, in MP, its normal LeaveGame/exit flow.
+            // A stale callback can never stop a replacement mission.
             if (MissionLifecycleService.ActiveContext?.SessionId != expectedSession) return;
-            try { EditorDirector.instance?.stopGameSim(false); }
+            try
+            {
+                // A failed repair cannot advance to another game tick. Use the same
+                // scene transition as confirmed MP Quit: stopGameSim alone leaves
+                // the game HUD and the mission lifecycle active after disconnect.
+                if (Multiplayer.MultiplayerResyncEvents.IsInProgress &&
+                    FatControler.currentScene == Enums.SceneIDS.ActualMainGame &&
+                    MainViewModel.viewModelLoaded && MainViewModel.Instance != null)
+                    MainViewModel.Instance.InitNewScene(Enums.SceneIDS.FrontEnd);
+                else
+                    EditorDirector.instance?.stopGameSim(false);
+            }
             catch (Exception error) { Report(error); } // The terminal latch remains closed.
             var current = MissionLifecycleService.ActiveContext;
             if (!showMessage || current != null && current.SessionId != expectedSession) return;

@@ -12,7 +12,7 @@ namespace APIShared.Buildings
     {
         internal static bool TryRegisterResync(BuildingStateTable table, out string reason)
         {
-            return MultiplayerResyncData.TryRegister<byte[]>(table.OwnerGuid, table.RegistrationId, 1,
+            return MultiplayerResync.TryRegister<byte[]>(table.OwnerGuid, table.RegistrationId, 1,
                 table.Memory.MaximumResyncBytes, () => table.Memory.CaptureResync(ReadIdentity),
                 data => table.Memory.PrepareResync(data.Span, ReadIdentity), table.Memory.CommitResync, out reason);
         }

@@ -1,5 +1,16 @@
 # Third-party integration guide
 
+## System memory headroom
+
+Call `APIShared.SystemMemory.TryGetAvailableBytes(out ulong ram, out ulong? commit)`
+before optional work with substantial memory requirements. The result is a snapshot
+in bytes. It can be queried from any thread, including before game initialization.
+The method returns false if available physical memory could not be read. Windows
+reports remaining system commit, and native Linux reports it under strict overcommit
+accounting. A null commit value means there is no usable limit in the snapshot.
+Allow for competing allocations and handle allocation failure. GPU, process-specific
+and container limits are separate from these system values.
+
 For a correction that must run before another plugin's Awake, use the bootstrap companion's [early plugin activation observer](DEPENDENCY_BOOTSTRAP.md#early-plugin-activation-observers). Register from your preloader Finish, never ordinary plugin Awake. It observes an existing loader boundary and does not instantiate, reorder or veto plugins.
 
 ## Native storage for virtual goods
@@ -1116,6 +1127,42 @@ world and record its local reason.
 
 ## Multiplayer repair boundaries
 
+### Registering a complete repair participant
+
+From 0.89.0 use `APIShared.Multiplayer.MultiplayerResync` on Unity after
+native initialization, before the first world or resolved lobby. Register once
+per process on every peer. Keep state in a process-owned service.
+
+```csharp
+var deadline = ResyncState.Counter();
+if (!MultiplayerResync.TryRegister(ownerGuid, "deadline", 1, deadline,
+    out var registration, out var reason))
+    throw new InvalidOperationException(reason);
+```
+
+Reset on mission changes. Check `registration.CanSimulate` in external MP
+hooks. Assign `deadline.Value` using map ticks. Use `ResyncState.Map(capacity)`
+for stable identity keys or `ResyncState.List(capacity)` for ordered values.
+Publish new immutable copies. In-place changes would leave cached bytes stale.
+
+For custom records pass maximum bytes, capture, prepare and commit followed
+by `out reason`. Optional `started` and `completed` callbacks are registered
+atomically. Use `freeze` with `captureAtStart: true` and positive order only for
+state frozen before invalidation. Use `TryRegisterRebuild` for derived caches.
+The cohort is required. Optional gameplay uses the existing simulation
+agreement and an identical record with empty state when disabled.
+
+Managed states participate in drift detection. Custom codecs may specify
+`checkpoint` and `automatic: true` for pure canonical snapshots. The same
+peer and record must differ across two complete adjacent reports.
+The host requests one Vanilla repair when the participant list, command
+queue and current native reports admit it. A native mismatch takes priority.
+Persistent drift after an automatic request is logged and cannot trigger
+a retry until two consecutive complete checkpoints agree again. A new
+divergence must then pass both checks. Vanilla repairs remain independent.
+
+### Legacy callbacks
+
 `MultiplayerResyncEvents` requires 0.62.0. Register both critical callbacks after
 native initialization and before the first world; registrations last for the process.
 They run in order/owner/ID order on the engine-serialized native caller thread,
@@ -1158,8 +1205,16 @@ These callbacks run on the native caller thread under the engine monitor.
 Keep Unity APIs, nested engine runs, saves and loads out of the callbacks.
 Registration is retained for the process. Use your own mission lifecycle to
 scope state and your own save record for persistence. The service accepts up
-to 32 records; APIShared 0.86.0 raises the limits to 16 MiB per record and
-64 MiB of declared capacity across records.
+to 1024 records in 0.89.0 (32 previously), with 16 MiB per record and
+a 128 MiB in-memory cache for serialized records on each peer. The cache
+budget does not limit total snapshot size. A larger repair uses one private
+temporary file on each peer that needs it, with automatic deletion on close.
+Frozen data is never recaptured. A client may temporarily store both discarded
+local data and incoming replacements on disk. Allow enough space for both.
+Unavailable storage, damaged data or a provider failure stops the repair
+before publication. Prepared replacements, capture results, protocol buffers
+and the managed heap need additional memory. Keep them compact.
+Protocol 5 requires the same manifest on all peers.
 Declare the consumer's actual bound; increasing the shared ceiling does not allocate
 that capacity eagerly or change the chunk size. Larger snapshots use the same
 versioned, hashed, bounded-window transfer. Peers must admit matching record
@@ -1178,6 +1233,9 @@ data. Repeated handshakes or progress notifications do not renew deadlines.
 There is no absolute duration limit for a steadily advancing transfer. The internal
 wire protocol changes the cohort digest, so older and newer implementations cannot
 admit the same repair cohort; consumer signatures and record schemas are unchanged.
+Long transfers display mod payload in MiB on the existing resync bar. The host
+counts bytes sent across all peers. Each client shows received and requested
+bytes. The normal ESC menu and its quit confirmation remain available.
 A changed roster, an exceeded inactivity deadline or a provider failure stops
 the agreed world through the existing terminal boundary. The guarantee
 requires the supported native image and matching gameplay packages.
@@ -3282,3 +3340,30 @@ See [Human construction costs](HUMAN_CONSTRUCTION_COSTS.md) for owner registrati
 ## Shared unit relocation
 
 Use `APIShared.Units.UnitRelocationService` (0.79.0+) for the common native unit-relocation entry. Acquire it explicitly during LibraryLoaded; register read-only policies with a native type filter and explicit `SetEnabled` transitions, then issue exact-lifetime requests only in the existing admitted simulation-tick scope. Do not retain private scanners, hook owners or return-address assumptions. The service supplies no route/job continuation or network authorization. See [the complete contract](UNIT_RELOCATION.md).
+
+## Integrating obstacle and rally-point mechanics
+
+Register ladder, gate, drawbridge and rally placement consumers with APIShared
+0.90.0 during native LibraryLoaded using a unique owner GUID and registration ID.
+Gate and ladder handlers share the ordered synchronous continuation used by
+player commands. Rally placement combines enabled requests from all owners.
+See [mechanics and lifetime contracts](PATHFINDING_RULES.md#shared-obstacle-and-rally-point-mechanics).
+
+## Group command scopes
+
+For the native movement and waypoint entry points, see [Native commands and route output](PATHFINDING_RULES.md#native-commands-and-route-output).
+
+Register an owner-local participant with `TribeCommandEvents.TryRegister` on
+the Unity thread at plugin startup. See the [compiled example](../examples/ThirdPartyMod/TribeCommandExample.cs). Begin receives the original group ID and
+command kind. Return private state from Begin and release it from End, including
+after an exception or veto. `acceptedTarget` sees the effective mutable target
+arguments after ordinary Script Extender Pre callbacks. It may still veto.
+`returned` sees the publisher's final result, which may be a veto's result.
+Use `TryGetNativeResult` in completion callbacks to check whether the existing
+effective-order observer saw the native routine return. Leave ordinary Extender
+subscribers in place for simpler observation that does not need these boundaries.
+
+Participants are ordered by priority, owner GUID and registration ID. Completion
+unwinds in reverse order. Callbacks run synchronously on the publisher thread.
+Declare the APIShared dependency that supplies this API. A registration failure
+reports unavailable support; features depending on the scope can stay dormant.
