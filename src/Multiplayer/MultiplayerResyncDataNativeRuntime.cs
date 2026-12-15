@@ -201,7 +201,7 @@ namespace APIShared.Multiplayer
                 if (RepairState != 0 && !WorkerProductionWorldSafety.IsFaulted)
                     throw new InvalidOperationException("Native host resync release did not execute immediately.");
             }
-            catch (Exception error) { MultiplayerResyncNativeRuntime.ReportFault(error); }
+            catch (Exception error) { MultiplayerResyncNativeRuntime.ReportFault(error, "host-native-release"); }
         }
 
         private static void OnReceive(long manager, byte opcode, int sender, int tick, int commandId, IntPtr payload)
@@ -233,7 +233,7 @@ namespace APIShared.Multiplayer
                 if (RepairState != 0 && !WorkerProductionWorldSafety.IsFaulted)
                     throw new InvalidOperationException("Native client resync release did not execute immediately.");
             }
-            catch (Exception error) { MultiplayerResyncNativeRuntime.ReportFault(error); }
+            catch (Exception error) { MultiplayerResyncNativeRuntime.ReportFault(error, "client-native-release"); }
         }
     }
 }

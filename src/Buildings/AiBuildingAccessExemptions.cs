@@ -83,7 +83,8 @@ namespace APIShared.Buildings
                     if (faulted) activeExemptions = false;
                 }
                 if (faulted && note.Context.Mode.IsRealMultiplayer)
-                    Multiplayer.SimulationAgreement.ReportFault("An admitted AI building access hook was overwritten.");
+                    Multiplayer.SimulationAgreement.ReportFault(APISharedPlugin.PluginGuid, "ai-building-access",
+                        "hook-overwritten", "An admitted AI building access hook was overwritten.");
             });
         }
 

@@ -4,6 +4,7 @@
     <Compile Include="../../src/Buildings/ConstructionCosts/HumanConstructionContracts.cs" Link="Production/Contracts.cs" />
     <Compile Include="../../src/Buildings/ConstructionCosts/HumanConstructionLedger.cs" Link="Production/Ledger.cs" />
     <Compile Include="../../src/Buildings/ConstructionCosts/HumanConstructionCosts.cs" Link="Production/Costs.cs" />
+    <Compile Include="../../src/Buildings/ConstructionCosts/HumanConstructionCosts.Resync.cs" Link="Production/Resync.cs" />
     <Compile Include="Boundary.cs" /><Compile Include="Program.cs" />
   </ItemGroup>
 </Project>

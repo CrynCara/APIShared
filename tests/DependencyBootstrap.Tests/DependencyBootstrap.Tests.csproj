@@ -4,7 +4,7 @@
     <OutputType>Exe</OutputType><TargetFrameworkVersion>v4.8.1</TargetFrameworkVersion>
     <AssemblyName>APIShared.DependencyBootstrap.Tests</AssemblyName><LangVersion>latest</LangVersion>
     <OutputPath>bin\</OutputPath><IntermediateOutputPath>obj\</IntermediateOutputPath>
-    <DefineConstants>API_SHARED_INTERNAL_JSON</DefineConstants><WarningLevel>4</WarningLevel><TreatWarningsAsErrors>true</TreatWarningsAsErrors>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks><DefineConstants>API_SHARED_INTERNAL_JSON;API_SHARED_BOOTSTRAP</DefineConstants><WarningLevel>4</WarningLevel><TreatWarningsAsErrors>true</TreatWarningsAsErrors>
   </PropertyGroup>
   <ItemGroup>
     <Reference Include="System" /><Reference Include="System.Core" />
@@ -14,12 +14,20 @@
     <Reference Include="Mono.Cecil"><HintPath>$(GameDir)\BepInEx\core\Mono.Cecil.dll</HintPath><Private>false</Private></Reference>
     <Reference Include="MonoMod.RuntimeDetour"><HintPath>$(GameDir)\BepInEx\core\MonoMod.RuntimeDetour.dll</HintPath><Private>false</Private></Reference>
     <Reference Include="MonoMod.Utils"><HintPath>$(GameDir)\BepInEx\core\MonoMod.Utils.dll</HintPath><Private>false</Private></Reference>
+    <Reference Include="SHCDESE"><HintPath>$(ExtenderDir)\SHCDESE.dll</HintPath><Private>false</Private></Reference>
+    <Reference Include="RedBird.Core"><HintPath>$(ExtenderDir)\RedBird.Core.dll</HintPath><Private>false</Private></Reference>
+    <Reference Include="RedBird.Abstractions"><HintPath>$(ExtenderDir)\RedBird.Abstractions.dll</HintPath><Private>false</Private></Reference>
+    <Reference Include="RedBird.X64"><HintPath>$(ExtenderDir)\RedBird.X64.dll</HintPath><Private>false</Private></Reference>
+    <Reference Include="R3"><HintPath>$(ExtenderDir)\R3.dll</HintPath><Private>false</Private></Reference>
     <Compile Include="..\..\bootstrap\src\Package\PairActivation.cs" />
     <Compile Include="..\..\src\ModSettings\Internal\DependencyFreeJson.cs"><Link>Shared\DependencyFreeJson.cs</Link></Compile>
     <Compile Include="..\..\bootstrap\src\Diagnostics\ProbeIdentity.cs" />
     <Compile Include="..\..\bootstrap\src\Diagnostics\ProbeTrace.cs" />
     <Compile Include="..\..\bootstrap\src\EarlyEntry\DependencyBootstrapPatcher.cs" />
     <Compile Include="..\..\bootstrap\src\DependencyCorrection\HookRuntime.cs" />
+    <Compile Include="..\..\src\ScriptExtenderFixes\ProjectileEvents\*.cs"><Link>ScriptExtenderFixes\ProjectileEvents\%(Filename)%(Extension)</Link></Compile>
+    <Compile Include="..\..\src\Core\Patching\SafeIlHook.cs"><Link>Shared\SafeIlHook.cs</Link></Compile>
+    <Compile Include="ProjectileEventCorrectionTests.cs" />
     <Compile Include="..\..\bootstrap\src\EarlyEntry\ReadyGate.cs" />
     <Compile Include="..\..\bootstrap\src\EarlyEntry\EarlyPluginActivation.cs" />
     <Compile Include="EarlyPluginActivationTests.cs" />

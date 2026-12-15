@@ -137,6 +137,19 @@ namespace APIShared.Lobby
             AnnouncePreparation(text, lobbyId, broadcast, showLocal, LobbyLaunchAnnouncementKind.Blocked);
         }
 
+        internal static void ReportPreparationWarning(ManualLogSource fallback, string text, string detail, ulong lobbyId,
+            bool broadcast)
+        {
+            try
+            {
+                NativeApiLog.Warning(log ?? fallback, PreparationLogLine("LOBBY_LAUNCH_WARNING", lobbyId, text) + "; " + detail);
+                if (broadcast && IsAvailable)
+                    SendExplicit(lobbyId, LobbyLaunchChat.Format(UiText.Get("LobbyLaunch.RecordWarning"), new[] { text }),
+                        DateTime.UtcNow, hostOnly: true);
+            }
+            catch { /* An advisory report must not affect admission. */ }
+        }
+
         private static string PreparationLogLine(string kind, ulong lobbyId, string text) =>
             kind + " operation=Start, lobby=" + lobbyId + ": " + text;
 
@@ -225,6 +238,8 @@ namespace APIShared.Lobby
                 {
                     if (operation == LobbyLaunchOperation.Start || FRONT_Multiplayer.coopGame)
                     {
+                        // Only the host publishes the compact summary; client reasons reach it through the relay.
+                        if (isHost) Broadcast.ReopenForAttempt(Scope(lobbyId, isHost), item.Text);
                         RecordNotice(lobbyId, isHost, "attempt/" + owner, item);
                         return;
                     }

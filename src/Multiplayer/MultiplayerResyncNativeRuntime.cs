@@ -123,7 +123,7 @@ namespace APIShared.Multiplayer
                 MultiplayerResyncEvents.Registry.ValidateNativeState(Marshal.ReadInt32(module + RepairStateRva));
             if (MultiplayerResyncDataNativeRuntime.IsReady && MultiplayerResyncDataRuntime.HasActiveAttempt)
                 try { MultiplayerResyncDataRuntime.OnEngineRun(); }
-                catch (Exception error) { ReportFault(error); }
+                catch (Exception error) { ReportFault(error, "engine-run"); }
         }
         private static void OnStart()
         {
@@ -141,7 +141,7 @@ namespace APIShared.Multiplayer
                     MultiplayerResyncDataRuntime.OnNativeStart();
                     if (Economy.WorkerProductionWorldSafety.IsFaulted) return;
                 }
-                catch (Exception error) { ReportFault(error); return; }
+                catch (Exception error) { ReportFault(error, "start"); return; }
             }
             start.Original();
         }
@@ -159,21 +159,34 @@ namespace APIShared.Multiplayer
                         throw new InvalidOperationException("Native resync completion bypassed the shared release gate.");
                     if (!MultiplayerResyncDataRuntime.BeforeNativeComplete()) return;
                 }
-                catch (Exception error) { ReportFault(error); return; }
+                catch (Exception error) { ReportFault(error, "before-completion"); return; }
             }
             complete.Original();
             if (elected)
                 try { MultiplayerResyncDataRuntime.OnNativeCompleted(); }
-                catch (Exception error) { ReportFault(error); return; }
+                catch (Exception error) { ReportFault(error, "after-completion"); return; }
             if (IsAvailable) MultiplayerResyncEvents.Registry.Complete(phase);
         }
-        internal static void ReportFault(Exception error)
+        internal static void ReportFault(Exception error, string phase = "native-boundary") =>
+            ReportFault(APISharedPlugin.PluginGuid, "multiplayer-resync-lifecycle",
+                "boundary-" + phase, phase, MultiplayerResyncDataRuntime.ActiveRepair, error);
+
+        internal static void ReportParticipantFault(string owner, string id, string phase, long repair, Exception error) =>
+            ReportFault(owner, id, "participant-" + phase, phase, repair, error);
+
+        private static void ReportFault(string owner, string id, string code, string phase, long? repair, Exception error)
         {
-            try { NativeApiLog.Error(log, "RESYNC_PARTICIPANT_FAILED: " + error); } catch { }
-            try { SimulationAgreement.ReportFault("A required resync participant failed: " + error.Message); } catch { }
+            string reason = $"Required resync work failed: participant={owner}/{id} " +
+                $"repair={repair?.ToString() ?? "unknown"} phase={phase}; {error.Message}";
+            try { NativeApiLog.Error(log, "RESYNC_PARTICIPANT_FAILED: " + reason + "\n" + error); } catch { }
+            try
+            {
+                SimulationAgreement.ReportFault(owner, id, code, reason, error, MultiplayerResyncDataRuntime.SampleFaultTick());
+            }
+            catch { }
             // Public participants need not register a SimulationAgreement feature. Its absent
             // receipt must not turn a critical local failure into a merely diagnostic fence.
-            try { Economy.WorkerProductionWorldSafety.Fault("A required resync participant failed: " + error.Message); } catch { }
+            try { Economy.WorkerProductionWorldSafety.Fault(reason); } catch { }
         }
         internal static bool CheckIntegrity()
         {

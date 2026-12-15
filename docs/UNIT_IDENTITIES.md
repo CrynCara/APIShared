@@ -139,18 +139,31 @@ mutation/exposure for that load and retain original bytes through VersionedSaveD
 The service cannot veto a game load; consumers whose simulation requires identity
 must gate their own feature if identity registration/restoration is unavailable.
 
-The existing multiplayer record comparison detects differing copies of the saved
-identity record before loading; it repairs nothing. It is not a running-state
-checksum or registration-catalog agreement. Existing Byzantine/Ranger save formats
-are untouched. A consumer migration must explicitly validate and mark its own
-legacy identities at a permitted post-load boundary; no legacy record is guessed.
+The multiplayer load comparison reports differing copies of the saved identity
+record. During a native multiplayer resync, APIShared separately captures the
+host's still-valid marks without changing the live registry. It compares variant
+catalogs and verifies each host mark against the repaired slot, GlobalId, carrier,
+and pending recruitment state. The fully prepared registry and its immutable
+lookup view are published together before simulation resumes. Unregistered variants
+remain dormant. A matching unreadable or newer record leaves the service
+dormant on both peers and preserves their local archive bytes. A dormant peer
+cannot publish an active host registry. Live queries and mutations pause during
+repair, with an exception for an authenticated Chore already selected for
+execution when repair begins. The late host capture includes its marks.
+Multiplayer mutations require the shared repair provider to be available.
+
+Existing Byzantine/Ranger save formats are untouched. A consumer migration must
+explicitly validate and mark its own legacy identities at a permitted post-load
+boundary; no legacy record is guessed.
 
 ## Verification boundary
 
 `Core.Tests.UnitIdentityTests` exercises the actual registry/codec using a native
 reader boundary: unsigned identities, conflicts, paid pending recruits, world
 replacement, canceled deletion, dormant records, canonical bytes, malformed loads
-and zero-allocation reads. A randomized test compares incremental publication with an
+and zero-allocation reads. Repair coverage checks stale slots, divergent recruitment
+state and catalog mismatches before commit, plus immutable views and pure capture.
+A randomized test compares incremental publication with an
 independent model, including retained member lists. A scaling test bounds the
 allocation of one mark: in a Debug .NET 10 test run (BelowNormal priority, not Unity or
 Mono) one mark/unmark took about 1 µs and 9 KB with 200 or 4,000 existing marks,

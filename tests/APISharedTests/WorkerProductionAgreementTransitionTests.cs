@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Diagnostics;
 using System.Linq;
 using System.Reflection;
 using System.Runtime.Serialization;
@@ -57,6 +58,33 @@ namespace APISharedTests
                 fixture.Host.Observe(20);
                 fixture.AssertUnapproved();
                 fixture.Drain(); fixture.AssertApproved();
+            }
+        }
+
+        [TestMethod]
+        public void LostInitialMessagesRecoverOnAThrottledRefreshOfTheSameLobby()
+        {
+            using (var fixture = new Harness())
+            {
+                fixture.Host.Observe(20);
+                fixture.Client.Observe(20);
+                fixture.DiscardUndelivered();
+                int submitted = fixture.Sent.Count;
+                fixture.AssertUnapproved();
+                fixture.Client.Refresh();
+                Assert.AreEqual(submitted, fixture.Sent.Count, "Repeated refresh must respect the hello interval.");
+
+                fixture.Now += 2 * Stopwatch.Frequency;
+                fixture.Client.Refresh();
+                Assert.AreEqual(submitted + 1, fixture.Sent.Count);
+                Assert.AreEqual(0, fixture.Sent.Last().Packet.Operation);
+                fixture.Drain();
+                fixture.AssertApproved();
+
+                submitted = fixture.Sent.Count;
+                fixture.Now += 2 * Stopwatch.Frequency;
+                fixture.Client.Refresh();
+                Assert.AreEqual(submitted, fixture.Sent.Count, "Agreement must stop the retry.");
             }
         }
 
@@ -160,7 +188,7 @@ namespace APISharedTests
             {
                 var failed = hostFails ? fixture.Host : fixture.Client;
                 failed.FailNextSend = true; failed.Observe(20);
-                Assert.AreEqual("Unavailable", failed.Code);
+                Assert.AreEqual("Pending", failed.Code, "A temporary send failure should keep preparation open for a retry.");
                 Assert.AreEqual("", failed.Approved);
                 Assert.AreEqual("fixture transport failure", failed.LastSendFailure);
                 failed.Refresh();
@@ -226,11 +254,13 @@ namespace APISharedTests
             internal readonly List<Envelope> Sent = new List<Envelope>();
             private readonly List<Envelope> pending = new List<Envelope>();
             internal readonly Node Host, Client;
+            internal long Now = 1;
             internal Node Current;
-            internal readonly Action Refresh, Begin, Complete;
+            internal readonly Action Refresh, Complete;
+            internal readonly Func<bool> Begin;
             internal readonly Action<LobbyStateSnapshot> Observe;
             internal readonly Action<NetworkMessage<WorkerProductionAgreementPacket>> Receive;
-            internal readonly Action<int, ulong, string> Send;
+            internal readonly Func<int, ulong, string, bool> Send;
             internal readonly Action<string, string> PublishResult;
             internal Harness(WorkerProductionAgreementDescriptor clientRules = null)
             {
@@ -238,8 +268,8 @@ namespace APISharedTests
                 active = this;
                 Refresh = Clone<Action>("Refresh"); Observe = Clone<Action<LobbyStateSnapshot>>("Observe");
                 Receive = Clone<Action<NetworkMessage<WorkerProductionAgreementPacket>>>("Receive");
-                Begin = Clone<Action>("BeginChallenge"); Complete = Clone<Action>("CompleteHost");
-                Send = Clone<Action<int, ulong, string>>("Send"); PublishResult = Clone<Action<string, string>>("SetResult");
+                Begin = Clone<Func<bool>>("BeginChallenge"); Complete = Clone<Action>("CompleteHost");
+                Send = Clone<Func<int, ulong, string, bool>>("TrySend"); PublishResult = Clone<Action<string, string>>("SetResult");
                 Host = new Node(1001, Rules(), saved); Client = new Node(1002, clientRules ?? Rules(), saved);
             }
             internal void DeliverTo(Node recipient)
@@ -257,6 +287,7 @@ namespace APISharedTests
                     DeliverTo(pending[0].Recipient == Host.Id ? Host : Client);
                 }
             }
+            internal void DiscardUndelivered() => pending.Clear();
             internal NetworkSendResult Submit(WorkerProductionAgreementPacket packet, ulong peer)
             {
                 if (Current.FailNextSend)
@@ -287,10 +318,11 @@ namespace APISharedTests
         private static Platform_Multiplayer Platform() => active.Current.Platform;
         private static CSteamID Local() => new CSteamID(active.Current.Id);
         private static CSteamID Host(CSteamID unused) => new CSteamID(1001);
+        private static long Timestamp() => active.Now;
         private static void Refresh() => active.Refresh();
-        private static void Begin() => active.Begin();
+        private static bool Begin() => active.Begin();
         private static void Complete() => active.Complete();
-        private static void Send(int operation, ulong peer, string token) => active.Send(operation, peer, token);
+        private static bool Send(int operation, ulong peer, string token) => active.Send(operation, peer, token);
         private static void PublishResult(string code, string diagnostic) => active.PublishResult(code, diagnostic);
         private static NetworkSendResult Submit(StableMessageChannel<WorkerProductionAgreementPacket> unused, WorkerProductionAgreementPacket packet, ulong peer) => active.Submit(packet, peer);
         private static void UpdatePeerReadiness(string code, string diagnostic) { }
@@ -316,12 +348,13 @@ namespace APISharedTests
                         if (called.Name == "Refresh") boundary = nameof(Refresh);
                         else if (called.Name == "BeginChallenge") boundary = nameof(Begin);
                         else if (called.Name == "CompleteHost") boundary = nameof(Complete);
-                        else if (called.Name == "Send") boundary = nameof(Send);
+                        else if (called.Name == "TrySend") boundary = nameof(Send);
                         else if (called.Name == "SetResult") boundary = nameof(PublishResult);
                     }
                     else if (called.DeclaringType.FullName == "Platform_Multiplayer" && called.Name == "get_Instance") boundary = nameof(Platform);
                     else if (called.DeclaringType.FullName == "Steamworks.SteamUser" && called.Name == "GetSteamID") boundary = nameof(Local);
                     else if (called.DeclaringType.FullName == "Steamworks.SteamMatchmaking" && called.Name == "GetLobbyOwner") boundary = nameof(Host);
+                    else if (called.DeclaringType.FullName == typeof(Stopwatch).FullName && called.Name == "GetTimestamp") boundary = nameof(Timestamp);
                     else if (called.DeclaringType.FullName.StartsWith("APIShared.Networking.StableMessageChannel`1", StringComparison.Ordinal) && called.Name == "SendToSteamPeer") boundary = nameof(Submit);
                     else if (called.DeclaringType.FullName == typeof(WorkerProductionModifiers).FullName && called.Name == "UpdatePeerReadiness") boundary = nameof(UpdatePeerReadiness);
                     else if (called.DeclaringType.FullName == "APIShared.Lobby.LobbyLaunchStatus" && called.Name == "RequestRefresh") boundary = nameof(RefreshStatus);

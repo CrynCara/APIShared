@@ -13,7 +13,48 @@ namespace LobbyModSettingsPresetTests
         {
             [SyncPerPlayer] public string Status { get; set; } = "NONE";
             public string[] StatusData { get; } = new string[9];
+            [SyncPerPlayer] public bool Optional { get; set; }
+            public bool[] OptionalData { get; } = new bool[9];
             [SyncHostOnly] public bool HostChoice { get; set; }
+        }
+
+        [TestMethod]
+        public void PreparingSaveRepublishesOnlyRequiredReportsForTheCurrentLobby()
+        {
+            var model = new Model { Status = "READY|local" };
+            var contract = new PerPlayerLobbySettingsBuilder(model)
+                .RequireReport(nameof(Model.Status), value => value as string == "READY|local")
+                .Build();
+            var coordinator = new PerPlayerLobbySettingsCoordinator(model, null, "save", "test.save", contract, false);
+            object lobby = new object();
+            ulong actualLobby = 10;
+            coordinator.CaptureBroadcastLobby = () => new SettingsBroadcastLobby(lobby, actualLobby);
+            var sent = new List<string>();
+            model.PropertyChanged += (_, args) =>
+            {
+                if (args.PropertyName == nameof(Model.Status) || args.PropertyName == nameof(Model.Optional))
+                    sent.Add(args.PropertyName);
+            };
+            coordinator.Activate();
+            try
+            {
+                coordinator.Observe(10, new Dictionary<int, ulong> { [1] = 100, [2] = 200 }, false, 1, false);
+                CollectionAssert.Contains(sent, nameof(Model.Optional));
+                sent.Clear();
+
+                coordinator.RepublishRequiredReports(9);
+                actualLobby = 11;
+                coordinator.RepublishRequiredReports(10);
+                Assert.AreEqual(0, sent.Count);
+
+                actualLobby = 10;
+                coordinator.RepublishRequiredReports(10);
+                CollectionAssert.AreEqual(new[] { nameof(Model.Status) }, sent);
+                Assert.AreEqual("READY|local", model.StatusData[1]);
+                Assert.IsNull(model.StatusData[2]);
+                Assert.IsFalse(coordinator.IsReady, "A local replay cannot replace the peer's report.");
+            }
+            finally { coordinator.Deactivate(); }
         }
 
         [TestMethod]

@@ -92,6 +92,34 @@ namespace APISharedTests
             {
                 var locale = TextCatalog.Parse(File.ReadAllText(path));
                 CollectionAssert.AreEquivalent(english.Keys.ToArray(), locale.Keys.ToArray(), path);
+                foreach (var (suffix, arguments) in new (string, string[])[]
+                {
+                    ("MapAwaitingPeer", new[] { "Peers" }),
+                    ("MapFileUnavailable", new[] { "Map" }),
+                    ("MapChanged", new[] { "Categories" }),
+                    ("MapPeerCancelled", new[] { "Peer", "Reason" }),
+                    ("MapLocalMismatch", new[] { "Categories" }),
+                    ("MapPeerMismatch", new[] { "Peer", "Categories" }),
+                    ("MapPeerPreparation", new[] { "Peer", "Stage" }),
+                    ("MapTimedOut", new[] { "Reason" })
+                })
+                {
+                    string key = "LobbyLaunch." + suffix;
+                    string template = locale[key];
+                    Assert.IsFalse(template.Contains("{0}") || template.Contains("{1}"), path + ": " + key);
+                    var values = new List<object>();
+                    foreach (string name in arguments)
+                    {
+                        string placeholder = "{" + name + "}";
+                        string value = name + " {literal}, Grüße";
+                        Assert.IsTrue(template.Contains(placeholder), path + ": " + key);
+                        template = template.Replace(placeholder, value);
+                        values.Add(name);
+                        values.Add(value);
+                    }
+                    Assert.AreEqual(template,
+                        UiText.ForLocale(Path.GetFileNameWithoutExtension(path), key, values.ToArray()), path + ": " + key);
+                }
                 foreach (var entry in english) Assert.IsTrue(TextCatalog.SamePlaceholders(entry.Value, locale[entry.Key]), path + ": " + entry.Key);
             }
             Assert.AreEqual("Different mods", english["LobbyMismatch.Title"]);

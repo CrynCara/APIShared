@@ -113,6 +113,16 @@ namespace APIShared
             }
         }
 
+        // Join-time settings can be lost when Vanilla drains its Steam lobby channel. Once
+        // both sides are in the prepared lobby, send each consumer's required reports again
+        // through its existing per-player transport, independent of save-record participation.
+        internal static void RepublishRequiredPerPlayerReports(ulong preparedLobbyId)
+        {
+            foreach (var model in GameXAMLManagerAPI.Instance.RegisteredModSettings
+                .Select(entry => entry?.ViewModel).OfType<PresetLobbyModSettingsViewModel>().Distinct().ToArray())
+                model.RepublishRequiredPerPlayerReports(preparedLobbyId);
+        }
+
         internal static string CaptureHostFingerprint() => SavegameLoadAgreement.Fingerprint(CaptureHostSettingsForReadiness());
 
         internal static Dictionary<string, Dictionary<string, byte[]>> CaptureHostSettingsForReadiness()

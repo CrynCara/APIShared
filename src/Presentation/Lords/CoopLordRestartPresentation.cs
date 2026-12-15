@@ -5,13 +5,14 @@ using Mono.Cecil.Cil;
 using MonoMod.Cil;
 using MonoMod.RuntimeDetour;
 using System;
+using System.IO;
 using System.Linq;
 using System.Reflection;
 
 namespace APIShared.Presentation
 {
     // Patches the exact producer, before encode and native pre-init, not the later HUD assignment.
-    // The same RestartMPInfo object consequently supplies both persistent and immediate presentation.
+    // On save load, Vanilla rebuilds the HUD separately. The native writer needs the same data at pre-init.
     internal static class CoopLordRestartPresentation
     {
         private static Patching.SafeIlHook hook;
@@ -76,6 +77,28 @@ namespace APIShared.Presentation
                 info == null || info.lordType != type || info.builtInLord || string.IsNullOrWhiteSpace(info.lordName)) return;
             restart.LordNames[id - 1] = identity ?? info.lordName;
             restart.SetImage(info.imageData, id - 1);
+        }
+
+        internal static FileHeader ReadSaveHeader(string path) =>
+            MapFileManager.Instance.GetFileInfoFromFileName(path, path, 0, loadRestartInfo: true);
+
+        internal static byte[] ConsumeSavedRestart(ref FileHeader pending, byte[] original, Func<string, FileHeader> readHeader)
+        {
+            FileHeader map = pending;
+            pending = null;
+            if (original?.Length > 0 || map == null || map.coopTrailID <= 0 || !map.hasRestartMPInfo ||
+                string.IsNullOrEmpty(map.filePath)) return original;
+
+            try
+            {
+                byte[] saved = readHeader(map.filePath)?.restartMPInfo?.encode();
+                // The native save reader only accepts restart blocks below this size.
+                return saved != null && saved.Length < 2000000 ? saved : original;
+            }
+            catch (Exception error) when (error is IOException || error is UnauthorizedAccessException || error is ArgumentException)
+            {
+                return original;
+            }
         }
     }
 }

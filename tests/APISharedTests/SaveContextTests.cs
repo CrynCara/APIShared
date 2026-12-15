@@ -30,10 +30,11 @@ namespace APISharedTests
         [DataRow(false, true, true, true, true, false, false)]
         [DataRow(true, false, false, false, false, false, false)]
         [DataRow(true, true, false, false, false, true, true)]
-        [DataRow(true, false, true, false, false, false, true)]
-        [DataRow(true, false, false, true, false, true, true)]
+        [DataRow(true, false, true, false, false, false, false)]
+        [DataRow(true, false, false, true, false, false, false)]
+        [DataRow(true, false, true, true, false, false, false)]
         [DataRow(true, false, false, false, true, true, true)]
-        public void StartupAtomicSupportKeepsIndependentRoutesAvailable(bool factory, bool normal, bool trail,
+        public void StartupAtomicSupportRequiresNormalOrExtenderContext(bool factory, bool normal, bool trail,
             bool synchronized, bool extender, bool saves, bool savesAndMaps)
         {
             var support = new PreCaptureSaveSupport(factory, normal, trail, synchronized, extender);
@@ -69,11 +70,12 @@ namespace APISharedTests
         }
 
         [TestMethod]
-        public void AtomicRoutePreflightPreservesIndependentRegistrationSupportWhenNormalIsUnavailable()
+        public void AtomicRegistrationRefusedWhenNormalContextIsUnavailable()
         {
+            // Registering here would refuse every manual, quick and editor save at write time.
             var synchronizedOnly = new PreCaptureSaveSupport(true, false, false, true, false);
-            Assert.IsTrue(synchronizedOnly.Supports(VersionedSaveScope.SaveGames));
-            Assert.IsTrue(synchronizedOnly.Supports(VersionedSaveScope.SaveGamesAndMaps));
+            Assert.IsFalse(synchronizedOnly.Supports(VersionedSaveScope.SaveGames));
+            Assert.IsFalse(synchronizedOnly.Supports(VersionedSaveScope.SaveGamesAndMaps));
             Assert.AreEqual(AtomicSaveRouteBinding.Unavailable,
                 synchronizedOnly.GetBinding(true, PreCaptureSaveRoute.NormalSave, out _));
             Assert.AreEqual(AtomicSaveRouteBinding.Unavailable,
@@ -83,7 +85,7 @@ namespace APISharedTests
 
             var trailOnly = new PreCaptureSaveSupport(true, false, true, false, false);
             Assert.IsFalse(trailOnly.Supports(VersionedSaveScope.SaveGames));
-            Assert.IsTrue(trailOnly.Supports(VersionedSaveScope.SaveGamesAndMaps));
+            Assert.IsFalse(trailOnly.Supports(VersionedSaveScope.SaveGamesAndMaps));
             Assert.AreEqual(AtomicSaveRouteBinding.FrameworkBound,
                 trailOnly.GetBinding(true, PreCaptureSaveRoute.Trail, out _));
             Assert.AreEqual(AtomicSaveRouteBinding.Unavailable,

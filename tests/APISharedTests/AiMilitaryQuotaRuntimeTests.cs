@@ -1,8 +1,10 @@
 using System;
 using System.Collections.Generic;
+using System.IO;
 using System.Reflection;
 using System.Runtime.InteropServices;
 using APIShared.Units.AiMilitary;
+using APIShared.Units.AiMilitary.Engineering;
 using APIShared.Units.AiMilitary.Quota;
 using Iced.Intel;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
@@ -29,8 +31,10 @@ namespace APISharedTests
             object oldModule = moduleField.GetValue(null), oldState = stateField.GetValue(null), oldPredicate = additionalField.GetValue(null), oldNatural = naturalField.GetValue(null);
             var snapshot = (AiQuotaSnapshot)runtime.GetField("Snapshot", Flags).GetValue(null);
             var oldSnapshot = new AiQuotaSnapshot(); oldSnapshot.Restore(snapshot);
-            var marked = (HashSet<int>)runtime.GetField("MarkedSlots", Flags).GetValue(null);
+            FieldInfo markedField = runtime.GetField("MarkedSlots", Flags);
+            var marked = (HashSet<int>)markedField.GetValue(null);
             int[] oldMarked = new int[marked.Count]; marked.CopyTo(oldMarked);
+            byte[] oldHistory = AiMilitaryEngineeringRuntime.Capture();
             IntPtr image = Marshal.AllocHGlobal(0x9000000), state = Marshal.AllocHGlobal(40064), context = Marshal.AllocHGlobal(240);
             var extras = new HashSet<AiUnitRef>();
             ulong m = unchecked((ulong)image.ToInt64());
@@ -129,11 +133,34 @@ namespace APISharedTests
                 Assert.IsTrue(AiMilitaryQuotaRuntime.TryCheckHarassmentEngineerCapacity(recruit, 1, false, out _), "A regular recruit satisfies its own reserved pool slot.");
                 *(ushort*)(candidate + 0xA82) = 22;
                 Assert.IsTrue(AiMilitaryQuotaRuntime.TryCheckHarassmentEngineerCapacity(recruit, 1, false, out _), "An already-counted free role22 engineer is not counted twice.");
+
+                int counter = AiQuotaNativeContract.Fields[AiQuotaSnapshot.Defender] + AiQuotaNativeContract.PlayerStride;
+                var hostSlots = new uint[AiMilitaryService.UnitIdLimit];
+                hostSlots[2] = 202;
+                byte[] repair = AiMilitaryQuotaRuntime.Capture(includeFold: false);
+                Assert.AreEqual(0L, BitConverter.ToInt64(repair, 5), "The fold serial is absent from the semantic repair state.");
+                Marshal.WriteInt32(image, counter, 11);
+                Assert.ThrowsExactly<InvalidDataException>(() => AiMilitaryQuotaRuntime.PrepareRepair(repair, hostSlots));
+                Marshal.WriteInt32(image, counter, 10);
+                int unrelatedCounter = AiQuotaNativeContract.Fields[AiQuotaSnapshot.Economy] + 2 * AiQuotaNativeContract.PlayerStride;
+                Marshal.WriteInt32(image, unrelatedCounter, 111);
+                CollectionAssert.AreEqual(repair, AiMilitaryQuotaRuntime.Capture(includeFold: false));
+                var prepared = AiMilitaryQuotaRuntime.PrepareRepair(repair, hostSlots);
+                Assert.AreEqual(203U, ((uint*)((byte*)state + 64))[3], "Prepare does not remove a live marker.");
+                snapshot.BeginFold();
+                Assert.AreEqual(0, snapshot.GetExtra(1, AiQuotaSnapshot.Defender));
+                AiMilitaryQuotaRuntime.CommitRepair(prepared);
+                Assert.AreEqual(1, snapshot.GetExtra(1, AiQuotaSnapshot.Defender), "A local fold does not veto an authoritative repair.");
+                Assert.AreEqual(202U, ((uint*)((byte*)state + 64))[2]);
+                Assert.AreEqual(0U, ((uint*)((byte*)state + 64))[3], "The removed marker must vanish from the hook table.");
+                CollectionAssert.AreEquivalent(new[] { 2 }, new List<int>((HashSet<int>)markedField.GetValue(null)));
+                Assert.AreEqual(10, Marshal.ReadInt32(image, counter), "Repair leaves physical counts unchanged.");
             }
             finally
             {
                 moduleField.SetValue(null, oldModule); stateField.SetValue(null, oldState); additionalField.SetValue(null, oldPredicate); naturalField.SetValue(null, oldNatural);
-                snapshot.Restore(oldSnapshot); marked.Clear(); foreach (int id in oldMarked) marked.Add(id);
+                snapshot.Restore(oldSnapshot); marked.Clear(); foreach (int id in oldMarked) marked.Add(id); markedField.SetValue(null, marked);
+                AiMilitaryEngineeringRuntime.Restore(oldHistory);
                 Array.Copy(oldInstructions, instructions, instructions.Length);
                 Marshal.FreeHGlobal(context); Marshal.FreeHGlobal(state); Marshal.FreeHGlobal(image);
             }

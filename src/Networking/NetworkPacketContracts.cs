@@ -92,6 +92,10 @@ namespace APIShared.Networking
     /// <summary>Control-plane options captured at registration; never use this channel for simulation mutations.</summary>
     public sealed class MessageChannelOptions<T> where T : class
     {
+        /// <summary>For stable Steam channels, require all peers to register the same route at launch.
+        /// Set false only if a missing or different route merely makes this channel's optional functionality unavailable.
+        /// The receiver must avoid simulation or required setup effects in that case. Default is true.</summary>
+        public bool RequiresPeerAgreement { get; set; } = true;
         /// <summary>Optional pure deep-copy function on the receive thread. Default is a MessagePack round trip.</summary>
         public Func<T, T> Snapshot { get; set; }
         /// <summary>Optional logical enable check on the Unity thread for receive, and on the caller for send.</summary>

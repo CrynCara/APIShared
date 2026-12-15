@@ -12,6 +12,37 @@ namespace APIShared.Multiplayer
         private const string VanillaAiBuildingAccessSuffix = ".vanilla";
         internal const string AiBuildingAccessMismatch = "Players reported different AI building access rules.";
 
+        private const string FaultDetailsVersion = "d1";
+        private const int MaximumIdentifierLength = 96;
+        private const int MaximumFaultDetailsLength = 20 + 3 * MaximumIdentifierLength + 6;
+
+        internal static bool ValidId(string value) => ValidFaultId(value, allowPath: false);
+
+        private static bool ValidFaultId(string value, bool allowPath) =>
+            !string.IsNullOrEmpty(value) && value.Length <= MaximumIdentifierLength && value[0] != '/' &&
+            value.All(c => c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' ||
+                c >= '0' && c <= '9' || c == '-' || c == '_' || c == '.' || allowPath && c == '/');
+
+        internal static string EncodeFaultDetails(long epoch, string owner, string feature, string cause)
+        {
+            if (!ValidId(cause)) return null;
+            string ownerId = ValidId(owner) ? owner : "unknown";
+            string featureId = ValidFaultId(feature, allowPath: true) ? feature : "unknown";
+            return FormattableString.Invariant($"{FaultDetailsVersion}|{epoch}|{ownerId}|{featureId}|{cause}");
+        }
+
+        internal static string ReadFaultDetails(long epoch, string data)
+        {
+            if (data == null || data.Length > MaximumFaultDetailsLength ||
+                !data.StartsWith(FaultDetailsVersion + "|", StringComparison.Ordinal))
+                return null;
+            string[] parts = data.Split('|');
+            return parts.Length == 5 && parts[1] == epoch.ToString(CultureInfo.InvariantCulture) &&
+                ValidId(parts[2]) && ValidFaultId(parts[3], allowPath: true) && ValidId(parts[4])
+                ? $"owner={parts[2]} feature={parts[3]} reasonCode={parts[4]}"
+                : null;
+        }
+
         internal static bool IsResyncDigest(string digest) => digest != null && digest.Length == 64 &&
             digest.All(c => c >= '0' && c <= '9' || c >= 'a' && c <= 'f');
 
@@ -66,6 +97,7 @@ namespace APIShared.Multiplayer
                 reason = "The required multiplayer resync data service is unavailable.";
                 return false;
             }
+            var required = own.Where(pair => pair.Value[0] == 'r').ToArray();
             var states = new List<Dictionary<string, string>>();
             string aiBuildingAccess = FindAiBuildingAccessKey(own);
             bool missing = false;
@@ -78,13 +110,12 @@ namespace APIShared.Multiplayer
                     reason = AiBuildingAccessMismatch;
                     return false;
                 }
-                if (state.Count != own.Count ||
-                    own.Any(pair => !state.TryGetValue(pair.Key, out string value) || value[0] != pair.Value[0]))
+                if (state.Count(pair => pair.Value[0] == 'r') != required.Length ||
+                    required.Any(pair => !state.TryGetValue(pair.Key, out string value) || value[0] != 'r'))
                     return false;
                 states.Add(state);
             }
 
-            var required = own.Where(pair => pair.Value[0] == 'r');
             foreach (var pair in required.OrderBy(item => item.Key, StringComparer.Ordinal))
             {
                 if (!states.Any(state => state[pair.Key] != pair.Value)) continue;
@@ -101,7 +132,8 @@ namespace APIShared.Multiplayer
             if (!missing)
             {
                 var accepted = own.Where(pair => pair.Value[1] == '1' &&
-                    states.All(state => state[pair.Key][1] == '1')).Select(pair => pair.Key).ToList();
+                    states.All(state => state.TryGetValue(pair.Key, out string value) &&
+                        value[0] == pair.Value[0] && value[1] == '1')).Select(pair => pair.Key).ToList();
                 // Keep the agreed identity even when a peer cannot apply the rules. A stale
                 // local list must not be accepted just because the effective rule was Vanilla.
                 if (aiBuildingAccess != null && !accepted.Contains(aiBuildingAccess))

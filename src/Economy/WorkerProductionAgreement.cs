@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Diagnostics;
 using System.IO;
 using System.Linq;
 using System.Text;
@@ -99,6 +100,7 @@ namespace APIShared.Economy
         private static string approvedDescriptorDigest="";
         private static string lastSendFailure;
         private static ulong host,localId;
+        private static long nextHelloAt;
         private static bool initialized,committed;
         private static int posted;
         internal static event Action Changed;
@@ -200,6 +202,7 @@ namespace APIShared.Economy
                 // are unchanged. The host's first challenge can precede our observation.
                 localDigest="";
                 lastSendFailure=null;
+                nextHelloAt=0;
             }
             Refresh();
         }
@@ -233,26 +236,43 @@ namespace APIShared.Economy
                 if(roster.Players.Count==1){SetResult(local.LocalFailure??"");return;}
                 if(host==localId)
                 {
-                    if(changed || token.Length==0)BeginChallenge();
+                    if((changed || token.Length==0) && !BeginChallenge()) return;
                     CompleteHost();
                 }
                 else
                 {
-                    if(changed){committed=false;Send(0,host,"");if(token.Length!=0)Send(2,host,token);}
+                    // A submitted hello or challenge can be lost when Steam switches lobbies.
+                    // Retry on a subsequent lobby/launch refresh until a challenge is accepted.
+                    long now=Stopwatch.GetTimestamp();
+                    bool retryHello=!transition && token.Length==0 && !committed && local.LocalFailure==null && now>=nextHelloAt;
+                    if(changed || retryHello)
+                    {
+                        committed=false;
+                        nextHelloAt=now+2*Stopwatch.Frequency;
+                        if(!TrySend(0,host,"")) return;
+                        if(token.Length!=0 && !TrySend(2,host,token)) return;
+                    }
                     SetResult(local.LocalFailure??(committed?"":"Pending"));
                 }
             }
             catch(Exception error){SetResult("Unavailable",error.Message);}
         }
-        private static void BeginChallenge()
+        private static bool BeginChallenge()
         {
             token=Guid.NewGuid().ToString("N");round.Reset(token,roster.Players.Values.Where(peer=>peer!=localId));committed=false;SetResult("Pending");
-            foreach(ulong peer in roster.Players.Values)if(peer!=localId)Send(1,peer,token);
+            foreach(ulong peer in roster.Players.Values)
+                if(peer!=localId && !TrySend(1,peer,token)) return false;
+            return true;
         }
         private static void CompleteHost()
         {
             var resolution=round.Resolve(local);if(!resolution.Ready){SetResult(resolution.Code,resolution.Diagnostic);return;}
-            if(!committed){foreach(ulong peer in roster.Players.Values)if(peer!=localId)Send(3,peer,token);committed=true;}
+            if(!committed)
+            {
+                foreach(ulong peer in roster.Players.Values)
+                    if(peer!=localId && !TrySend(3,peer,token)) return;
+                committed=true;
+            }
             SetResult("");
         }
         private static void Receive(NetworkMessage<WorkerProductionAgreementPacket> message)
@@ -265,25 +285,28 @@ namespace APIShared.Economy
             Refresh();
             if(packet.Operation==0 && host==localId){BeginChallenge();return;}
             if(packet.Operation==1 && message.SenderSteamId==host && host!=localId)
-            {token=packet.Token;committed=false;Send(2,host,token);SetResult(local.LocalFailure??"Pending");return;}
+            {
+                token=packet.Token;committed=false;
+                if(TrySend(2,host,token)) SetResult(local.LocalFailure??"Pending");
+                return;
+            }
             if(packet.Operation==2 && host==localId && packet.Token==token)
             {if(round.Report(message.SenderSteamId,packet.Token,packet.Descriptor))CompleteHost();return;}
             if(packet.Operation==3 && message.SenderSteamId==host && host!=localId && packet.Token==token)
             {committed=local.Matches(packet.Descriptor);SetResult(local.LocalFailure??(committed?"":"Mismatch"));}
         }
-        private static void Send(int operation,ulong peer,string nonce)
+        private static bool TrySend(int operation,ulong peer,string nonce)
         {
             var sent=channel.SendToSteamPeer(new WorkerProductionAgreementPacket{Operation=operation,
                 Lobby=roster.LobbyId.Value,Roster=rosterKey,Token=nonce,Descriptor=local},peer);
-            if(!sent.Submitted)
-            {
-                // Submission can fail before the remote channel is ready. Invalidate
-                // this round so the next existing input/guard event retries a challenge
-                // or hello instead of leaving a permanently pending, unsent receipt.
-                lastSendFailure=sent.Reason;
-                localDigest="";committed=false;SetResult("Unavailable",sent.Reason);
-                throw new InvalidOperationException(sent.Reason);
-            }
+            if(sent.Submitted) return true;
+            // These are token-bound control messages. A later preparation check can
+            // start a fresh round after a failed Steam submission or carrier transition.
+            lastSendFailure=sent.Reason;
+            localDigest="";token="";committed=false;
+            bool retry=sent.Status==NetworkSendStatus.TransportFailed || sent.Status==NetworkSendStatus.Unavailable;
+            SetResult(retry?"Pending":"Unavailable",sent.Reason);
+            return false;
         }
         private static void SetResult(string code,string diagnostic="")
         {

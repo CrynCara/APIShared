@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.IO;
 using System.Reflection;
 using System.Runtime.InteropServices;
 using APIShared.Units.AiMilitary;
@@ -14,6 +15,35 @@ namespace APISharedTests
     [TestClass, DoNotParallelize]
     public sealed unsafe class AiMilitaryEngineeringRuntimeTests
     {
+        [TestMethod]
+        public void RepairValidatesBuildingIdentityBeforePublishingItsHistory()
+        {
+            using (var fixture = new Fixture())
+            {
+                fixture.Workers(true, false);
+                fixture.Begin(500, 0);
+                byte[] host = AiMilitaryEngineeringRuntime.Capture(forRepair: true);
+
+                AiMilitaryEngineeringRuntime.Clear(1);
+                fixture.Workers(true, true);
+                fixture.Begin(501, 0);
+                byte[] differentBuilding = AiMilitaryEngineeringRuntime.Capture(forRepair: true);
+                Assert.ThrowsExactly<InvalidDataException>(() => AiMilitaryEngineeringRuntime.PrepareRepair(host));
+                CollectionAssert.AreEqual(differentBuilding, AiMilitaryEngineeringRuntime.Capture(forRepair: true));
+
+                AiMilitaryEngineeringRuntime.Clear(1);
+                fixture.Begin(500, 0);
+                byte[] differentHistory = AiMilitaryEngineeringRuntime.Capture(forRepair: true);
+                CollectionAssert.AreNotEqual(host, differentHistory);
+                var prepared = AiMilitaryEngineeringRuntime.PrepareRepair(host);
+                CollectionAssert.AreEqual(differentHistory, AiMilitaryEngineeringRuntime.Capture(forRepair: true));
+                AiMilitaryEngineeringRuntime.CommitRepair(prepared);
+                CollectionAssert.AreEqual(host, AiMilitaryEngineeringRuntime.Capture(forRepair: true));
+                fixture.Build(500, 1, new AiUnitRef(11, 111));
+                Assert.IsFalse(fixture.Marked[new AiUnitRef(11, 111)], "Repair preserves the earlier regular contributor.");
+            }
+        }
+
         [TestMethod]
         public void HistoricalBuildAllRuleAndExplicitFixesReplacementSurviveSaveAndGenerationBoundaries()
         {

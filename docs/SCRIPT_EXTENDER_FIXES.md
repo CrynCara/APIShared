@@ -12,11 +12,13 @@ contracts follow from it.
 - [Lord media and custom AI slots](#lord-media-and-custom-ai-slots)
 - [Lord script diagnostics](#lord-script-diagnostics)
 - [Lobby mismatch dialog](#lobby-mismatch-dialog)
+- [Nested mod installation warning](#nested-mod-installation-warning)
 - [Lobby start packets](#lobby-start-packets)
 - [Popularity display](#popularity-display)
 - [UU-ImGUI shutdown](#uu-imgui-shutdown)
 - [Interpolation event reuse](#interpolation-event-reuse)
 - [Hunter event unit ids](#hunter-event-unit-ids)
+- [Projectile event IDs](#projectile-event-ids)
 - [Configuration](#configuration)
 - [Testing](#testing)
 
@@ -151,13 +153,33 @@ identifies the side missing a mod, and always points to the client's
 `BepInEx\LogOutput.log`. Additional differences are announced in the dialog and
 the complete detected list (names, GUIDs and both version states) is logged once per
 rejected attempt, independently of development diagnostics. Diagnostic comparison
-uses SE's lobby metadata and asset-over-plugin precedence, case-insensitive GUIDs,
-ordinal version matching and client-only exemptions; it never makes the join decision.
-Missing/invalid metadata or capture failures are explicitly reported instead of claiming
-a complete comparison. The original SE reason remains in the log and is shown when
-no complete explanatory comparison is available. The localized title "Different mods"
+uses SE's lobby metadata, field length limits, asset-over-plugin precedence,
+case-insensitive GUIDs, ordinal version matching and client-only exemptions.
+SE owns the join decision. When SE rejects a join based on the aggregate hash,
+the dialog shows the original reason and the log records zero per-mod differences.
+The comparison also reports missing or invalid metadata and capture failures.
+The original SE reason remains in the log and is shown when a complete comparison
+is unavailable. The localized title "Different mods"
 describes mod-list differences without claiming an incompatibility diagnosis. Text uses
 the [APIShared catalogs](THIRD_PARTY_GUIDE.md#apishared-interface-language). Consumer lobby-chat warnings are not affected.
+
+## Nested mod installation warning
+
+BepInEx can load a plugin DLL from a nested directory such as
+`BepInEx/plugins/plugins/ExampleMod`. The Script Extender discovers loose mod
+manifests in the immediate children of `BepInEx/plugins`. A loaded plugin whose
+manifest was not registered can therefore be treated as gameplay-affecting in
+multiplayer even when its manifest declares a client-side mod.
+
+After BepInEx has finished loading plugins, APIShared checks the loaded DLL
+paths for matching nested manifests that the Extender did not register. It
+logs each affected mod and its full directory under `NESTED_MOD_INSTALLATION`.
+The main menu shows one warning per launch, after any open confirmation dialog
+closes. The popup names the first affected folder and directs players to the log
+for additional matches. Close the game, move each affected mod directory directly
+under `BepInEx/plugins`, then restart. Registration of nested mods by the pack's
+own host satisfies this check. The diagnostic reads the local installation and
+leaves loading and multiplayer decisions to the Script Extender.
 
 ## Lobby start packets
 
@@ -296,6 +318,25 @@ If the Extender reports the correct id itself, nothing changes. The correction i
 audited native image and needs the [Hunter native sites](HUNTING.md#implementation); without
 them the events keep the Extender's values and APIShared logs `SE_HUNTER_EVENT_IDS`. See the
 native contract in [UpdateToNewDLL](../UpdateToNewDLL.md#hunter-native-sites).
+
+## Projectile event IDs
+
+`UnitR3EventHooks.OnUnitTakeProjectileDamageEx` and `OnUnitKilledByProjectile`
+report the actual hit unit in `AttackedUnitId` and its projectile slot in
+`ProjectileId`. Existing subscribers receive the corrected values. The damage
+event keeps its attacker, phase and writable damage. The kill event keeps its
+Pre delivery point during death processing. The Extender still determines
+which damage and death paths publish events.
+
+The [implementation](../src/ScriptExtenderFixes/ProjectileEvents/ProjectileEventCorrection.cs)
+is compiled into the matching [dependency bootstrap](DEPENDENCY_BOOTSTRAP.md).
+It selects corrected callbacks before the Extender publishes its native hooks.
+Compatibility requires the audited native image and matching managed registration
+and callback IL. See [the native update contract](../UpdateToNewDLL.md#script-extender-projectile-event-identity).
+
+Use the same corrected runtime/bootstrap pair and supported game and Extender
+builds on every peer when gameplay depends on these IDs. Mixed setups can make
+different simulation decisions even when the displayed APIShared version matches.
 
 ## Configuration
 

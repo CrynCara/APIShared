@@ -7,6 +7,28 @@ namespace APIShared.Tests;
 public sealed class SimulationAgreementTests
 {
     [TestMethod]
+    public void RuntimeFaultDetailsCarryOnlyBoundedIdentifiersForTheExactEpoch()
+    {
+        string owner = new string('a', 96);
+        string payload = SimulationAgreementPolicy.EncodeFaultDetails(long.MaxValue, owner, "feature-id", "cause_1");
+        Assert.AreEqual($"owner={owner} feature=feature-id reasonCode=cause_1",
+            SimulationAgreementPolicy.ReadFaultDetails(long.MaxValue, payload));
+        Assert.IsNull(SimulationAgreementPolicy.ReadFaultDetails(1, payload));
+        Assert.IsNull(SimulationAgreementPolicy.ReadFaultDetails(1, "1"));
+        Assert.IsNull(SimulationAgreementPolicy.ReadFaultDetails(1, "d1|1|owner|feature|cause|extra"));
+        Assert.IsNull(SimulationAgreementPolicy.ReadFaultDetails(1, "d1|01|owner|feature|cause"));
+        Assert.IsNull(SimulationAgreementPolicy.ReadFaultDetails(1, "d1|1|owner|feature|cause\n"));
+        Assert.IsNull(SimulationAgreementPolicy.EncodeFaultDetails(1, "owner", "feature", "raw exception message"));
+        Assert.IsNull(SimulationAgreementPolicy.EncodeFaultDetails(1, "owner", "feature", owner + "a"));
+        payload = SimulationAgreementPolicy.EncodeFaultDetails(1, "BugfixesAndQoL_Serp", "auto-send/repair-rules", "participant-start");
+        Assert.AreEqual("owner=BugfixesAndQoL_Serp feature=auto-send/repair-rules reasonCode=participant-start",
+            SimulationAgreementPolicy.ReadFaultDetails(1, payload));
+        payload = SimulationAgreementPolicy.EncodeFaultDetails(1, "owner", "unsupported arbitrary text", "participant-start");
+        Assert.AreEqual("owner=owner feature=unknown reasonCode=participant-start",
+            SimulationAgreementPolicy.ReadFaultDetails(1, payload));
+    }
+
+    [TestMethod]
     public void MissingRequiredReportWaitsButAnAlreadyKnownConflictRejects()
     {
         const string local = "required=r1";
@@ -25,6 +47,8 @@ public sealed class SimulationAgreementTests
     [DataTestMethod]
     [DataRow("world=r1;shift=o1", "shift;world")]
     [DataRow("world=r1;shift=o0", "world")]
+    [DataRow("world=r1", "world")]
+    [DataRow("world=r1;other=o1", "world")]
     public void ReadinessDecidesOneResultForBothPlayers(string remote, string expected)
     {
         const string local = "world=r1;shift=o1";
@@ -32,6 +56,8 @@ public sealed class SimulationAgreementTests
         Assert.AreEqual(expected, decision);
         Assert.IsTrue(SimulationAgreementPolicy.Accepts(local, decision));
         Assert.IsTrue(SimulationAgreementPolicy.Accepts(remote, decision));
+        Assert.IsTrue(SimulationAgreementPolicy.TryDecide(remote, new[] { remote, local }, out var reverse, out _));
+        Assert.AreEqual(decision, reverse);
     }
 
     [TestMethod]
@@ -47,7 +73,8 @@ public sealed class SimulationAgreementTests
     [DataRow("world=r0;shift=o1")]
     [DataRow("world=o1;shift=o1")]
     [DataRow("world=r1;world=r1")]
-    [DataRow("world=r1")]
+    [DataRow("shift=o1")]
+    [DataRow("world=r1;shift=r1")]
     [DataRow(null)]
     public void RequiredFeatureRejectsMissingOrInconsistentReports(string remote)
     {

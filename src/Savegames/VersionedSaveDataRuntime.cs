@@ -56,7 +56,8 @@ namespace APIShared.Savegames
         /// <summary>Isolated exceptions from capture, load, legacy reader and migration callbacks.</summary>
         public static long CallbackFailures => VersionedSaveDataRuntime.CallbackFailures;
         /// <summary>Whether the process-owned protected writer and checked atomic transaction are ready.
-        /// At least one archive-context route must also be available. Registration checks its own scope.
+        /// The normal/editor framework context or the optional Script Extender provider must also be
+        /// available; synchronized or Trail support alone does not qualify.
         /// An individual invocation can still fail to supply a context.</summary>
         public static bool IsAtomicWriteAvailable => Economy.WorkerProductionCriticalSaveRuntime.IsAvailable &&
             Economy.WorkerProductionCriticalSaveRuntime.ContextSupport.Supports(VersionedSaveScope.SaveGamesAndMaps);
@@ -76,7 +77,7 @@ namespace APIShared.Savegames
         /// native permission or a save guarantee. A later binding failure or invalid context window
         /// can still refuse the save. The existing writer retains all checks and fails before writing
         /// when required context is missing. This query does not change registration, record scope or
-        /// the independent-route meaning of <see cref="IsAtomicWriteAvailable"/>.</para>
+        /// the normal-route-based meaning of <see cref="IsAtomicWriteAvailable"/>.</para>
         /// </remarks>
         /// <param name="route">The intended route. Unknown or unnamed values report unavailable.</param>
         /// <param name="reason">Empty for a bound framework route; otherwise the missing binding or
@@ -223,7 +224,7 @@ namespace APIShared.Savegames
         // readiness agreement. Reads the file's appended archive once, like SavegameModSettings.ReadRecord;
         // with no declared record nothing is read. Entry names follow ModSaveDataAPI.cs:67, :272-275.
         // A save without an archive has every record absent; a damaged archive makes every record
-        // unreadable, which blocks a multiplayer load rather than letting it start unverified.
+        // unreadable. The lobby distinguishes advisory digests from its explicit host-record policy.
         internal static IReadOnlyList<SavegameRecordDigest> CaptureSimulationDigests(string savePath)
         {
             VersionedSaveDataRegistry current;
@@ -244,10 +245,91 @@ namespace APIShared.Savegames
             {
                 bool noArchive = ZipUtil.FindEocdHeaderIndex(savePath) < 0 && ZipUtil.FindFirstZipHeaderIndex(savePath) < 0;
                 return SavegameRecordDigest.Capture(declared,
-                    _ => noArchive ? (byte[])null : throw new InvalidDataException("The save's mod data archive is damaged."));
+                    _ => noArchive ? (byte[])null : throw new InvalidDataException("The save's mod data archive is damaged."), ComparableRecord);
             }
             using (archive)
-                return SavegameRecordDigest.Capture(declared, id => archive.TryReadBinaryFile("_SE_ModData_" + id + ".msgpack", true));
+                return SavegameRecordDigest.Capture(declared,
+                    id => id == SavegameLoadCoordinator.AiHostRecordIdentifier
+                        ? ReadBoundedArchiveRecord(archive, id, VersionedSaveRecordCodec.MaximumRecordBytes)
+                        : id == SavegameLoadCoordinator.AutoTradeHostRecordIdentifier
+                        ? ReadBoundedArchiveRecord(archive, id, SavegameLoadCoordinator.MaximumAutoTradeHostBytes)
+                        : archive.TryReadBinaryFile("_SE_ModData_" + id + ".msgpack", true), ComparableRecord);
+        }
+
+        private static byte[] ComparableRecord(KeyValuePair<string, string> record, byte[] stored)
+        {
+            if (record.Key != APISharedPlugin.PluginGuid) return null;
+            if (record.Value == Units.AiMilitary.AiMilitarySaveComparison.RecordId)
+                return Units.AiMilitary.AiMilitarySaveComparison.GetComparableBytes(stored);
+            if (record.Value != Economy.WorkerProductionStateRuntime.RecordIdentifier) return null;
+            if (stored == null) return Array.Empty<byte>();
+            var decoded = VersionedSaveRecordCodec.Decode(stored, Economy.WorkerProductionStateRuntime.WireSchema);
+            return decoded.Status == VersionedSaveRecordCodec.DecodeStatus.Valid &&
+                !decoded.Entries.TryGet(Economy.WorkerProductionStateRuntime.EntryName, out _) ? Array.Empty<byte>() : null;
+        }
+
+        private const string ModArchivePrefix = "_SE_ModData_", ModArchiveSuffix = ".msgpack";
+
+        internal static byte[] ReadHostSaveRecord(string path, string identifier, int maximumBytes)
+        {
+            if (!MapArchive.TryLoad(path, out MapArchive archive)) return null;
+            using (archive) return ReadBoundedArchiveRecord(archive, identifier, maximumBytes);
+        }
+
+        private static byte[] ReadBoundedArchiveRecord(MapArchive archive, string identifier, int maximumBytes)
+        {
+            string name = ModArchivePrefix + identifier + ModArchiveSuffix;
+            int index = archive.Archive.FindEntry(name, true);
+            if (index < 0) return null;
+            var entry = archive.Archive[index];
+            if (!entry.IsFile || entry.Size <= 0 || entry.Size > maximumBytes)
+                throw new InvalidDataException("The stored record exceeds its archive bounds for " + identifier + ".");
+            using (var stream = archive.Archive.GetInputStream(entry))
+            {
+                var result = new byte[(int)entry.Size];
+                int offset = 0;
+                while (offset < result.Length)
+                {
+                    int count = stream.Read(result, offset, result.Length - offset);
+                    if (count == 0) throw new InvalidDataException("The stored record ended early for " + identifier + ".");
+                    offset += count;
+                }
+                if (stream.ReadByte() != -1) throw new InvalidDataException("The stored record exceeded its size for " + identifier + ".");
+                return result;
+            }
+        }
+
+        internal static void ValidateAiHostSaveRecord(byte[] bytes) => Units.AiMilitary.AiMilitaryService.ValidateHostArchive(bytes);
+        internal static bool DecodeAutoTradeHostSaveRecord(byte[] bytes) => Economy.AutoTradeArchive.DecodeHostRecord(bytes);
+
+        internal static IReadOnlyList<string> FindUnknownSaveRecords(string path)
+        {
+            var unknown = new List<string>();
+            if (!MapArchive.TryLoad(path, out MapArchive archive)) return unknown;
+            VersionedSaveDataRegistry current;
+            lock (Sync) current = registry;
+            var registered = current?.RegisteredRecordIdentifiers() ?? new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            registered.Add("APIShared-SavegameModSettings");
+            registered.Add(Health.HealthRuntime.ArchiveId);
+            registered.Add(SavegameLoadCoordinator.AutoTradeHostRecordIdentifier);
+            registered.Add("APIShared.MarketPriceModifiers.v1");
+            using (archive)
+            {
+                foreach (ICSharpCode.SharpZipLib.Zip.ZipEntry entry in archive.Archive)
+                {
+                    if (!entry.IsFile || !entry.Name.StartsWith(ModArchivePrefix, StringComparison.OrdinalIgnoreCase) ||
+                        !entry.Name.EndsWith(ModArchiveSuffix, StringComparison.OrdinalIgnoreCase)) continue;
+                    int length = entry.Name.Length - ModArchivePrefix.Length - ModArchiveSuffix.Length;
+                    if (length <= 0 || length > SavegameRecordComparison.MaximumIdentifierLength) continue;
+                    var identifier = entry.Name.Substring(ModArchivePrefix.Length, length);
+                    if (!registered.Add(identifier)) continue;
+                    var safe = identifier.ToCharArray();
+                    for (int i = 0; i < safe.Length; i++) if (char.IsControl(safe[i])) safe[i] = '?';
+                    unknown.Add(new string(safe));
+                    if (unknown.Count == SavegameRecordComparison.MaximumRecords) break;
+                }
+            }
+            return unknown;
         }
 
         private static bool RegisterWithExtender(string identifier, Func<VersionedSaveContext, byte[]> save, Action<byte[]> load) =>
@@ -345,7 +427,20 @@ namespace APIShared.Savegames
         }
         internal static void CompleteArchive(MapLoadEventArgs args)
         {
-            try { if (args?.Phase == EventHookPhase.Pre && ReferenceEquals(loadAttempt, args)) registry?.PrepareLoad(); }
+            try
+            {
+                if (args?.Phase != EventHookPhase.Pre || !ReferenceEquals(loadAttempt, args)) return;
+                var overlay = SavegameLoadCoordinator.GetAiHostRecordForLoad(args.FileName);
+                long missionSessionId = MissionLifecycleService.ExecutingSessionId;
+                if (overlay != null)
+                    registry.SetMultiplayerSaveOverlay(APISharedPlugin.PluginGuid, SavegameLoadCoordinator.AiHostRecordIdentifier,
+                        overlay, missionSessionId);
+                registry?.PrepareLoad();
+                SavegameLoadCoordinator.BindAutoTradeHostRecordToArchive(args.FileName, missionSessionId);
+                if (overlay != null && registry.IsMultiplayerSaveOverlayPrepared(APISharedPlugin.PluginGuid,
+                        SavegameLoadCoordinator.AiHostRecordIdentifier, missionSessionId))
+                    SavegameLoadCoordinator.MarkAiHostRecordPrepared();
+            }
             catch (Exception ex) { Report(ex); }
         }
 

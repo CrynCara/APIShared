@@ -791,6 +791,40 @@ exit. Never dispose, retry, release site ownership or free reachable state after
 Only unpublished failures clean up. Tests and public limits:
 [AI market sell policies](docs/AI_MARKET_SELL.md).
 
+## Script Extender projectile event identity
+
+The bootstrap observes the selected `000shcdese` plugin before its Awake. The
+managed correction changes the two callback registrations in
+`BulkUnitDetours` before the Extender commits its own native transaction. It
+matches the registration names, patterns and original callback stack reads.
+Observed 2026-12-11 in the Extender fork: tags v2.14.2 through v2.15.2 have the
+same faulty reads and registrations, and RedBird 1.5/1.6 capture RSP identically.
+There is no runtime Extender version gate; these contract checks accept or refuse
+a build. Original callbacks remain eligible when the correction cannot establish the
+managed or native contract, including builds that already use corrected reads.
+No native hook or new event publisher is installed by APIShared.
+
+Reference SHA-256 `FBCB93195FC7EFCA9BDAC5204852EFDD76F9818F59A6711750D77C9CEF2831E2`.
+The original function at `0x192750` saves the incoming signed target slot (EDX)
+at original `[RSP+0x28]` and keeps the sign-extended projectile slot (R8D)
+multiplied by `0xE8` in R13. The old reads at `[RSP+0x30]` and
+`[RSP+0x50]` return the saved incoming R15 and RDI. RedBird captures the
+original RSP independently of its register mask.
+
+| Extender event | Reference span | Data and timing |
+|---|---|---|
+| `OnUnitTakeProjectileDamageEx` | `0x19307E..0x193090` | Preserves unsigned attacker at `[RSP+0x80]` and incoming/subscriber-adjusted EBX before the common shield or body HP calculation. Adds R13 to the existing register mask. |
+| `OnUnitKilledByProjectile` | `0x193363..0x193373` | Runs after the death marker at `0x1932FC` and before the subsequent death-state writes. The default mask already captures R13. |
+
+Both spans are checked against the Extender's load snapshot and against live
+memory. A mismatch keeps the original registration and logs an error. There is
+no search fallback because the patterns do not establish the surrounding stack
+frame, reaching register definitions or alternate damage paths. For a new game
+image, audit the full caller-to-death path and both spans again. For a new
+Extender or RedBird build, inspect the registration, register save/restore and
+callback IL, then run the offline callback regression and verify publication at
+startup with the matching package pair before release.
+
 ## Fixes wheat-sale startup correction
 
 **2026-10-26 contract extension:** the supported division-based emitter receives
@@ -3114,6 +3148,12 @@ owner transformation and outer scope including all RET/branch/EH paths before
 publication. Legacy Post currently reconstructs its event arguments from the
 initial wrapper unit/XY and may replace the result: neither is authoritative.
 Capture effective arguments/native result at the existing Original call instead.
+
+For formation terminal checks, `Verify-Interop.ps1` also verifies the installed
+SDK's `GameUnit.r_TargetTilePositionX2` and `r_TargetTilePositionY2` as `UInt16`
+at typed offsets `0xE8` and `0xEA`. These fields hold the requested destination
+after tile validation, even if route creation fails. The target fields at
+`0xC4` and `0xC6` hold the current route leg.
 
 Keep the independent UnitMove owner publication and public lifecycle readiness
 separate from optional AI feature readiness. Preserve AI Before/After receipts,

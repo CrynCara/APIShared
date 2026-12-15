@@ -376,7 +376,7 @@ namespace APIShared.Savegames
         public VersionedSaveLegacyReader LegacyReader { get; set; }
         /// <summary>Declares the record simulation-relevant (default false). Before a multiplayer save is
         /// loaded, every player's copy of this record in the selected save is compared by SHA-256 of its
-        /// stored bytes; a difference blocks the load with a message naming the mod and record. Declare
+        /// stored bytes; a difference is reported with the mod and record name. Declare
         /// only records that every player saves identically: no local settings, view or presentation
         /// state. The comparison detects differences and repairs nothing. At most
         /// <see cref="VersionedSaveData.MaximumSimulationRecords"/> registrations may declare it.</summary>

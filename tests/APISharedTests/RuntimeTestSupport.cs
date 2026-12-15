@@ -621,9 +621,14 @@ namespace APISharedTests
             public long Address { get; }
             public uint Protection { get; }
         }
+        private static string hostDocumentsRoot;
+
         [AssemblyInitialize]
         public static void InitializeHost(TestContext context)
         {
+            hostDocumentsRoot = Directory.CreateDirectory(Path.Combine(Path.GetTempPath(),
+                "APIShared-TestHost-" + Guid.NewGuid().ToString("N"))).FullName;
+            PersonalDataFile.TestDocumentsDirectory = () => hostDocumentsRoot;
             APIShared.Localization.UiText.Configure(() => "en-US");
             typeof(BepInEx.Paths).GetProperty(nameof(BepInEx.Paths.ConfigPath))
                 .GetSetMethod(true).Invoke(null, new object[] { Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "test-config") });
@@ -635,6 +640,14 @@ namespace APISharedTests
                     ? Assembly.LoadFrom(Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "Assembly-CSharp.dll")) : null;
         }
 
+
+        [AssemblyCleanup]
+        public static void CleanupHost()
+        {
+            PersonalDataFile.TestDocumentsDirectory = null;
+            if (hostDocumentsRoot != null)
+                Directory.Delete(hostDocumentsRoot, recursive: true);
+        }
 
         private static int Count(string text, string value)
         {

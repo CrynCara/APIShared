@@ -6,6 +6,7 @@ using System.Linq;
 using System.Reflection;
 using System.Runtime.CompilerServices;
 using System.Security.Cryptography;
+using APIShared.ScriptExtenderFixes;
 using Mono.Cecil;
 using Mono.Cecil.Cil;
 using MonoMod.Cil;
@@ -43,6 +44,7 @@ namespace APIShared.DependencyBootstrap
                 GC.KeepAlive(compiled);
             }
             chainHook = new ILHook(method, ModifyChainloader);
+            ProjectileEventCorrection.Register();
         }
 
         private static bool Calls(Instruction instruction, string type, string name)

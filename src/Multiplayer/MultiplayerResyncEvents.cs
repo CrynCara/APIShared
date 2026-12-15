@@ -16,7 +16,7 @@ namespace APIShared.Multiplayer
     public static class MultiplayerResyncEvents
     {
         internal static readonly MultiplayerResyncRegistry Registry = new MultiplayerResyncRegistry(
-            MultiplayerResyncNativeRuntime.ReportFault);
+            MultiplayerResyncNativeRuntime.ReportParticipantFault);
 
         /// <summary>Whether both native boundaries, mission admission owner and terminal engine-run guard initialized successfully.</summary>
         public static bool IsAvailable => MultiplayerResyncNativeRuntime.IsAvailable;
@@ -49,12 +49,12 @@ namespace APIShared.Multiplayer
             internal Action Started, Completed;
         }
         private readonly object sync = new object();
-        private readonly Action<Exception> fault;
+        private readonly Action<string, string, string, long, Exception> fault;
         private Registration[] registrations = Array.Empty<Registration>();
         private Registration[] current = Array.Empty<Registration>();
         private int inProgress, sealedRegistrations, faulted;
-        private long world;
-        internal MultiplayerResyncRegistry(Action<Exception> fault) => this.fault = fault;
+        private long world, repair;
+        internal MultiplayerResyncRegistry(Action<string, string, string, long, Exception> fault) => this.fault = fault;
         internal bool IsInProgress => Volatile.Read(ref inProgress) != 0;
         internal bool TryRegister(string owner, string id, Action started, Action completed, out string reason, int order)
         {
@@ -81,7 +81,7 @@ namespace APIShared.Multiplayer
         {
             lock (sync) sealedRegistrations = 1;
             if (world == session) return;
-            world = session; Volatile.Write(ref faulted, 0); RetireRepair();
+            world = session; repair = 0; Volatile.Write(ref faulted, 0); RetireRepair();
         }
         internal void EndWorld(long session)
         { if (world == session) { world = 0; Volatile.Write(ref faulted, 0); RetireRepair(); } }
@@ -92,6 +92,7 @@ namespace APIShared.Multiplayer
         {
             if (entryPhase != 0 || IsInProgress || Volatile.Read(ref registrations).Length == 0) return;
             current = Volatile.Read(ref registrations);
+            repair++;
             Volatile.Write(ref inProgress, 1);
             Publish(current, true);
         }
@@ -107,7 +108,7 @@ namespace APIShared.Multiplayer
         internal bool ValidateNativeState(int nativeRepairState)
         {
             if (!IsInProgress || nativeRepairState != 0) return true;
-            Report(new InvalidOperationException("Native repair resumed without the common executed Chore67 completion."));
+            Report(null, "native-abort", new InvalidOperationException("Native repair resumed without the common executed Chore67 completion."));
             return false;
         }
         private bool Publish(Registration[] snapshot, bool starting)
@@ -115,13 +116,18 @@ namespace APIShared.Multiplayer
             bool success = true;
             foreach (var item in snapshot)
                 try { if (starting) item.Started(); else item.Completed(); }
-                catch (Exception error) { success = false; Report(error); }
+                catch (Exception error) { success = false; Report(item, starting ? "start" : "completion", error); }
             return success;
         }
-        private void Report(Exception error)
+        private void Report(Registration item, string phase, Exception error)
         {
             if (Interlocked.Exchange(ref faulted, 1) != 0) return;
-            try { fault?.Invoke(error); } catch { /* No exception may cross a native Chore boundary. */ }
+            try
+            {
+                fault?.Invoke(item?.Owner ?? APISharedPlugin.PluginGuid, item?.Id ?? "multiplayer-resync-lifecycle",
+                    phase, repair, error);
+            }
+            catch { /* No exception may cross a native Chore boundary. */ }
         }
     }
 }

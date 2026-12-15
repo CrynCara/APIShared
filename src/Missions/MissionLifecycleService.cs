@@ -89,6 +89,7 @@ namespace APIShared
             internal MissionStartKind Kind;
             internal GameModeKind Intent;
             internal string File, Name;
+            internal FileHeader PendingCoopSaveRestart;
             internal int Campaign, Trail = -1;
             internal int? CoopTrail;
             internal int? MissionIndex;
@@ -302,9 +303,14 @@ namespace APIShared
                 {
                     var receipt = ScriptExtenderFixes.LobbyStartPacketRuntime.BeginNativeStart(self, operation.Id);
                     bool returnedNormally = false;
+                    operation.PendingCoopSaveRestart = map;
                     try { multiplayerSave(self, setup, map); returnedNormally = true; }
-                    finally { Safe(() => ScriptExtenderFixes.LobbyStartPacketRuntime.EndNativeStart(receipt,
-                        returnedNormally && operation.NativeSucceeded && !operation.NativeFailed)); }
+                    finally
+                    {
+                        operation.PendingCoopSaveRestart = null;
+                        Safe(() => ScriptExtenderFixes.LobbyStartPacketRuntime.EndNativeStart(receipt,
+                            returnedNormally && operation.NativeSucceeded && !operation.NativeFailed));
+                    }
                 });
             });
             multiplayerInit = Hook<MultiplayerInit>(typeof(EngineInterface), nameof(EngineInterface.initMultiplayerGame), (skirmishGame, restart, coop, mission, test, custom, extreme) =>
@@ -324,6 +330,9 @@ namespace APIShared
                     // Lobby settings received during this start must reach the models before the map loads.
                     if (executing != null && executing.Multiplayer)
                         Safe(ModSettings.LobbySettingsReceiveRuntime.FlushBeforeMultiplayerStart);
+                    if (executing?.PendingCoopSaveRestart != null && Thread.CurrentThread.ManagedThreadId == unityThread)
+                        restart = Presentation.CoopLordRestartPresentation.ConsumeSavedRestart(
+                            ref executing.PendingCoopSaveRestart, restart, Presentation.CoopLordRestartPresentation.ReadSaveHeader);
                     return multiplayerInit(skirmishGame, restart, coop, mission, test, custom, extreme);
                 }
             });

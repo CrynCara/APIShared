@@ -10,6 +10,7 @@ using RedBird.X64.Hooks;
 using RedBird.X64.Hooks.Transaction;
 using SHCDESE.API.LowLevel;
 using APIShared.NativeSites;
+using APIShared.Units.AiMilitary.Engineering;
 
 namespace APIShared.Units.AiMilitary.Quota
 {
@@ -23,7 +24,7 @@ namespace APIShared.Units.AiMilitary.Quota
         private static readonly ContextCallback Callback = Invoke;
         private static readonly NativeHookPublicationState Publication = new NativeHookPublicationState();
         private static readonly AiQuotaSnapshot Snapshot = new AiQuotaSnapshot();
-        private static readonly HashSet<int> MarkedSlots = new HashSet<int>();
+        private static HashSet<int> MarkedSlots = new HashSet<int>();
         private static readonly HookHandle<X64InlineHook>[] Handles = new HookHandle<X64InlineHook>[23];
         private static readonly Instruction[][] Instructions = new Instruction[23][];
         private static IntPtr module, state;
@@ -222,39 +223,115 @@ namespace APIShared.Units.AiMilitary.Quota
             }
             return Math.Max(0, physical - extra);
         }
-        internal static byte[] Capture()
+        internal static byte[] Capture(bool includeFold = true)
         {
             using (var stream = new MemoryStream()) using (var writer = new BinaryWriter(stream))
             {
-                writer.Write(1); Snapshot.Write(writer); WriteVector(writer);
-                byte[] engineering = Engineering.AiMilitaryEngineeringRuntime.Capture();
+                writer.Write(1);
+                Snapshot.Write(writer, includeFold);
+                // Only columns with an extra contribution qualify a correction.
+                // Keep the full vector in saves for the existing restore contract.
+                WriteVector(writer, includeFold);
+                byte[] engineering = AiMilitaryEngineeringRuntime.Capture(forRepair: !includeFold);
                 writer.Write(engineering.Length); writer.Write(engineering); return stream.ToArray();
             }
         }
         internal static void Restore(byte[] bytes)
         {
+            AiQuotaSnapshot restored = Decode(bytes, false, out bool matches, out byte[] engineering);
+            AiMilitaryEngineeringRuntime.Restore(engineering);
+            // A natural fold in this generation supersedes a serialized mirror, even
+            // if that fold happens to have exactly the same physical counter vector.
+            if (!naturalFold && (state == IntPtr.Zero || *((int*)state + 1) == 0) && matches)
+            { Snapshot.Restore(restored); if (restored.HasSnapshot && state != IntPtr.Zero) *(int*)state = 1; }
+        }
+
+        internal static void ValidateHostArchive(byte[] bytes, bool validateWorld)
+        {
+            var restored = Decode(bytes, false, out bool matches, out byte[] engineering, compareNative: validateWorld);
+            if (validateWorld && restored.HasSnapshot && !matches)
+                throw new InvalidDataException("The local native save does not match the host's AI quota mirror.");
+            AiMilitaryEngineeringRuntime.ValidateHostArchive(engineering, validateWorld);
+        }
+
+        internal static PreparedRepair PrepareRepair(byte[] bytes, uint[] additionalBySlot)
+        {
+            if (additionalBySlot == null || additionalBySlot.Length != AiMilitaryService.UnitIdLimit)
+                throw new ArgumentException("Expected the validated additional unit slot table.", nameof(additionalBySlot));
+            AiQuotaSnapshot restored = Decode(bytes, true, out bool matches, out byte[] engineering);
+            if (restored.HasSnapshot && !matches)
+                throw new InvalidDataException("The host AI quota mirror does not match the repaired native counter vector.");
+
+            var slots = new HashSet<int>();
+            for (int id = 1; id < additionalBySlot.Length; id++)
+                if (additionalBySlot[id] != 0) slots.Add(id);
+            var history = AiMilitaryEngineeringRuntime.PrepareRepair(engineering);
+            bool demand = restored.HasSnapshot || slots.Count != 0 || history.RequiresDemand;
+            if (state == IntPtr.Zero && demand)
+                throw new InvalidOperationException("The native AI quota marker table is unavailable.");
+            return new PreparedRepair(restored, additionalBySlot, slots, history, demand);
+        }
+
+        internal static void CommitRepair(PreparedRepair prepared)
+        {
+            // The address is bound into the process-owned hooks. Replace its
+            // contents while the native repair gate still holds the engine.
+            MarkedSlots = prepared.MarkedSlots;
+            Snapshot.Restore(prepared.Snapshot);
+            AiMilitaryEngineeringRuntime.CommitRepair(prepared.History);
+            if (state != IntPtr.Zero)
+            {
+                prepared.AdditionalBySlot.AsSpan().CopyTo(new Span<uint>((byte*)state + 64, prepared.AdditionalBySlot.Length));
+                *(int*)state = prepared.Demand ? 1 : 0;
+            }
+        }
+
+        internal sealed class PreparedRepair
+        {
+            internal PreparedRepair(AiQuotaSnapshot snapshot, uint[] additionalBySlot, HashSet<int> markedSlots,
+                AiMilitaryEngineeringRuntime.PreparedRepair history, bool demand)
+            {
+                Snapshot = snapshot;
+                AdditionalBySlot = additionalBySlot;
+                MarkedSlots = markedSlots;
+                History = history;
+                Demand = demand;
+            }
+
+            internal AiQuotaSnapshot Snapshot { get; }
+            internal uint[] AdditionalBySlot { get; }
+            internal HashSet<int> MarkedSlots { get; }
+            internal AiMilitaryEngineeringRuntime.PreparedRepair History { get; }
+            internal bool Demand { get; }
+        }
+
+        private static AiQuotaSnapshot Decode(byte[] bytes, bool forRepair, out bool matches, out byte[] engineering, bool compareNative = true)
+        {
             if (bytes == null) throw new ArgumentNullException(nameof(bytes));
             using (var stream = new MemoryStream(bytes, false)) using (var reader = new BinaryReader(stream))
             {
                 if (reader.ReadInt32() != 1) throw new InvalidDataException("Unsupported quota snapshot schema.");
-                AiQuotaSnapshot restored = AiQuotaSnapshot.Read(reader); bool matches = true;
+                AiQuotaSnapshot restored = AiQuotaSnapshot.Read(reader);
+                matches = true;
                 for (int p = 0; p < AiQuotaSnapshot.Players; p++) for (int c = 0; c < AiQuotaSnapshot.Columns; c++)
-                    if (reader.ReadInt32() != ReadCounter(p, c)) matches = false;
+                {
+                    int count = reader.ReadInt32();
+                    if (compareNative && (!forRepair || restored.GetExtra(p, c) != 0) && count != ReadCounter(p, c)) matches = false;
+                }
                 int length = reader.ReadInt32(); if (length < 0 || length > 4 * 1024 * 1024 || length > stream.Length - stream.Position)
                     throw new InvalidDataException("Invalid engineering history length.");
-                byte[] engineering = reader.ReadBytes(length);
+                engineering = reader.ReadBytes(length);
                 if (stream.Position != stream.Length) throw new InvalidDataException("Trailing quota snapshot data.");
-                Engineering.AiMilitaryEngineeringRuntime.Restore(engineering);
-                // A natural fold in this generation supersedes a serialized mirror, even
-                // if that fold happens to have exactly the same physical counter vector.
-                if (!naturalFold && (state == IntPtr.Zero || *((int*)state + 1) == 0) && matches)
-                { Snapshot.Restore(restored); if (restored.HasSnapshot && state != IntPtr.Zero) *(int*)state = 1; }
+                return restored;
             }
         }
         private static int ReadCounter(int p, int c) => module == IntPtr.Zero ? 0 :
             *(int*)(module + AiQuotaNativeContract.Fields[c] + p * AiQuotaNativeContract.PlayerStride);
-        private static void WriteVector(BinaryWriter writer)
-        { for (int p = 0; p < AiQuotaSnapshot.Players; p++) for (int c = 0; c < AiQuotaSnapshot.Columns; c++) writer.Write(ReadCounter(p, c)); }
+        private static void WriteVector(BinaryWriter writer, bool writeAll)
+        {
+            for (int p = 0; p < AiQuotaSnapshot.Players; p++) for (int c = 0; c < AiQuotaSnapshot.Columns; c++)
+                writer.Write(writeAll || Snapshot.GetExtra(p, c) != 0 ? ReadCounter(p, c) : 0);
+        }
         private static void VerifyLive(AiQuotaNativeContract.Site site)
         { var bytes = new byte[site.Bytes.Length]; Marshal.Copy(module + site.Rva, bytes, 0, bytes.Length);
             if (!bytes.AsSpan().SequenceEqual(site.Bytes)) throw new InvalidOperationException("AI quota site occupied: 0x" + site.Rva.ToString("X")); }

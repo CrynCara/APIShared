@@ -497,8 +497,13 @@ hooks and native resources survive until process exit. When upstream fixes a def
 re-audit the installed code before retiring the fix; a version number or changelog
 entry alone is not proof of equivalent behavior.
 
-SE compatibility uses the declared minimum version and the actual required managed
-contracts, never a fixed SE release or whole-assembly hash allow-list. The same
+The [projectile-event correction](docs/SCRIPT_EXTENDER_FIXES.md#projectile-event-ids)
+is linked into the early bootstrap from `src/ScriptExtenderFixes/ProjectileEvents`.
+It limits the private registration edit to the audited Extender releases and
+verifies their actual IL and native contracts before changing the callbacks.
+
+Other SE compatibility paths use the declared minimum version and the actual required
+managed contracts. The same
 applies to other third-party mod and loader components: required features, a
 minimum version or a runtime behavior probe, never their file hash. Workshop
 staging and the development dependency bootstrap validate signatures, managed

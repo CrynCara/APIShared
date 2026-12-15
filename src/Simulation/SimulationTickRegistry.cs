@@ -13,17 +13,19 @@ namespace APIShared.Simulation
         private readonly ReadSimulationTick read;
         private readonly Action<Action<int>> activate;
         private readonly Action<string, Exception> error;
+        private readonly Action<long, int> afterPublication;
         private readonly OwnedCallbacks<Action<int>> registrations = new OwnedCallbacks<Action<int>>();
         private bool activated, hasTick;
         private long lastSession, failures;
         private int lastTick, publishing;
 
         internal SimulationTickRegistry(ReadSimulationTick read, Action<Action<int>> activate,
-            Action<string, Exception> error = null)
+            Action<string, Exception> error = null, Action<long, int> afterPublication = null)
         {
             this.read = read ?? throw new ArgumentNullException(nameof(read));
             this.activate = activate ?? throw new ArgumentNullException(nameof(activate));
             this.error = error;
+            this.afterPublication = afterPublication;
         }
 
         internal long CallbackFailures => Interlocked.Read(ref failures);
@@ -34,14 +36,22 @@ namespace APIShared.Simulation
             { reason = "Owner GUID, registration ID and a callback are required."; return false; }
             lock (sync)
             {
-                // The source starts with the first accepted registration; a duplicate implies it already runs.
-                if (!activated)
-                {
-                    try { activate(OnSourceTick); activated = true; }
-                    catch (Exception ex) { reason = "Simulation tick source unavailable: " + ex.Message; return false; }
-                }
+                if (!EnsureActive(out reason)) return false;
                 return registrations.TryAdd(owner, id, callback, out reason, order);
             }
+        }
+
+        internal bool TryActivateAfterPublication(out string reason)
+        {
+            lock (sync) return EnsureActive(out reason);
+        }
+
+        private bool EnsureActive(out string reason)
+        {
+            reason = string.Empty;
+            if (activated) return true;
+            try { activate(OnSourceTick); activated = true; return true; }
+            catch (Exception ex) { reason = "Simulation tick source unavailable: " + ex.Message; return false; }
         }
 
         internal bool TryGetCurrentTick(out int mapTick)
@@ -56,7 +66,8 @@ namespace APIShared.Simulation
         internal void OnSourceTick(int ignoredLocalTick)
         {
             var snapshot = registrations.Snapshot;
-            if (snapshot.Length == 0 || Interlocked.CompareExchange(ref publishing, 1, 0) != 0) return;
+            if ((snapshot.Length == 0 && afterPublication == null) ||
+                Interlocked.CompareExchange(ref publishing, 1, 0) != 0) return;
             try
             {
                 if (!read(out long session, out int tick)) return;
@@ -71,6 +82,7 @@ namespace APIShared.Simulation
                         Interlocked.Increment(ref failures);
                         Report(registration.Owner + "/" + registration.Id, ex);
                     }
+                afterPublication?.Invoke(session, tick);
             }
             catch (Exception ex) { Report("source", ex); }
             finally { Volatile.Write(ref publishing, 0); }

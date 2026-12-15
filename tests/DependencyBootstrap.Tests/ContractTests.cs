@@ -35,7 +35,8 @@ namespace APIShared.DependencyBootstrap
         private static void Run(string[] args)
         {
             if (args.Length == 3 && args[1] == "pair") { PairContract.Read(args[2]); Console.WriteLine("PASS: built pair validated by runtime contract"); return; }
-            PairTests.Run(game); ContractTests.Run(game);
+            if (args.Length == 2 && args[1] == "projectiles") { ProjectileEventCorrectionTests.Run(); return; }
+            PairTests.Run(game); ContractTests.Run(game); ProjectileEventCorrectionTests.Run();
         }
     }
 

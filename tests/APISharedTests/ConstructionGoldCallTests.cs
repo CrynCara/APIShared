@@ -219,7 +219,7 @@ namespace APISharedTests
                 for(int i=0;i<10000;i++){unit(eChimps.CHIMP_TYPE_BALLISTA);decoration(ProjectileType.Brazier);}
                 Assert.AreEqual(0L,GC.GetAllocatedBytesForCurrentThread()-before);
                 // A configured registration makes depth relevant. It does not initialize game managers.
-                var registration=(HumanConstructionCostRegistration)Activator.CreateInstance(typeof(HumanConstructionCostRegistration),BindingFlags.Instance|BindingFlags.NonPublic,null,new object[]{"fixture","scope"},null);
+                var registration=new HumanConstructionCostRegistration("fixture","scope",0);
                 registration.SetCosts(ConstructionCostTarget.FromStructure(eStructs.STRUCT_BALLISTA),new Dictionary<eGoods,int>{{eGoods.STORED_GOLD,1}});registration.SetActive(true);
                 registrationField.SetValue(null,new[]{registration});
                 Assert.AreEqual(0,unit(eChimps.CHIMP_TYPE_BALLISTA));

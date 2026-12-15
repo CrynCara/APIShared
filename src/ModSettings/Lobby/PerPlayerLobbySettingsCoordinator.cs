@@ -188,6 +188,21 @@ namespace APIShared.ModSettings
             }
         }
 
+        internal void RepublishRequiredReports(ulong preparedLobbyId)
+        {
+            if (!active || !hasLobby || lobbyId != preparedLobbyId ||
+                CaptureBroadcastLobby().Id != preparedLobbyId) return;
+            if (rosterHasUnresolvedPlayers || !PlayerSlots.IsValidPlayerId(resolvedLocalPlayerId) ||
+                !playersById.ContainsKey(resolvedLocalPlayerId) || !TransportReady(resolvedLocalPlayerId))
+            {
+                // The ordinary roster convergence will send the full snapshot once the slot is usable.
+                publishPending = true;
+                return;
+            }
+            foreach (var setting in contract.Settings)
+                if (setting.IsReportRequired) owner.System_TriggerUpdate(setting.Property.Name);
+        }
+
         internal bool DeferBroadcast(string propertyName)
         {
             if (hostPublisher.TryDefer(propertyName, out bool defer)) return defer;

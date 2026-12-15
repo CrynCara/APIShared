@@ -27,7 +27,7 @@ namespace APIShared.Multiplayer
 
                 try
                 {
-                    if (CheckDeadline(attempt, services.Timestamp())) return;
+                    if (CheckDeadline(attempt, services.Timestamp(), "receive")) return;
                     UpdateRosterProof(attempt);
                     if (!Live(attempt)) return;
                     if (attempt.IsHost) ReceiveFromClient(attempt, peer, sender, packet);
@@ -41,14 +41,19 @@ namespace APIShared.Multiplayer
                     }
                     else throw new InvalidDataException("Unexpected message from the resync host.");
                 }
-                catch (Exception error) { Fail(attempt, error.Message); }
+                catch (Exception error)
+                {
+                    Fail(attempt, "packet-rejected", "receive-" + packet.Operation,
+                        $"{error.Message} index={packet.Index} offset={packet.Offset}", error, packet.Index,
+                        FindPeerSlot(attempt, sender));
+                }
             }
         }
 
         private void UpdateRosterProof(Attempt attempt)
         {
             attempt.RosterVerified = services.VerifyRoster(attempt.World);
-            if (!attempt.RosterVerified) Fail(attempt, "The admitted resync roster changed.");
+            if (!attempt.RosterVerified) Fail(attempt, "roster-changed", "verify-roster", "The admitted resync roster changed.");
         }
 
         private void ReceiveFromClient(Attempt attempt, Peer peer, ulong sender, MultiplayerResyncDataPacket packet)
@@ -206,10 +211,10 @@ namespace APIShared.Multiplayer
             {
                 int length = RecordLength(manifest, i);
                 if (length < 0 || length > providers[i].Maximum || (total += length) > MaxTotalBytes)
-                    throw new InvalidDataException("Resync manifest record exceeds its admitted bound.");
+                    throw new InvalidDataException($"Resync manifest record {i} ({providers[i].Owner}/{providers[i].Id}) exceeds its admitted bound.");
                 byte[] candidate = length == 0 ? Array.Empty<byte>() : attempt.Local[i];
                 if (candidate.Length == length && MatchesRecordDigest(manifest, i, candidate)) records[i] = candidate;
-                else if (length == 0) throw new InvalidDataException("Invalid digest for an empty resync record.");
+                else if (length == 0) throw new InvalidDataException($"Invalid digest for empty resync record {i} ({providers[i].Owner}/{providers[i].Id}).");
             }
 
             attempt.Manifest = manifest;
@@ -264,7 +269,10 @@ namespace APIShared.Multiplayer
             var packet = new MultiplayerResyncDataPacket(kind, world.Lobby, world.Round, world.Epoch,
                 attempt.Repair, nonce, index, offset, body ?? Array.Empty<byte>());
             var result = services.Send(recipient, packet);
-            if (!result.Submitted) Fail(attempt, "Could not submit " + kind + " to an admitted peer: " + result.Reason);
+            if (!result.Submitted)
+                Fail(attempt, "packet-submit-failed", "send-" + kind,
+                    $"Could not submit {kind} to an admitted peer: {result.Status}: {result.Reason}",
+                    index: index, peerSlot: FindPeerSlot(attempt, recipient));
             return result.Submitted;
         }
     }

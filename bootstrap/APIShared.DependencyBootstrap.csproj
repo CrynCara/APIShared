@@ -4,7 +4,7 @@
     <OutputType>Library</OutputType><TargetFrameworkVersion>v4.8.1</TargetFrameworkVersion>
     <AssemblyName>APIShared.DependencyBootstrap</AssemblyName><LangVersion>latest</LangVersion>
     <OutputPath>..\BepInEx\patchers\</OutputPath><IntermediateOutputPath>obj\APIShared.DependencyBootstrap\</IntermediateOutputPath>
-    <Optimize>true</Optimize><DefineConstants>API_SHARED_INTERNAL_JSON</DefineConstants><WarningLevel>4</WarningLevel><TreatWarningsAsErrors>true</TreatWarningsAsErrors>
+    <Optimize>true</Optimize><DefineConstants>API_SHARED_INTERNAL_JSON;API_SHARED_BOOTSTRAP</DefineConstants><WarningLevel>4</WarningLevel><TreatWarningsAsErrors>true</TreatWarningsAsErrors>
   </PropertyGroup>
   <ItemGroup>
     <Reference Include="System" /><Reference Include="System.Core" />
@@ -20,6 +20,8 @@
     <Compile Include="src\Diagnostics\ProbeTrace.cs" />
     <Compile Include="src\EarlyEntry\DependencyBootstrapPatcher.cs" />
     <Compile Include="src\DependencyCorrection\HookRuntime.cs" />
+    <Compile Include="..\src\ScriptExtenderFixes\ProjectileEvents\*.cs"><Link>ScriptExtenderFixes\ProjectileEvents\%(Filename)%(Extension)</Link></Compile>
+    <Compile Include="..\src\Core\Patching\SafeIlHook.cs"><Link>Shared\SafeIlHook.cs</Link></Compile>
     <Compile Include="src\EarlyEntry\ReadyGate.cs" />
     <Compile Include="src\EarlyEntry\EarlyPluginActivation.cs" />
     <Compile Include="src\EarlyEntry\EarlyPluginProvider.cs" />

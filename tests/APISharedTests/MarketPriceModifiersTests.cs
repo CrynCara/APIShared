@@ -1,4 +1,5 @@
 using System;
+using System.IO;
 using System.Reflection;
 using APIShared.Economy;
 using APIShared.Modifiers;
@@ -81,6 +82,43 @@ namespace APISharedTests
             Assert.AreEqual(1, f.Errors); Assert.AreEqual(200, f.Values[0]); Assert.AreEqual(100, f.Values[1]);
             f.FailAfterMutation = false; f.Table.End(_ => f.Errors++);
             Assert.AreEqual(100, f.Values[0]); Assert.AreEqual(50, f.Values[1]);
+        }
+
+        [TestMethod]
+        public void RuntimeRepairAcceptsSignedNativeDefaultsFromOtherMods()
+        {
+            var table = new MarketPriceTableCoordinator(1, (_, buying) => buying ? -7 : 20,
+                (_, _, _) => Assert.Fail("Repair must leave native prices alone."), (_, buying) => buying ? -7 : 20);
+            table.Begin(null);
+            byte[] snapshot = table.CaptureRepair();
+            var candidate = table.PrepareRepair(snapshot);
+            Assert.AreEqual(-7, candidate.AppliedPrice(0, buying: true));
+            CollectionAssert.AreEqual(snapshot, candidate.CaptureRepair());
+        }
+
+        [TestMethod]
+        public void RepairPreservesPrivateProjectionWithoutWritingNativePrices()
+        {
+            var host = new Fixture();
+            host.Refresh(2, false);
+            host.Values[0] = 123; // A legitimate foreign change awaiting explicit Refresh.
+            byte[] snapshot = host.Table.CaptureRepair();
+            Assert.AreEqual(200, host.Table.AppliedPrice(0, true), "Capture changed host ownership.");
+
+            var client = new Fixture();
+            client.Refresh(2);
+            int writes = client.Writes;
+            Assert.ThrowsExactly<InvalidDataException>(() => client.Table.PrepareRepair(snapshot));
+            client.Values[0] = 123; // The native repair applies the host's raw table first.
+            var candidate = client.Table.PrepareRepair(snapshot);
+            Assert.AreEqual(writes, client.Writes);
+            Assert.AreEqual(200, client.Table.AIPrice(0, true), "Prepare changed the live client projection.");
+            Assert.AreEqual(100, candidate.AIPrice(0, true));
+            Assert.AreEqual(200, candidate.AppliedPrice(0, true));
+            Assert.AreEqual(123, client.Values[0]);
+            CollectionAssert.AreEqual(snapshot, candidate.CaptureRepair());
+            candidate.End(_ => Assert.Fail("Unexpected price restoration error."));
+            Assert.AreEqual(123, client.Values[0], "Ending the repair owner overwrote a genuine foreign price.");
         }
 
         [TestMethod]

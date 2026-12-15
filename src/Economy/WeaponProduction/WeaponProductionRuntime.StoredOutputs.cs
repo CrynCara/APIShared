@@ -20,10 +20,9 @@ namespace APIShared.Economy
         private static void ClearStoredOutputOptions() =>
             new Span<byte>((void*)StoredOutputOptionsAddress, OptionMask + 1).Clear();
 
-        // The existing native repair protocol can restore a worker's carrier and recipe,
-        // but it does not restore the private pooled-storage ledger in that same repair.
-        // New stored-output recipes therefore require an offline/editor world until that
-        // joint contract is qualified. Native-only recipes keep their existing admission.
+        // Native repair restores carrier and recipe rows. Ordinary storage repair restores
+        // allocations and receipts. Stored-output recipes require a shared custody check
+        // across those owners before the first post-repair production tick.
         internal static string StoredOutputModeDiagnostic(WeaponProductionCatalog catalog, bool realMultiplayer) =>
             realMultiplayer && catalog?.HasStoredOutputs == true
                 ? UiText.Get("WeaponProduction.StoredOutputsOfflineOnly") : null;

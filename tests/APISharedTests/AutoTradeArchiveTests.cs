@@ -71,6 +71,20 @@ namespace APISharedTests
         }
 
         [TestMethod]
+        public void HostCandidateUsesTheSameBinaryPermissionWithoutChangingLocalArchiveEvidence()
+        {
+            var fixture = new Fixture(false);
+            string path = Path.Combine(Path.GetTempPath(), "saved-auto-trade.msv");
+            byte[] local = fixture.Save(new VersionedSaveContext(true, false, path));
+            byte[] host = VersionedSaveRecordCodec.Encode(1, 1, new Dictionary<string, byte[]> { ["allowed"] = new byte[] { 1 } });
+            fixture.Begin(VersionedSaveLoadSource.MultiplayerSave, path, 34, local);
+            Assert.IsTrue(AutoTradeArchive.DecodeHostRecord(host));
+            Assert.ThrowsExactly<InvalidDataException>(() => AutoTradeArchive.DecodeHostRecord(InvalidRuleRecord()));
+            fixture.Registry.EndLoad();
+            Assert.AreEqual(false, fixture.Archive.Resolve(34, path, true), "Candidate validation must not replace or attest to local data.");
+        }
+
+        [TestMethod]
         [DataRow("0", true, false)]
         [DataRow("1", true, true)]
         [DataRow("garbled", false, false)]

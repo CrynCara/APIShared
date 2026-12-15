@@ -50,6 +50,52 @@ namespace APISharedTests
             CoopLordRestartPresentation.Populate(restart, null, 1);
             Assert.AreEqual("Preserved", restart.LordNames[2]);
         }
+
+        [TestMethod]
+        public void CoopSavePreInitConsumesTheSelectedRestartDataOnlyOnce()
+        {
+            var savedRestart = new HUD_IngameMenu.RestartMPInfo();
+            savedRestart.LordNames[2] = "Workshop\\First Lord";
+            savedRestart.LordNames[5] = "Second Lord";
+            savedRestart.imageData[2] = new byte[] { 137, 80, 78, 71, 13, 10, 26, 10 };
+            var pending = new FileHeader { filePath = "selected.msv", coopTrailID = 1, hasRestartMPInfo = true };
+
+            byte[] restart = CoopLordRestartPresentation.ConsumeSavedRestart(ref pending, null, path =>
+            {
+                Assert.AreEqual("selected.msv", path);
+                return new FileHeader { restartMPInfo = savedRestart };
+            });
+            CollectionAssert.AreEqual(savedRestart.encode(), restart);
+            Assert.IsNull(pending);
+            Assert.IsNull(CoopLordRestartPresentation.ConsumeSavedRestart(ref pending, null,
+                _ => throw new AssertFailedException("A later init tried to read the old save.")));
+        }
+
+        [TestMethod]
+        public void MissingOrUnreadableCoopRestartKeepsVanillaInitialization()
+        {
+            foreach (var header in new[] {
+                new FileHeader { filePath = "6.0.msv", coopTrailID = 1 },
+                new FileHeader { filePath = "skirmish.msv", hasRestartMPInfo = true },
+            })
+            {
+                var pending = header;
+                Assert.IsNull(CoopLordRestartPresentation.ConsumeSavedRestart(ref pending, null,
+                    _ => throw new AssertFailedException("This save should not attempt to forward restart data.")));
+                Assert.IsNull(pending);
+            }
+
+            var coop = new FileHeader { filePath = "unreadable.msv", coopTrailID = 1, hasRestartMPInfo = true };
+            var pendingCoop = coop;
+            Assert.IsNull(CoopLordRestartPresentation.ConsumeSavedRestart(ref pendingCoop, null,
+                _ => throw new System.IO.IOException("Read failed.")));
+            Assert.IsNull(pendingCoop);
+            pendingCoop = coop;
+            byte[] original = { 102 };
+            Assert.AreSame(original, CoopLordRestartPresentation.ConsumeSavedRestart(ref pendingCoop, original,
+                _ => throw new AssertFailedException("Existing initialization data must take precedence.")));
+            Assert.IsNull(pendingCoop);
+        }
         [TestMethod]
         public void PopulatedObjectAndItsEncodedRestartRetainDistinctWorkshopLordNames()
         {

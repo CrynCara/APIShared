@@ -127,6 +127,38 @@ namespace APISharedTests
             Assert.IsNull(due);
         }
 
+        // Regression: after a compact summary, a rejected start with a new reason was only logged.
+        [TestMethod]
+        public void RejectedAttemptWithNewReasonSendsOneSummaryWhileAutomaticChangesStayCompact()
+        {
+            var state = new LobbyLaunchAnnouncementState();
+            IReadOnlyList<LobbyLaunchAnnouncement> At(double seconds, params LobbyLaunchStatusItem[] items) =>
+                state.Observe("lobby", items, Start.AddSeconds(seconds), false, out _, compact: true);
+
+            Assert.AreEqual(LobbyLaunchAnnouncementKind.Blocked, At(0, Blocking("Restart required"), Loading("Packages")).Single().Kind);
+            state.ReopenForAttempt("lobby", "Restart required");
+            Assert.AreEqual(0, At(1, Blocking("Restart required"), Loading("Packages")).Count, "an announced reason is not repeated");
+            state.ReopenForAttempt("lobby", "Packages");
+            Assert.AreEqual(0, At(2, Blocking("Restart required"), Loading("Packages")).Count, "a summarized wait is not repeated");
+
+            state.ReopenForAttempt("lobby", "Routes differ");
+            var answer = At(3, Blocking("Restart required"), Loading("Packages"), Blocking("Routes differ")).Single();
+            Assert.AreEqual(LobbyLaunchAnnouncementKind.Blocked, answer.Kind);
+            CollectionAssert.AreEqual(new[] { "Restart required", "Routes differ", "Packages" }, answer.Texts);
+            state.ReopenForAttempt("lobby", "Routes differ");
+            Assert.AreEqual(0, At(4, Blocking("Restart required"), Loading("Packages"), Blocking("Routes differ")).Count);
+
+            // The notice expired: an orphaned attempt does not reopen the summary for an automatic change.
+            state.ReopenForAttempt("lobby", "Save missing");
+            Assert.AreEqual(0, At(8, Blocking("Restart required")).Count);
+            Assert.AreEqual(0, At(9, Blocking("Restart required"), Blocking("Timed out")).Count);
+
+            // The same rejection after its notice expired is answered once again.
+            state.ReopenForAttempt("lobby", "Routes differ");
+            Assert.AreEqual(LobbyLaunchAnnouncementKind.Blocked,
+                At(10, Blocking("Restart required"), Blocking("Routes differ")).Single().Kind);
+        }
+
         [TestMethod]
         public void JoiningPlayerIsAnnouncedAsLoadingAndThenAsReadyWithoutBlockMessages()
         {

@@ -23,12 +23,13 @@ namespace APIShared.Multiplayer
             internal Func<long, int, bool> NativeRosterMatches;
             internal Func<long, bool> HasFreeQueueSlot;
             internal Func<long> Timestamp;
+            internal Func<long?, long?> SampleFaultTick;
             internal long Frequency;
             internal Func<ulong> NewNonce;
             internal Func<Action, bool> EnqueueUnity;
             internal Func<ulong, MultiplayerResyncDataPacket, NetworkSendResult> Send;
             internal Action<Action> UnderEngineMonitor;
-            internal Action<string> ReportFault;
+            internal Action<Fault> ReportFault;
             internal Action<long, int, int, int> Completed;
         }
         private readonly object Gate = new object();
@@ -47,6 +48,7 @@ namespace APIShared.Multiplayer
             if (services.Frequency <= 0) throw new ArgumentOutOfRangeException(nameof(services.Frequency));
             bindWorld = BindWorldOnUnity;
         }
+        internal long? ActiveRepair => current?.Repair;
         internal void Reset()
         {
             lock (Gate) { current = null; observedWorld = null; repairNumber = 0; }
@@ -80,9 +82,39 @@ namespace APIShared.Multiplayer
             internal object[] Prepared;
             internal long Deadline, NextHello;
             internal bool RosterVerified, ReadySubmitted, Released, Committed;
-            internal string Fault;
+            internal Fault Fault;
             internal int ReceiveIndex = -1, Received;
             internal int RequestedRecords, TransferredBytes, Advance;
+        }
+
+        internal sealed class Fault
+        {
+            internal Fault(string code, string phase, string message, long? repair,
+                Record record, int? peerSlot, Exception exception, bool providerFailure, long? tick)
+            {
+                Code = code; Phase = phase; Message = message; Repair = repair;
+                Record = record; PeerSlot = peerSlot; Exception = exception; ProviderFailure = providerFailure; Tick = tick;
+            }
+
+            internal readonly string Code, Phase, Message;
+            internal readonly long? Repair, Tick;
+            internal readonly Record Record;
+            internal readonly int? PeerSlot;
+            internal readonly Exception Exception;
+            internal readonly bool ProviderFailure;
+
+            internal string Diagnostic => $"Multiplayer resync data: repair={Repair?.ToString() ?? "unknown"} " +
+                $"phase={Phase} record={(Record == null ? "unknown" : Record.Owner + "/" + Record.Id)} " +
+                $"peerSlot={PeerSlot?.ToString() ?? "unknown"}; {Message}";
+        }
+
+        private sealed class RecordFailure : Exception
+        {
+            internal RecordFailure(Record record, string operation, Exception error)
+                : base(error.Message, error) { Record = record; Operation = operation; }
+
+            internal readonly Record Record;
+            internal readonly string Operation;
         }
 
         private sealed class Peer
@@ -100,13 +132,13 @@ namespace APIShared.Multiplayer
             var world = services.GetWorld();
             if (world == null)
             {
-                if (services.IsCohortAdmitted()) Fail(null, "The admitted player slots could not be bound before native repair.");
+                if (services.IsCohortAdmitted()) Fail(null, "roster-unbound", "start", "The admitted player slots could not be bound before native repair.");
                 return;
             }
             lock (Gate)
             {
                 if (current != null && ReferenceEquals(current.World, world))
-                { Fail(current, "A new native repair overlapped an unfinished repair."); return; }
+                { Fail(current, "overlapping-repair", "start", "A new native repair overlapped an unfinished repair."); return; }
                 if (!ReferenceEquals(observedWorld, world))
                 { observedWorld = world; repairNumber = 0; }
                 var attempt = current = new Attempt(world, ++repairNumber, providers.Count, services.NewNonce);
@@ -120,7 +152,7 @@ namespace APIShared.Multiplayer
                         if (EarlyRecordCount == providers.Count) SetManifest(attempt);
                     }
                 }
-                catch (Exception error) { Fail(attempt, "Could not capture pre-repair data: " + error.Message); }
+                catch (Exception error) { Fail(attempt, "capture-failed", "start", "Could not capture pre-repair data: " + error.Message, error); }
             }
         }
 
@@ -152,9 +184,9 @@ namespace APIShared.Multiplayer
                 try
                 {
                     if (services.NativeRepairState() == 0)
-                    { Fail(attempt, "Vanilla aborted the repair before shared data committed."); return; }
+                    { Fail(attempt, "native-repair-aborted", "engine-run", "Vanilla aborted the repair before shared data committed."); return; }
                     long now = services.Timestamp();
-                    if (CheckDeadline(attempt, now)) return;
+                    if (CheckDeadline(attempt, now, "engine-run")) return;
                     if (attempt.IsHost) return;
                     if (attempt.Deadline == 0 && services.IsClientReady())
                         SetDeadline(attempt, now);
@@ -181,7 +213,7 @@ namespace APIShared.Multiplayer
                         if (attempt.ReadySubmitted) SetDeadline(attempt, services.Timestamp());
                     });
                 }
-                catch (Exception error) { Fail(attempt, "Could not prepare repaired mod data: " + error.Message); }
+                catch (Exception error) { Fail(attempt, "prepare-failed", "engine-run", "Could not prepare repaired mod data: " + error.Message, error); }
             }
         }
 
@@ -199,7 +231,7 @@ namespace APIShared.Multiplayer
                 var attempt = current;
                 if (attempt == null)
                 {
-                    Fail(null, "Vanilla reached host completion without an opened repair.");
+                    Fail(null, "missing-repair", "host-completion", "Vanilla reached host completion without an opened repair.");
                     return false;
                 }
                 if (!Live(attempt) || !attempt.IsHost || attempt.Released) return false;
@@ -207,7 +239,7 @@ namespace APIShared.Multiplayer
                 {
                     if (!services.IsHost() ||
                         !services.NativeRosterMatches(manager, attempt.PlayerMask))
-                    { Fail(attempt, "The native host or repair roster changed."); return false; }
+                    { Fail(attempt, "roster-changed", "host-completion", "The native host or repair roster changed."); return false; }
                     if (attempt.Prepared == null)
                     {
                         long now = services.Timestamp();
@@ -226,14 +258,14 @@ namespace APIShared.Multiplayer
                     if (!Live(attempt) || !attempt.RosterVerified) return false;
                     foreach (var peer in attempt.Peers.Values) if (!peer.Ready) return false;
                     if (!services.HasFreeQueueSlot(manager))
-                    { Fail(attempt, "The host Chore queue is full at resync completion."); return false; }
+                    { Fail(attempt, "queue-full", "host-completion", "The host Chore queue is full at resync completion."); return false; }
                     // Vanilla queues the outgoing Chore 67 before executing it locally.
                     // Publish the prepared host state while the queue is still untouched.
                     Commit(attempt);
                     attempt.Released = true;
                     return true;
                 }
-                catch (Exception error) { Fail(attempt, "Could not prepare host resync data: " + error.Message); return false; }
+                catch (Exception error) { Fail(attempt, "host-completion-failed", "host-completion", "Could not prepare host resync data: " + error.Message, error); return false; }
             }
         }
 
@@ -246,7 +278,7 @@ namespace APIShared.Multiplayer
                 services.BindWorld();
             if (world == null)
             {
-                Fail(null, "The admitted player slots could not be bound before a native repair packet.");
+                Fail(null, "roster-unbound", "remote-repair", "The admitted player slots could not be bound before a native repair packet.", peerSlot: sender);
                 return false;
             }
             return world.Host != world.Local && sender == world.HostPlayerId;
@@ -263,7 +295,7 @@ namespace APIShared.Multiplayer
                 if (sender != world.HostPlayerId) return false;
                 if (Live(attempt) && !attempt.IsHost && attempt.ReadySubmitted && !attempt.Committed &&
                     services.HasFreeQueueSlot(manager)) return true;
-                Fail(attempt, "The host completion arrived without a prepared local snapshot or free Chore slot.");
+                Fail(attempt, "premature-completion", "remote-completion", "The host completion arrived without a prepared local snapshot or free Chore slot.", peerSlot: sender);
                 return false;
             }
         }
@@ -276,7 +308,7 @@ namespace APIShared.Multiplayer
                 var attempt = current;
                 if (!Live(attempt) || attempt.Prepared == null ||
                     !(attempt.IsHost ? attempt.Released : attempt.ReadySubmitted))
-                { Fail(attempt, "Native resync completion was not admitted."); return false; }
+                { Fail(attempt, "completion-not-admitted", "native-completion", "Native resync completion was not admitted."); return false; }
                 if (attempt.IsHost) return attempt.Committed;
                 if (attempt.Committed) return false;
                 try
@@ -285,13 +317,18 @@ namespace APIShared.Multiplayer
                     return true;
                 }
                 catch (Exception error)
-                { Fail(attempt, "Resync data commit failed: " + error.Message); return false; }
+                { Fail(attempt, "commit-failed", "native-completion", "Resync data commit failed: " + error.Message, error); return false; }
             }
         }
 
         private void Commit(Attempt attempt)
         {
-            for (int i = 0; i < providers.Count; i++) providers[i].Commit(attempt.Prepared[i]);
+            for (int i = 0; i < providers.Count; i++)
+            {
+                var provider = providers[i];
+                try { provider.Commit(attempt.Prepared[i]); }
+                catch (Exception error) { throw new RecordFailure(provider, "commit", error); }
+            }
             attempt.Committed = true;
         }
 
@@ -309,14 +346,18 @@ namespace APIShared.Multiplayer
 
         // Run and receive share expiry checks: a delayed dispatcher must not revive
         // an already expired attempt merely by delivering a valid next packet.
-        private bool CheckDeadline(Attempt attempt, long now)
+        private bool CheckDeadline(Attempt attempt, long now, string phase)
         {
             if (attempt.Deadline != 0 && now >= attempt.Deadline)
-            { Fail(attempt, "Timed out waiting for the resync data transfer."); return true; }
+            { Fail(attempt, "transfer-timeout", phase, "Timed out waiting for the resync data transfer.", index: attempt.ReceiveIndex); return true; }
             if (attempt.IsHost)
-                foreach (var peer in attempt.Peers.Values)
-                    if (!peer.Ready && peer.Deadline != 0 && now >= peer.Deadline)
-                    { Fail(attempt, "Timed out waiting for a resync peer to make progress."); return true; }
+                foreach (var peer in attempt.Peers)
+                    if (!peer.Value.Ready && peer.Value.Deadline != 0 && now >= peer.Value.Deadline)
+                    {
+                        Fail(attempt, "peer-timeout", phase, "Timed out waiting for a resync peer to make progress.",
+                            index: peer.Value.Index, peerSlot: FindPeerSlot(attempt, peer.Key));
+                        return true;
+                    }
             return false;
         }
 
@@ -329,9 +370,14 @@ namespace APIShared.Multiplayer
             {
                 var provider = providers[i];
                 if (records[i] != null || earlyOnly && !provider.CaptureAtStart) continue;
-                byte[] bytes = provider.Capture();
-                if (bytes == null || bytes.Length > provider.Maximum)
-                    throw new InvalidDataException("Resync provider exceeded its declared bound: " + provider.Id);
+                byte[] bytes;
+                try
+                {
+                    bytes = provider.Capture();
+                    if (bytes == null || bytes.Length > provider.Maximum)
+                        throw new InvalidDataException("Resync provider exceeded its declared bound: " + provider.Id);
+                }
+                catch (Exception error) { throw new RecordFailure(provider, "capture", error); }
                 records[i] = (byte[])bytes.Clone();
             }
             return records;
@@ -340,7 +386,12 @@ namespace APIShared.Multiplayer
         private object[] Prepare(byte[][] bytes)
         {
             var replacement = new object[providers.Count];
-            for (int i = 0; i < replacement.Length; i++) replacement[i] = providers[i].Prepare(bytes[i]);
+            for (int i = 0; i < replacement.Length; i++)
+            {
+                var provider = providers[i];
+                try { replacement[i] = provider.Prepare(bytes[i]); }
+                catch (Exception error) { throw new RecordFailure(provider, "prepare", error); }
+            }
             return replacement;
         }
 
@@ -354,16 +405,22 @@ namespace APIShared.Multiplayer
 
         // Fail(null, ...) must be called while holding the engine monitor: the deferred path below reports
         // only for a live attempt. Every current null caller runs inside the native guards.
-        private void Fail(Attempt attempt, string reason)
+        private void Fail(Attempt attempt, string code, string phase, string reason,
+            Exception error = null, int index = -1, int? peerSlot = null)
         {
-            if (attempt != null)
+            if (attempt != null && !Live(attempt)) return;
+            var providerFailure = error as RecordFailure;
+            var record = providerFailure?.Record;
+            if (record == null && index >= 0 && index < providers.Count) record = providers[index];
+            bool holdsEngineMonitor = services.HoldsEngineMonitor();
+            var fault = new Fault(providerFailure == null ? code : "record-" + providerFailure.Operation,
+                phase, reason, attempt?.Repair, record, peerSlot,
+                providerFailure?.InnerException ?? error, providerFailure != null,
+                holdsEngineMonitor ? services.SampleFaultTick?.Invoke(attempt?.World.Session) : null);
+            if (attempt != null) attempt.Fault = fault;
+            if (holdsEngineMonitor)
             {
-                if (!Live(attempt)) return;
-                attempt.Fault = reason;
-            }
-            if (services.HoldsEngineMonitor())
-            {
-                ReportFault(reason);
+                ReportFault(fault);
                 return;
             }
             // Receive holds Gate. Reporting synchronously would take the engine monitor
@@ -372,13 +429,19 @@ namespace APIShared.Multiplayer
             {
                 services.UnderEngineMonitor(() =>
                 {
-                    if (attempt != null && services.IsWorldCurrent(attempt.World)) ReportFault(reason);
+                    if (attempt != null && services.IsWorldCurrent(attempt.World)) ReportFault(fault);
                 });
             });
         }
 
-        private void ReportFault(string reason) =>
-            services.ReportFault(reason);
+        private void ReportFault(Fault fault) => services.ReportFault(fault);
+
+        private static int? FindPeerSlot(Attempt attempt, ulong steamId)
+        {
+            foreach (var peer in attempt.World.Peers)
+                if (peer.Value == steamId) return peer.Key;
+            return null;
+        }
 
         private void QueueUnity(Attempt attempt, Action action)
         {
@@ -387,8 +450,8 @@ namespace APIShared.Multiplayer
                 lock (Gate)
                     if (Live(attempt))
                         try { action(); }
-                        catch (Exception error) { Fail(attempt, error.Message); }
-            })) Fail(attempt, "The Unity transport dispatcher is unavailable.");
+                        catch (Exception error) { Fail(attempt, "transport-work-failed", "transport-dispatch", error.Message, error); }
+            })) Fail(attempt, "dispatcher-unavailable", "transport-dispatch", "The Unity transport dispatcher is unavailable.");
         }
     }
 }

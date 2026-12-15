@@ -44,22 +44,7 @@ namespace APIShared.ScriptExtenderFixes
             // Steam's lobby-result callback is a Unity callback; do not touch Steam/Noesis on a foreign thread.
             if (!UnityMainThreadDispatch.IsMainThread)
                 throw new InvalidOperationException("Lobby mismatch presentation requires the Unity thread.");
-            LobbyMismatchReport report;
-            try
-            {
-                var assets = new List<LobbyMismatchMod>();
-                foreach (var item in GameAssetModManager.Instance.GetRegisteredAssetDirectories())
-                    assets.Add(new LobbyMismatchMod(item.Key.GUID, item.Key.Name, item.Key.Version,
-                        item.Key.NetworkMode == ModNetworkMode.Clientside));
-                var plugins = new List<LobbyMismatchMod>();
-                foreach (var item in Chainloader.PluginInfos.Values)
-                    plugins.Add(new LobbyMismatchMod(item.Metadata.GUID, item.Metadata.Name, item.Metadata.Version.ToString(), false));
-                report = LobbyMismatchReport.Create(SteamMatchmaking.GetLobbyData(lobby, LobbyMismatchReport.MetadataToken), assets, plugins);
-            }
-            catch (Exception error)
-            {
-                report = new LobbyMismatchReport(new List<LobbyMismatchDifference>(), "Could not capture complete mod inventories: " + error);
-            }
+            var report = LobbyMismatchReport.ForRejection(reason, () => CaptureReport(lobby));
             WriteReport(logger, lobby.m_SteamID, reason, report);
             string locale = Localization.GameLocale.Current();
             HUD_ConfirmationPopup.ShowOK(Localization.UiText.Get("LobbyMismatch.Title"), accept, multiplayer, sands);
@@ -74,6 +59,25 @@ namespace APIShared.ScriptExtenderFixes
             HUD_ConfirmationPopup.ConfirmationWidth = 650;
             HUD_ConfirmationPopup.ConfirmationHeight = 480;
             model.FrontEndMenu.UpdateFrontMenuPopupScale();
+        }
+
+        private static LobbyMismatchReport CaptureReport(CSteamID lobby)
+        {
+            try
+            {
+                var assets = new List<LobbyMismatchMod>();
+                foreach (var item in GameAssetModManager.Instance.GetRegisteredAssetDirectories())
+                    assets.Add(new LobbyMismatchMod(item.Key.GUID, item.Key.Name, item.Key.Version,
+                        item.Key.NetworkMode == ModNetworkMode.Clientside));
+                var plugins = new List<LobbyMismatchMod>();
+                foreach (var item in Chainloader.PluginInfos.Values)
+                    plugins.Add(new LobbyMismatchMod(item.Metadata.GUID, item.Metadata.Name, item.Metadata.Version?.ToString(), false));
+                return LobbyMismatchReport.Create(SteamMatchmaking.GetLobbyData(lobby, LobbyMismatchReport.MetadataToken), assets, plugins);
+            }
+            catch (Exception error)
+            {
+                return new LobbyMismatchReport(new List<LobbyMismatchDifference>(), "Could not capture complete mod inventories: " + error);
+            }
         }
 
         internal static void WriteReport(ManualLogSource log, ulong lobby, string reason, LobbyMismatchReport report)

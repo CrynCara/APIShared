@@ -3,7 +3,7 @@
   "Author": "Serpens66",
   "Name": "APIShared",
   "Description": "Shared typed native infrastructure and extensible lobby ModSettings preset API for Serps and third-party mods.",
-  "Version": "0.87.0",
+  "Version": "0.88.0",
   "Website": "https://github.com/SHCDE-APIShared/APIShared",
   "MinimumScriptExtenderVersion": "2.14.0",
   "MaximumScriptExtenderVersion": "",
@@ -11,7 +11,58 @@
   "NetworkMode": 1,
   "SerpChangelog": [
     {
-      "Version": "0.87.0",
+      "Version": "0.88.0",
+      "Changes": [
+        "Provide checked stable horse availability, reservation, transfer, release and consumption APIs for gameplay mods."
+      ]
+    },
+    {
+      "Version": "0.87.6",
+      "Changes": [
+        "When loading a multiplayer save, use the host's AI military and AutoTrade data when the saved values differ. Each player keeps their own save file and player slot. An unfamiliar mod record produces a warning and still loads locally.",
+        "A client can load a multiplayer save with a damaged local AutoTrade record when the host can supply a valid value. The original save stays intact.",
+        "During a multiplayer resync, repair AI military orders and protection, unit variant identities, construction payment history, market price modifiers, AutoTrade permission, and private granary and armoury stock records.",
+        "Mods can opt into periodic sync checks and define when all players may rebuild a record from the repaired world.",
+        "Warn about differences in saved mod data when preparing multiplayer maps and saves. Each player keeps their own save file and player slot.",
+        "Ignore harmless differences in AI recruitment counters and equivalent empty production records. Start tracking AI orders at the same mission phase for every player.",
+        "Allow optional features and optional Steam channels to differ between players when preparing a multiplayer match.",
+        "Retry temporary production synchronization failures while the multiplayer start is being prepared."
+      ]
+    },
+    {
+      "Version": "0.87.5",
+      "Changes": [
+        "Show one main-menu warning when the Script Extender misses a nested mod installation. The warning explains how to fix the folder layout, and the log lists every affected mod.",
+        "Match the Script Extender's mod comparison in the lobby rejection dialog. When only the aggregate hash differs, show the original reason without naming individual mods as blockers.",
+        "Prepare RedBird's Windows imports at startup to reduce the risk of a hang when a mod installs its first hook with thread suspension.",
+        "Verify the final unit move target fields in the installed Script Extender SDK for Pathfinding's formation checks."
+      ]
+    },
+    {
+      "Version": "0.87.4",
+      "Changes": [
+        "Log which mod feature stopped a multiplayer game and link the reporting player's log to the logs on the other computers.",
+        "Let AI lords recruit the next available raid unit when there is no Tunneler's Guild, while preserving Fixes recruitment and tunnelers for moat work.",
+        "Show who is still needed or why preparation stopped when starting a multiplayer map or loading a save.",
+        "Add custom stockpile sector storage with fixed or quantity-based graphics for single-player and editor worlds. Saved claims require NativeStorage record version 4 and a version 4 reader.",
+        "Keep manual, quick and editor saves working if the normal save context is unavailable; save records that require it stay off and log an error instead of refusing every save."
+      ]
+    },
+    {
+      "Version": "0.87.3",
+      "Changes": [
+        "Correct the hit unit and projectile IDs reported by the Script Extender's projectile damage and kill events on supported builds."
+      ]
+    },
+    {
+      "Version": "0.87.2",
+      "Changes": [
+        "Keep Custom Lord names and portraits when a loaded Coop Trail save is saved again, manually or automatically.",
+        "Retry the multiplayer packet route report while waiting for players to confirm a save load."
+      ]
+    },
+    {
+      "Version": "0.87.1",
       "Changes": [
         "Keep the matching subtitles for Custom Lords embedded in Trails when different messages are queued with Script Extender 2.15.1 or later.",
         "Count custom foods toward Granary capacity when the game processes worker deliveries.",
@@ -31,6 +82,17 @@
       "Changes": [
         "Allow lord graphic variants to recognize original sprites repacked by an atlas optimizer.",
         "Share the native tile refresh and reachability hooks with Pathfinding and expose the final reachability result to observers."
+      ]
+    },
+    {
+      "Version": "0.84.1",
+      "Changes": [
+        "Add order-independent multiplayer channels and report incompatible packet assignments before a match starts.",
+        "Retry sending packet compatibility reports while a multiplayer save is being prepared.",
+        "Preserve the Custom Lord names and portraits in subsequent saves after loading a Coop game.",
+        "Keep matching subtitles for Custom Lords embedded in Trails when different messages are queued with Script Extender 2.15.1 or later.",
+        "Keep troop group clicks and the selection display consistent when reading selected units.",
+        "Deliver the mission end notification when the game quits through Unity."
       ]
     },
     {

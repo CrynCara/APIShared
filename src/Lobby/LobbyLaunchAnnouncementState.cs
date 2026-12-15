@@ -36,11 +36,22 @@ namespace APIShared.Lobby
         // already saw as a rejected command, so the phase's end is worth a "ready".
         private bool readyPending, hintSent, phaseCommunicated, blockedSent;
         private DateTime? loadingPhaseSince, emptySince;
+        // Texts of the compact summary currently shown, and the reason of a rejected command awaiting its answer.
+        private readonly HashSet<string> summarized = new HashSet<string>(StringComparer.Ordinal);
+        private string attemptText;
 
         internal void Reset()
         {
-            scope = string.Empty; loadingSince.Clear(); announcedBlocking.Clear();
+            scope = string.Empty; loadingSince.Clear(); announcedBlocking.Clear(); summarized.Clear(); attemptText = null;
             readyPending = hintSent = phaseCommunicated = blockedSent = false; loadingPhaseSince = emptySince = null;
+        }
+
+        // A rejected command is answered even while a compact summary is shown: if its reason is not part of
+        // that summary, the next observation sends one new summary. Automatic reason changes stay compacted.
+        internal void ReopenForAttempt(string currentScope, string text)
+        {
+            EnterScope(currentScope);
+            attemptText = text;
         }
 
         // A rejected command was announced: later refreshes do not repeat its text. It does not arm "ready" by
@@ -93,11 +104,19 @@ namespace APIShared.Lobby
                 if (hint.Length != 0) result.Add(new LobbyLaunchAnnouncement(LobbyLaunchAnnouncementKind.Loading, hint));
             }
             announcedBlocking.IntersectWith(currentBlocking);
-            if (currentBlocking.Count == 0) blockedSent = false;
-            if ((!compact || !blockedSent) && currentBlocking.Any(text => !announcedBlocking.Contains(text)))
+            if (currentBlocking.Count == 0) { blockedSent = false; summarized.Clear(); }
+            else summarized.IntersectWith(currentBlocking.Concat(pendingLoading));
+            // Bound to the attempt's text: a reason already announced or summarized repeats nothing, and an
+            // attempt whose notice is no longer reported cannot reopen the summary for later automatic changes.
+            bool reopened = compact && blockedSent && attemptText != null &&
+                (currentBlocking.Contains(attemptText, StringComparer.Ordinal) || pendingLoading.Contains(attemptText, StringComparer.Ordinal)) &&
+                !announcedBlocking.Contains(attemptText) && !summarized.Contains(attemptText);
+            attemptText = null;
+            if ((!compact || !blockedSent || reopened) && (reopened || currentBlocking.Any(text => !announcedBlocking.Contains(text))))
             {
                 string[] reasons = compact ? currentBlocking.Concat(pendingLoading).ToArray() : currentBlocking.ToArray();
                 result.Add(new LobbyLaunchAnnouncement(LobbyLaunchAnnouncementKind.Blocked, reasons));
+                if (compact) { summarized.Clear(); summarized.UnionWith(reasons); }
                 blockedSent = true;
                 if (compact && pendingLoading.Length != 0) hintSent = phaseCommunicated = true;
             }

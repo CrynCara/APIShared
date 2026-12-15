@@ -36,5 +36,20 @@ namespace APISharedTests
             gate[11]++;
             Assert.IsFalse(AutoTrade.MatchesGate(gate));
         }
+
+        [TestMethod]
+        [DataRow(1, 1, 0, 1, true, null, true)]
+        [DataRow(1, 1, 1, 0, true, false, false)]
+        [DataRow(99, 99, 2, 1, true, true, true)]
+        [DataRow(1, 99, 2, 1, false, null, false)]
+        [DataRow(1, 1, 1, 1, false, null, false)]
+        public void RepairKeepsUnconfirmedPermissionDistinctFromTheNativeGate(
+            int localMode, int hostMode, int knowledge, int gate, bool valid, bool? confirmed, bool effective)
+        {
+            Assert.AreEqual(valid, AutoTrade.TryReadRepairPermission(new[] { (byte)hostMode, (byte)knowledge, (byte)gate },
+                localMode, out bool? actualConfirmed, out bool actualEffective));
+            Assert.AreEqual(confirmed, actualConfirmed);
+            Assert.AreEqual(effective, actualEffective);
+        }
     }
 }

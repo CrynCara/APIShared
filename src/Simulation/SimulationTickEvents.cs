@@ -14,7 +14,8 @@ namespace APIShared.Simulation
     public static class SimulationTickEvents
     {
         internal static readonly SimulationTickRegistry Registry = new SimulationTickRegistry(
-            SimulationTickSource.TryRead, SimulationTickSource.Activate, SimulationTickSource.Report);
+            SimulationTickSource.TryRead, SimulationTickSource.Activate, SimulationTickSource.Report,
+            Multiplayer.MultiplayerResyncDataRuntime.CaptureCheckpoint);
 
         /// <summary>Registers a callback for the process lifetime; use logical activation to suspend work.</summary>
         /// <remarks>

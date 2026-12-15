@@ -55,8 +55,11 @@ namespace APIShared.Savegames
             this.extender = extender;
         }
 
-        internal bool Supports(VersionedSaveScope scope) => factory &&
-            (normal || synchronized || extender || trail && scope == VersionedSaveScope.SaveGamesAndMaps);
+        // Every scope writes manual, quick and local autosaves, and an unknown writer route is
+        // classified as such a save. Only the normal producer or the optional Script Extender provider
+        // can supply that context; synchronized or Trail support alone would admit records that then
+        // refuse every such save. Without it registration fails and saves proceed without the records.
+        internal bool Supports(VersionedSaveScope scope) => factory && (normal || extender);
 
         // Inspect cached binding facts only. In particular, never invoke the optional provider
         // here: binding that delegate does not prove a usable context for this route or call.

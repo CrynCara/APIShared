@@ -205,6 +205,8 @@ startup ordering or game behavior. Those require explicit integrated startup tes
 with the same selected package pair before release. No consumer-specific correction
 or mod identifier belongs in this service.
 
+APIShared's [projectile-event correction](SCRIPT_EXTENDER_FIXES.md#projectile-event-ids)
+uses this boundary before the Script Extender registers its native hooks.
 
 ### Deferred declarations in a normal consumer DLL
 

@@ -6,6 +6,12 @@ current price table and reuses APIShared's existing native market helper owner.
 Consumers must not install competing price hooks or repeatedly rewrite the table.
 See [shared numeric stages](VALUE_MODIFIERS.md) for the common arithmetic.
 
+Multiplayer repair restores the native lot prices through Vanilla Chore 61.
+APIShared restores the matching price bases, foreign price ownership and cached
+AI projections from the host before simulation resumes. The repair leaves the
+native table in place and does not invoke registered price providers. A changed
+cell's diagnostic contribution trace becomes available on its next refresh.
+
 ## Registration and lifetime
 
 Call `TryRegister(ownerGuid, registrationId, provider, out handle, out reason,

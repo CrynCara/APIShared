@@ -29,9 +29,9 @@ namespace APISharedTests
             internal readonly List<string> Events = new List<string>();
             internal Func<Envelope, bool> Withhold;
             internal long Now = 1000;
-            internal Mesh(bool allEarly = false, int lateBytes = 0)
+            internal Mesh(bool allEarly = false, int lateBytes = 0, bool resetPolicy = false)
             {
-                for (int i = 1; i <= 3; i++) Nodes.Add(new Node(this, i, allEarly, lateBytes));
+                for (int i = 1; i <= 3; i++) Nodes.Add(new Node(this, i, allEarly, lateBytes, resetPolicy));
             }
             internal Node Host => Nodes[0];
             internal void Start() { foreach (var node in Nodes) node.Engine(node.Session.OnNativeStart); }
@@ -87,15 +87,16 @@ namespace APISharedTests
             internal World World;
             internal int NativeState = 10, NativeCompletions, Captures, Prepares, Commits, Chunks, ChunksReceived, Requests;
             internal bool EngineHeld, Faulted, Dispatcher = true, Transport = true, Roster = true, QueueFree = true;
-            internal bool InactiveEarly, OversizeEarly;
+            internal bool InactiveEarly, OversizeEarly, ResetEarly;
             internal Broken Break;
-            internal string Fault;
+            internal MultiplayerResyncDataSession.Fault FaultDetails;
+            internal string Fault => FaultDetails?.Diagnostic;
             internal byte Early = 17;
             internal byte[] Late = Enumerable.Repeat((byte)29, Packet.ChunkBytes * Packet.Window + 37).ToArray();
             internal readonly List<byte[]> Published = new List<byte[]>();
             private ulong nonce;
             internal ulong Nonce => nonce;
-            internal Node(Mesh mesh, int id, bool allEarly, int lateBytes)
+            internal Node(Mesh mesh, int id, bool allEarly, int lateBytes, bool resetPolicy)
             {
                 this.mesh = mesh; Id = id; Steam = (ulong)(1000 + id); nonce = Steam;
                 if (lateBytes > 0) Late = Enumerable.Repeat((byte)29, lateBytes).ToArray();
@@ -108,6 +109,15 @@ namespace APISharedTests
                         Prepare, Commit, true),
                     new Record("mod", "late", 1, Late.Length, () => Capture(Late), Prepare, Commit, allEarly)
                 };
+                if (resetPolicy)
+                    Assert.IsTrue(MultiplayerResyncData.TryCreateRecord("mod", "early", 1, 2,
+                        () => Capture(ResetEarly ? null : new[] { Early }), Prepare, Commit,
+                        new MultiplayerResyncRecordOptions<object>
+                        {
+                            CaptureAtStart = true,
+                            RepairPolicy = MultiplayerResyncRepairPolicy.ResetOrRebuild,
+                            PrepareReset = () => Prepare(new byte[] { 70 })
+                        }, out records[0], out var reason), reason);
                 Session = new MultiplayerResyncDataSession(records, new MultiplayerResyncDataSession.Services
                 {
                     GetWorld = () => Faulted ? null : World,
@@ -123,11 +133,12 @@ namespace APISharedTests
                     NativeRosterMatches = (manager, mask) => { Assert.IsTrue(EngineHeld); return Roster && mask == 14; },
                     HasFreeQueueSlot = manager => QueueFree,
                     Timestamp = () => mesh.Now,
+                    SampleFaultTick = _ => EngineHeld ? (long?)42 : null,
                     Frequency = 1000,
                     NewNonce = () => ++nonce,
                     EnqueueUnity = action => { if (!Dispatcher) return false; Unity.Enqueue(action); return true; },
                     UnderEngineMonitor = Engine,
-                    ReportFault = reason => { Assert.IsTrue(EngineHeld); Faulted = true; Fault = reason; },
+                    ReportFault = fault => { Assert.IsTrue(EngineHeld); Faulted = true; FaultDetails = fault; },
                     Send = Send,
                     Completed = (repair, count, requested, bytes) => mesh.Events.Add("done:" + Id)
                 });
@@ -173,6 +184,18 @@ namespace APISharedTests
                 mesh.Wire.Add(new Envelope { From = this, To = mesh.Nodes.Single(n => n.Steam == target), Packet = copy });
                 return new NetworkSendResult(NetworkSendStatus.Submitted, "", null);
             }
+        }
+
+        [TestMethod]
+        public void OneHostResetIsPreparedAndPublishedByEveryPeer()
+        {
+            var mesh = new Mesh(resetPolicy: true);
+            mesh.Host.ResetEarly = true;
+            mesh.Start(); mesh.PrepareAll();
+            Assert.IsTrue(mesh.Nodes.All(n => n.Commits == 0 && n.Prepares == 2));
+            Assert.AreEqual(1, mesh.Nodes[1].ChunksReceived, "The local snapshot differed from the host reset selection.");
+            Assert.IsTrue(mesh.ReleaseHost()); mesh.ReleaseClients();
+            foreach (var node in mesh.Nodes) CollectionAssert.AreEqual(new byte[] { 70 }, node.Published[0]);
         }
 
         [TestMethod]
@@ -439,7 +462,16 @@ namespace APISharedTests
                     if (broken == Broken.Commit) mesh.Host.Break = broken;
                     Assert.IsFalse(mesh.ReleaseHost());
                 }
-                Assert.IsTrue(mesh.Nodes.Any(n => n.Faulted));
+                var fault = mesh.Nodes.Single(n => n.Faulted).FaultDetails;
+                string operation = broken.ToString().ToLowerInvariant();
+                Assert.AreEqual("record-" + operation, fault.Code);
+                Assert.AreEqual(broken == Broken.Capture ? "start" : "host-completion", fault.Phase);
+                Assert.AreEqual<long?>(1L, fault.Repair);
+                Assert.AreEqual<long?>(42L, fault.Tick);
+                Assert.IsTrue(fault.ProviderFailure);
+                Assert.AreEqual("mod", fault.Record.Owner);
+                Assert.AreEqual("early", fault.Record.Id);
+                Assert.AreEqual(operation, fault.Exception?.Message);
                 Assert.AreEqual(0, mesh.Nodes.Sum(n => n.NativeCompletions));
             }
             var malformed = new Mesh(true);
@@ -450,6 +482,14 @@ namespace APISharedTests
             client.Session.Receive(1001, new Packet(Packet.Kind.Chunk, 7, 8, 1, 1, client.Nonce, 1, 0, new byte[1]));
             malformed.Pump();
             Assert.IsTrue(client.Faulted, "A partial first chunk must not become a completed snapshot.");
+            Assert.AreEqual("packet-rejected", client.FaultDetails.Code);
+            Assert.AreEqual("receive-Chunk", client.FaultDetails.Phase);
+            Assert.AreEqual<long?>(1L, client.FaultDetails.Repair);
+            Assert.IsNull(client.FaultDetails.Tick);
+            Assert.AreEqual<int?>(1, client.FaultDetails.PeerSlot);
+            Assert.AreEqual("late", client.FaultDetails.Record.Id);
+            Assert.IsFalse(client.FaultDetails.ProviderFailure);
+            Assert.IsInstanceOfType(client.FaultDetails.Exception, typeof(System.IO.InvalidDataException));
         }
 
         [TestMethod]

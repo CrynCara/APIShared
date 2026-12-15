@@ -1,5 +1,6 @@
 using System;
 using System.Runtime.InteropServices;
+using System.Threading;
 using BepInEx.Logging;
 using APIShared.NativeSites;
 using APIShared.Units.AiMilitary.Orders;
@@ -34,6 +35,9 @@ namespace APIShared.Units.AiMilitary.Native
         private static DetourHandle<TaskBuildCall> tasks;
         private static HookTransaction transaction;
         private static IntPtr demand, module;
+        private static readonly object demandGate = new object();
+        private const int SubscriberDemand = 1, MilitaryConsumerDemand = 2, MultiplayerWorldDemand = 4;
+        private static int observationDemand;
         private static AiObserverDemandGate gate;
         private static AiObserverDemandGate taskGate;
         private static int lastTaskOwner, lastTaskTarget;
@@ -42,7 +46,24 @@ namespace APIShared.Units.AiMilitary.Native
         private static Action<int, int, long> ordered;
         private static ManualLogSource log;
         internal static bool IsReady => publication.IsReady;
-        internal static void EnableObservation() { if (demand != IntPtr.Zero) Marshal.WriteInt32(demand, 1); }
+        internal static void EnableObservation() => SetDemand(SubscriberDemand, true);
+        internal static void EnableMilitaryObservation() => SetDemand(MilitaryConsumerDemand, true);
+        internal static void SetMultiplayerObservation(bool active) => SetDemand(MultiplayerWorldDemand, active);
+        internal static bool IsMilitaryObservationActive =>
+            (Volatile.Read(ref observationDemand) & (MilitaryConsumerDemand | MultiplayerWorldDemand)) != 0;
+
+        private static void SetDemand(int source, bool active)
+        {
+            lock (demandGate)
+            {
+                if (!IsReady) return;
+                int next = active ? observationDemand | source : observationDemand & ~source;
+                if (next == observationDemand) return;
+                Volatile.Write(ref observationDemand, next);
+                Marshal.WriteInt32(demand, next);
+            }
+        }
+
         internal static void BeginWorld() { lastTaskOwner = lastTaskTarget = 0; taskEpoch++; }
         internal static bool TryGetGlobalTaskOwner(out int owner, out int target, out long epoch)
         { owner = lastTaskOwner; target = lastTaskTarget; epoch = taskEpoch; return owner > 0 && target > 0; }

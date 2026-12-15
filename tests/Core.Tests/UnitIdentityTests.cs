@@ -128,6 +128,78 @@ namespace APISharedTests
         }
 
         [TestMethod]
+        public void RuntimeRepairValidatesIdentityAndPendingRecruitmentBeforeReplacingTheView()
+        {
+            var host = new Fixture();
+            host.Unit(type: 1, transform: 2);
+            host.Mark(host.Variant());
+            host.Variant("other");
+            byte[] authoritative = host.Registry.CaptureRepair();
+
+            var client = new Fixture();
+            client.Unit(globalId: 99);
+            var previous = client.Variant("other");
+            var ranger = client.Variant();
+            client.Mark(previous, globalId: 99);
+            var retained = client.Registry.Members(previous);
+            Assert.ThrowsExactly<InvalidDataException>(() => client.Registry.PrepareRepair(authoritative));
+            Assert.IsTrue(client.Registry.TryGet("other", 7, 99, out _), "A reused slot cannot acquire the host identity.");
+
+            client.Unit();
+            Assert.ThrowsExactly<InvalidDataException>(() => client.Registry.PrepareRepair(authoritative));
+            Assert.IsTrue(client.Registry.TryGet("other", 7, 99, out _), "The host is pending while this native carrier is already settled.");
+
+            client.Unit(type: 1, transform: 2);
+            var prepared = client.Registry.PrepareRepair(authoritative);
+            Assert.AreEqual(0, client.Registry.Members(ranger).Count, "Prepare keeps the old public view.");
+            client.Registry.CommitRepair(prepared);
+            Assert.IsTrue(client.Registry.TryGetLive("owner", 7, 42, out var identity));
+            Assert.IsTrue(identity.IsPendingRecruitment);
+            Assert.AreEqual(0, client.Registry.Members(previous).Count);
+            Assert.AreEqual(99U, retained[0].GlobalId, "A previously returned presentation view remains immutable.");
+            CollectionAssert.AreEqual(authoritative, client.Registry.CaptureRepair(), "Catalog registration order is immaterial.");
+        }
+
+        [TestMethod]
+        public void RuntimeCaptureIsPureAndEmptyHostStateRetiresClientMarksOnlyAtCommit()
+        {
+            var host = new Fixture(); host.Unit(); var own = host.Variant(); host.Mark(own);
+            host.Unit(globalId: 99);
+            byte[] authoritative = host.Registry.CaptureRepair();
+            Assert.IsTrue(host.Registry.TryGet("owner", 7, 42, out _), "Capture filters stale rows without publishing.");
+
+            var client = new Fixture(); client.Unit(globalId: 99); client.Mark(client.Variant(), globalId: 99);
+            var prepared = client.Registry.PrepareRepair(authoritative);
+            Assert.IsTrue(client.Registry.TryGet("owner", 7, 99, out _));
+            client.Registry.CommitRepair(prepared);
+            Assert.IsFalse(client.Registry.TryGet("owner", 7, 99, out _));
+            Assert.IsTrue(client.Registry.IsCurrentWorldReady);
+
+            var mismatch = new Fixture();
+            mismatch.Unit(globalId: 99); mismatch.Mark(mismatch.Variant(id: "different"), globalId: 99);
+            var error = Assert.ThrowsExactly<InvalidDataException>(() => mismatch.Registry.PrepareRepair(authoritative));
+            StringAssert.Contains(error.Message, "catalog differs");
+            Assert.IsTrue(mismatch.Registry.TryGet("owner", 7, 99, out _));
+        }
+
+        [TestMethod]
+        public void RuntimeRepairLeavesMatchingDormantArchivesUntouched()
+        {
+            var unreadable = new[] { (byte)UnitIdentityRepairMode.Unreadable };
+            var tooNew = new[] { (byte)UnitIdentityRepairMode.TooNew };
+            Assert.IsFalse(UnitIdentityRegistry.RepairHasActiveLedger(UnitIdentityRepairMode.Unreadable, unreadable));
+            Assert.IsFalse(UnitIdentityRegistry.RepairHasActiveLedger(UnitIdentityRepairMode.TooNew, tooNew));
+            Assert.IsFalse(UnitIdentityRegistry.RepairHasActiveLedger(UnitIdentityRepairMode.Unregistered, Array.Empty<byte>()));
+
+            var host = new Fixture(); host.Unit(); host.Mark(host.Variant());
+            byte[] active = host.Registry.CaptureRepair();
+            Assert.IsTrue(UnitIdentityRegistry.RepairHasActiveLedger(UnitIdentityRepairMode.Active, active));
+            Assert.ThrowsExactly<InvalidDataException>(() => UnitIdentityRegistry.RepairHasActiveLedger(UnitIdentityRepairMode.Unreadable, active));
+            Assert.ThrowsExactly<InvalidDataException>(() => UnitIdentityRegistry.RepairHasActiveLedger(UnitIdentityRepairMode.Active, tooNew));
+            Assert.ThrowsExactly<InvalidDataException>(() => UnitIdentityRegistry.RepairHasActiveLedger(UnitIdentityRepairMode.Unreadable, tooNew));
+        }
+
+        [TestMethod]
         public void WorldInvalidationImmediatelyHidesSnapshotsAndReusedIdsStartFresh()
         {
             var f = new Fixture(); f.Unit(); var own = f.Variant(); f.Mark(own);
@@ -372,6 +444,9 @@ namespace APISharedTests
             Assert.IsFalse(UnitIdentityRegistry.AllowsMutation(true, true, true, false, false), "A generic quiescent work scope or local UI lock is insufficient.");
             Assert.IsTrue(UnitIdentityRegistry.AllowsMutation(true, true, true, true, false));
             Assert.IsTrue(UnitIdentityRegistry.AllowsMutation(true, true, true, false, true));
+            Assert.IsFalse(UnitIdentityRegistry.AllowsMutation(true, true, true, true, false, repairInProgress: true));
+            Assert.IsTrue(UnitIdentityRegistry.AllowsMutation(true, true, true, false, true, repairInProgress: true),
+                "An already selected authenticated Chore must be able to mark the unit it just acquired.");
         }
 
         [TestMethod]

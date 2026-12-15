@@ -1099,11 +1099,20 @@ Register with `SimulationAgreement.Register` once on the Unity thread at plug-in
 startup. Use the same owner GUID and feature ID on every supported installation.
 Report actual hook availability in a side-effect-free callback. The apply callback
 must publish the supplied activation synchronously without installing or removing hooks.
-A required feature rejects mixed readiness. An optional feature receives `false`
-on all peers when even one peer cannot participate. Use the admitted value for both
-sending and receiving simulation commands for the whole match. When an active
+A required feature rejects missing registrations and mixed readiness. An optional
+feature receives `false` on all peers when any peer lacks its registration or is
+unready. Use the admitted value for sending and receiving simulation commands for
+the whole match. When an active
 feature detects a runtime loss, call `SimulationAgreement.ReportFault` to stop the
 world through the shared terminal boundary.
+
+Starting with APIShared 0.87.4, use the overload accepting owner GUID, feature ID and cause code to identify which
+check failed. The three identifiers use 1–96 ASCII letters, digits, dots,
+underscores or hyphens. Feature IDs can also contain slashes. Pass the original exception and an already observed map
+tick when available. The originating log records that detail and the receiver logs
+the identifiers under the same fault reference. Older peers still accept the
+ordinary stop message. The message-only overload continues to stop the agreed
+world and record its local reason.
 
 ## Multiplayer repair boundaries
 
@@ -1176,6 +1185,25 @@ requires the supported native image and matching gameplay packages.
 Use the owning service's existing integration for
 [per-building tables](BUILDING_STATE.md#usage) and
 [butchered Hunter prey](HUNTING.md#missions-and-multiplayer).
+
+#### Checkpoints and deterministic reset
+
+Use the overload taking `MultiplayerResyncRecordOptions<TPrepared>` to opt into
+diagnostic comparisons. `CaptureCheckpoint` runs at published simulation ticks
+divisible by 200 outside a repair. Return canonical bytes within the registered
+bound. The callback runs under the engine monitor and must only read state.
+It can use a smaller snapshot than the repair capture when the omitted fields
+have no effect on future simulation. APIShared compares matching ticks in the
+admitted world and reports mismatches to the host.
+
+The default `HostStateRequired` policy transfers the host snapshot. To allow
+an explicitly selected deterministic rebuild, register `ResetOrRebuild` and
+provide `PrepareReset`. A `null` capture selects this operation, while an empty
+array is a valid snapshot passed to the usual `prepare`. Reserve one byte in
+the declared bound for this policy. Use `null` only if all peers, including the
+host, can safely publish the rebuilt state. An error in capture, transfer or
+preparation still follows the repair failure path. Checkpoints always return
+bytes, regardless of the selected policy.
 
 #### Early capture for frozen records
 
@@ -1275,13 +1303,15 @@ For example, `api.Network.RegisterStableMessage<MyPacket>("settings/request", 1,
 uses the GUID passed to `ApiShared.ForMod`. Each route is identified by its case-sensitive
 owner and name, transport and nonzero protocol version. Owner and name each fit in
 96 UTF-8 bytes. Give the route a persistent name and increase its version when its
-wire format or semantics change incompatibly. Register the same routes on every peer
+wire format or semantics change incompatibly. Register required routes on every peer
 before entering a lobby, regardless of local settings or whether a feature is enabled.
 Registration order can vary across peers. Unknown routes or versions are discarded
-before the payload reaches its typed formatter. Stable routes are required for every
-peer in the lobby, even when `IsEnabled` is false. Declare the mod as `NetworkMode=1`
-in its Extender manifest. Use local APIs for features that can be installed on only
-one player's machine.
+before the payload reaches its typed formatter. By default stable routes must match
+on all peers even when `IsEnabled` is false. A stable Steam message may set
+`MessageChannelOptions<T>.RequiresPeerAgreement` to false if a missing or different
+version only disables optional behavior, for example displaying a map ping. Every
+stable Chore and every message required to prepare or run the simulation must match
+on all peers. Declare gameplay mods as `NetworkMode=1` in the Extender manifest.
 
 Send on Unity. Both stable Chore variants require the audited native backend and a
 valid local player identity. They execute synchronously in simulation, including on
@@ -2564,6 +2594,8 @@ an active Steam multiplayer lobby outside a mission; failures are isolated and
 logged. The host combines loading reasons into one chat line after 1.5 seconds.
 Changes to the reasons during an ongoing wait stay in the log. An actionable block
 can produce one additional summary, such as when a consumer's timeout expires.
+A rejected start (or Coop ready) whose reason is not yet part of the shown summary
+is answered with one new summary.
 The shared line is at most 280 characters. Coop opens the normal system chat for the
 summary and skips the follow-up "ready" line. `IsAnnouncement` recognizes the shared
 system marker. Status text conveys no gameplay authority.
@@ -3145,6 +3177,33 @@ rules after a completed mission start and releases its writes at mission end.
 For settings that are scoped to one mission, clear the handle's configuration when
 that mission ends. Existing save settings decide the policy after a load; the service
 adds no save record. Use `HumanConstructionCosts` for separate human-only charges.
+
+### Stable horse slots
+
+Use [StableHorseAccess.Current](../src/Buildings/StableHorseAccess.cs) when your
+mod needs a stable horse as part of a larger simulation operation. Use
+`CountAvailable` for availability and `FindAvailable` for candidates ordered by
+building ID and zero-based slot. A candidate carries the building's global ID
+and owner. A successful `TryReserve` is the point at which the link exists.
+Check the unit's owner and eligibility before calling it.
+
+Run mutations in the caller's existing authorized, serialized simulation path.
+In multiplayer, execute the same operation on each simulating peer. The API
+does not send commands or decide when a mod feature is active. Discard candidate
+and unit identities at mission end. Undo a successful reservation with
+`TryRelease` and move a reservation with `TryTransfer`. Both preserve stock.
+For consumption, `FindLink` can verify an owned stable through the unit's
+backlink or search all live stables to distinguish an unlinked unit from an
+inconsistent link. `TryConsume` can also validate all occupied slots against
+their units. Pass the caller's stock-reduction decision explicitly.
+Use its receipt only to undo the change before returning from the same
+synchronous game operation.
+
+The game still owns the used-horse recount and replenishment timer. Availability
+uses the current total, used count and fully empty slot pairs. Reservations use
+the game's existing saved fields. The receipt is transient. Loading a save in
+the current format skips the legacy migration that rebuilds reservations from
+knights. Verify save compatibility separately if your mod supports older formats.
 
 ### AI building access exemptions
 

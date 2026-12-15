@@ -1,6 +1,7 @@
 using System;
 using System.Runtime.InteropServices;
 using System.Threading;
+using APIShared.Multiplayer;
 using APIShared.NativeSites;
 using BepInEx.Logging;
 using SHCDESE.API.LowLevel;
@@ -65,18 +66,93 @@ namespace APIShared.Economy
 
         private static bool? Capture() => TryGetPermission(out bool allowed) ? (bool?)allowed : null;
 
+        internal static void RegisterResync()
+        {
+            if (!MultiplayerResyncData.TryRegisterWithCheckpoint<RepairOption>(APISharedPlugin.PluginGuid,
+                "auto-trade-permission", 1, 3, CaptureRepair, PrepareRepair, CommitRepair, CaptureRepair, out string reason))
+                throw new InvalidOperationException("AutoTrade resync data unavailable: " + reason);
+        }
+
+        private static NativeOption GetRepairSource(out long session, out int mode)
+        {
+            session = 0;
+            mode = 0;
+            var source = Volatile.Read(ref native);
+            var context = MissionLifecycleService.ActiveContext;
+            var clock = MissionLifecycleService.NativeClock;
+            if (source == null || context == null || clock == null || !MissionLifecycleService.HasStartedMission ||
+                clock.Context.SessionId != context.SessionId || !clock.Context.Mode.IsRealMultiplayer) return null;
+            if (!MultiplayerResyncDataNativeRuntime.HoldsEngineMonitor)
+                throw new InvalidOperationException("AutoTrade repair requires the engine monitor.");
+            mode = Marshal.ReadInt32(source.Mode);
+            if (!IsSetupMode(mode)) return null;
+            session = context.SessionId;
+            return source;
+        }
+
+        private static byte[] CaptureRepair()
+        {
+            var source = GetRepairSource(out long session, out int mode);
+            if (source == null) return Array.Empty<byte>();
+            bool effective = source.ReadPermission();
+            var decision = Volatile.Read(ref current);
+            bool? confirmed = decision != null && decision.Session == session && decision.Mode == mode &&
+                decision.Permission == effective ? (bool?)decision.Permission : null;
+            return new[] { (byte)mode, confirmed.HasValue ? (confirmed.Value ? (byte)2 : (byte)1) : (byte)0,
+                effective ? (byte)1 : (byte)0 };
+        }
+
+        private static RepairOption PrepareRepair(ReadOnlyMemory<byte> record)
+        {
+            var source = GetRepairSource(out long session, out int mode);
+            if (source == null && record.IsEmpty) return null;
+            if (source == null || !TryReadRepairPermission(record.Span, mode, out bool? confirmed, out bool effective))
+                throw new System.IO.InvalidDataException("Invalid AutoTrade permission for this repair world.");
+            NativeIndirectEntry.VerifyBytes(source.Gate, GateBytes);
+            return new RepairOption(source, confirmed.HasValue ? new Decision(session, mode, confirmed.Value) : null, effective);
+        }
+
+        internal static bool TryReadRepairPermission(ReadOnlySpan<byte> bytes, int mode, out bool? confirmed, out bool effective)
+        {
+            confirmed = null;
+            effective = false;
+            if (!IsSetupMode(mode) || bytes.Length != 3 || bytes[0] != mode || bytes[1] > 2 || bytes[2] > 1 ||
+                (bytes[1] != 0 && bytes[1] != 1 + bytes[2])) return false;
+            effective = bytes[2] == 1;
+            if (bytes[1] != 0) confirmed = effective;
+            return true;
+        }
+
+        private static void CommitRepair(RepairOption candidate)
+        {
+            if (candidate == null) return;
+            if (candidate.Source.ReadPermission() != candidate.Effective)
+                Marshal.WriteInt32(candidate.Source.Permission, candidate.Effective ? 1 : 0);
+            Volatile.Write(ref current, candidate.Decision);
+        }
+
         internal static void PrepareLegacy(long session, string path) =>
             Volatile.Read(ref native)?.Archive.PrepareLegacy(session, path);
 
         // Invoked only for a successful, still-pending mission, under EngineInterface.threadLock.
         internal static void CompleteNativeLoad(long session, MissionStartKind kind, string path, bool multiplayer)
         {
+            bool requiresHostRecord = multiplayer && kind == MissionStartKind.LoadedSave && SavegameLoadCoordinator.RequiresAutoTradeHostRecord;
             var source = Volatile.Read(ref native);
-            if (source == null) return;
+            if (source == null)
+            {
+                if (requiresHostRecord)
+                {
+                    const string reason = "The agreed host AutoTrade record cannot be applied.";
+                    SavegameLoadCoordinator.RejectAutoTradeHostRecord(reason);
+                    throw new MissionLifecycleService.NativeAdmissionAbort(reason);
+                }
+                return;
+            }
             try
             {
                 int mode = Marshal.ReadInt32(source.Mode);
-                bool? archived = kind == MissionStartKind.LoadedSave && IsSetupMode(mode)
+                bool? archived = kind == MissionStartKind.LoadedSave && (requiresHostRecord || IsSetupMode(mode))
                     ? source.Archive.Resolve(session, path, multiplayer)
                     : null;
                 if (!TrySelectPermission(kind, mode, source.ReadPermission(), archived, out bool permission))
@@ -93,6 +169,11 @@ namespace APIShared.Economy
             {
                 Volatile.Write(ref current, null);
                 NativeApiLog.Error(source.Log, "Vanilla AutoTrade option could not be resolved for the loaded mission: " + error.Message);
+                if (requiresHostRecord)
+                {
+                    SavegameLoadCoordinator.RejectAutoTradeHostRecord(error.Message);
+                    throw new MissionLifecycleService.NativeAdmissionAbort(error.Message);
+                }
             }
         }
 
@@ -140,6 +221,15 @@ namespace APIShared.Economy
             internal readonly bool Permission;
             internal Decision(long session, int mode, bool permission)
             { Session = session; Mode = mode; Permission = permission; }
+        }
+
+        private sealed class RepairOption
+        {
+            internal readonly NativeOption Source;
+            internal readonly Decision Decision;
+            internal readonly bool Effective;
+            internal RepairOption(NativeOption source, Decision decision, bool effective)
+            { Source = source; Decision = decision; Effective = effective; }
         }
     }
 }

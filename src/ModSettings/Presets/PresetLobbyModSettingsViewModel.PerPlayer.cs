@@ -56,6 +56,9 @@ namespace APIShared.ModSettings
             perPlayerSettingsCoordinator?.RequestPublish();
         }
 
+        internal void RepublishRequiredPerPlayerReports(ulong preparedLobbyId) =>
+            perPlayerSettingsCoordinator?.RepublishRequiredReports(preparedLobbyId);
+
         /// <summary>Checks required reports for the supplied game player slots and returns a reason on failure; true without a coordinator.</summary>
         public bool System_ArePerPlayerSettingsReady(
             IEnumerable<int> playerIds,

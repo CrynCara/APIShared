@@ -43,6 +43,8 @@ namespace APIShared.Multiplayer
             internal long Epoch, Session;
             internal string PreparationToken;
             internal int Faulted;
+            // Written and read only by the Unity receiver, for this admitted attempt.
+            internal Dictionary<ulong, string> PeerFaultDetails;
             internal bool ResyncCohortEnabled;
             internal AdmittedResyncWorld ResyncWorld;
             internal AiBuildingAccessSelection AiBuildingAccess;
@@ -99,8 +101,8 @@ namespace APIShared.Multiplayer
 
         /// <summary>
         /// Registers a process-lifetime feature on the Unity thread during plug-in startup.
-        /// A required feature rejects unequal readiness reports. An optional feature enables only
-        /// when all peers are ready. Distribute the same owner and feature identifiers to all peers.
+        /// A required feature rejects unequal readiness reports or missing registrations. An optional
+        /// feature enables only when all peers register it and report ready.
         /// The readiness callback must be side-effect free. The synchronous apply callback runs at
         /// native admission or retirement and must only publish the supplied logical activation.
         /// </summary>
@@ -114,7 +116,7 @@ namespace APIShared.Multiplayer
         {
             if (!UnityMainThreadDispatch.IsMainThread)
                 throw new InvalidOperationException("Simulation agreement registration requires the Unity thread.");
-            if (!ValidId(ownerGuid) || !ValidId(featureId)) throw new ArgumentException("Invalid simulation feature identity.");
+            if (!SimulationAgreementPolicy.ValidId(ownerGuid) || !SimulationAgreementPolicy.ValidId(featureId)) throw new ArgumentException("Invalid simulation feature identity.");
             if (isReady == null) throw new ArgumentNullException(nameof(isReady));
             if (apply == null) throw new ArgumentNullException(nameof(apply));
             string key = ownerGuid + "/" + featureId;
@@ -178,24 +180,107 @@ namespace APIShared.Multiplayer
         /// Stops the active agreed world using the terminal engine boundary and notifies the
         /// roster. Safe from the simulation thread. Stale notifications cannot stop a replacement world.
         /// </summary>
-        public static void ReportFault(string message)
+        public static void ReportFault(string message) => ReportFault(null, null, null, message);
+
+        /// <summary>
+        /// Stops the current agreed world and reports a stable mod, feature and cause identifier.
+        /// Like the message-only overload, this may be called on the simulation thread.
+        /// </summary>
+        /// <remarks>
+        /// Use 1–96 ASCII letters, digits, dots, underscores or hyphens per identifier.
+        /// The feature ID can also contain slashes. Unsupported mod or feature identifiers are reported as unknown.
+        /// Only those identifiers are sent to peers. The message, exception and known map tick
+        /// are local diagnostics. Missing or invalid identifiers do not prevent the stop.
+        /// </remarks>
+        public static void ReportFault(string ownerGuid, string featureId, string causeCode, string message,
+            Exception error = null, long? tick = null)
         {
             var active = Volatile.Read(ref world);
             var context = MissionLifecycleService.ActiveContext;
             if (active == null || context?.SessionId != active.Session ||
                 Interlocked.Exchange(ref active.Faulted, 1) != 0) return;
 
-            UnityMainThreadDispatch.TryEnqueue(() =>
+            var receipt = active.Decision;
+            string reference = FaultReference(active, receipt.Local);
+            string details = SimulationAgreementPolicy.EncodeFaultDetails(active.Epoch, ownerGuid, featureId, causeCode);
+            string identifiers = SimulationAgreementPolicy.ReadFaultDetails(active.Epoch, details) ??
+                "owner=unknown feature=unknown reasonCode=unspecified";
+            string reason = message ?? "Multiplayer simulation capability failed.";
+            string origin = $"SIMULATION_FAULT_ORIGIN {reference} {FaultContext(active, context)} " +
+                $"tick={tick?.ToString(CultureInfo.InvariantCulture) ?? "unknown"} {identifiers} detail={reason}";
+            bool queued = UnityMainThreadDispatch.TryEnqueue(() =>
             {
-                var receipt = active.Decision;
-                if (ReferenceEquals(active, Volatile.Read(ref world)))
-                    foreach (ulong peer in receipt.Peers)
-                        if (peer != receipt.Local) Send(peer, SimulationAgreementPacket.Fault, receipt.Round,
-                            active.Epoch.ToString(CultureInfo.InvariantCulture), receipt);
+                try { NativeApiLog.Error(log, origin + FormatFaultException(error)); }
+                finally
+                {
+                    if (ReferenceEquals(active, Volatile.Read(ref world)))
+                        SendRuntimeFault(active, details, reference);
+                }
             });
             if (ReferenceEquals(active, Volatile.Read(ref world)))
-                Economy.WorkerProductionWorldSafety.Fault(message ?? "Multiplayer simulation capability failed.");
+                Economy.WorkerProductionWorldSafety.Fault(queued ? reason :
+                    origin + " dispatch=unavailable" + FormatFaultException(error));
         }
+
+        internal static string FormatFaultException(Exception error)
+        {
+            if (error == null) return string.Empty;
+            try { return Environment.NewLine + error.ToString(); }
+            catch
+            {
+                // A consumer controls ToString (including inner exceptions). Rendering
+                // the diagnostic must not keep this process or its peers running.
+                return Environment.NewLine + "exception=" + error.GetType().FullName + " (formatting failed)";
+            }
+        }
+
+        private static void SendRuntimeFault(Attempt active, string details, string reference)
+        {
+            var receipt = active.Decision;
+            string epoch = active.Epoch.ToString(CultureInfo.InvariantCulture);
+            foreach (ulong peer in receipt.Peers)
+            {
+                if (peer == receipt.Local) continue;
+                // Older receivers accept the wire shape and ignore the non-epoch Data value.
+                // Always send the plain epoch even if the optional diagnostic submission fails.
+                if (details != null) SendFaultPacket(peer, receipt, details, reference, "details");
+                SendFaultPacket(peer, receipt, epoch, reference, "stop");
+            }
+        }
+
+        private static void SendFaultPacket(ulong peer, Receipt receipt, string data, string reference, string kind)
+        {
+            string failure = $"SIMULATION_FAULT_SEND_FAILED {reference} " +
+                $"recipientLobbySlot={LobbySlot(receipt, peer)} packet={kind}";
+            try
+            {
+                if (Send(peer, SimulationAgreementPacket.Fault, receipt.Round, data, receipt)) return;
+            }
+            catch (Exception error)
+            {
+                failure += Environment.NewLine + error;
+            }
+
+            if (kind == "stop") NativeApiLog.Error(log, failure);
+            else NativeApiLog.Warning(log, failure);
+        }
+
+        private static string LobbySlot(Receipt receipt, ulong player)
+        {
+            if (receipt.LobbyPlayers != null)
+                foreach (var slot in receipt.LobbyPlayers)
+                    if (slot.Value == player) return slot.Key.ToString(CultureInfo.InvariantCulture);
+            return "unknown";
+        }
+
+        private static string FaultReference(Attempt active, ulong sender) =>
+            FormattableString.Invariant($"faultRef={active.Decision.Round}/{active.Epoch}/{LobbySlot(active.Decision, sender)}");
+
+        private static string FaultContext(Attempt active, MissionContext context) =>
+            FormattableString.Invariant($"session={active.Session} role={(active.Decision.Local == active.Decision.Host ? "host" : "client")} ") +
+            $"start={context?.StartKind} map={context?.MapName ?? "unknown"} " +
+            $"missionIndex={context?.MissionIndex?.ToString(CultureInfo.InvariantCulture) ?? "unknown"} " +
+            $"mode={context?.Mode.ToDiagnosticString() ?? "unknown"}";
 
         // Native admission may reject before publishing a world. Use the already acknowledged
         // attempt, before the launch owner retires it, so a peer already waiting for Vanilla's
@@ -226,9 +311,6 @@ namespace APIShared.Multiplayer
                     note => Retire(note.Context.SessionId), null, out diagnostic))
                 throw new InvalidOperationException(diagnostic?.Reason ?? "Simulation capability mission lifecycle unavailable.");
         }
-
-        private static bool ValidId(string value) => !string.IsNullOrEmpty(value) && value.Length <= 96 &&
-            value.All(c => c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' || c == '-' || c == '_' || c == '.');
 
         private static bool HasAgreementParticipants => Features.Count != 0 ||
             AiBuildingAccessExemptions.CaptureRequested()?.Digest != null;
@@ -407,15 +489,28 @@ namespace APIShared.Multiplayer
             if (packet.Operation == SimulationAgreementPacket.Fault || packet.Operation == SimulationAgreementPacket.NativeAdmissionFault)
             {
                 var active = Volatile.Read(ref world);
+                var context = MissionLifecycleService.ActiveContext;
+                ulong sender = message.SenderSteamId;
                 bool nativeAdmissionFault = packet.Operation == SimulationAgreementPacket.NativeAdmissionFault;
-                if (MatchesBoundFault(active, MissionLifecycleService.ActiveContext?.SessionId, packet, message.SenderSteamId))
+                if (!nativeAdmissionFault)
+                {
+                    string detailsLog = RecordPeerFaultDetails(active, context?.SessionId, packet, sender);
+                    if (detailsLog != null)
+                    {
+                        NativeApiLog.Warning(log, detailsLog + " " + FaultContext(active, context));
+                        return;
+                    }
+                }
+                if (MatchesBoundFault(active, context?.SessionId, packet, sender))
                 {
                     if (Interlocked.Exchange(ref active.Faulted, 1) == 0)
                     {
                         bool recoveryQueued = nativeAdmissionFault && MissionLifecycleService.QueueAiBuildingAccessLaunchRecovery(
                             active.Session, active.PreparationToken, NativeAdmissionFaultReason);
-                        Economy.WorkerProductionWorldSafety.Fault(nativeAdmissionFault ? NativeAdmissionFaultReason
-                            : "A multiplayer peer reported a simulation capability fault.", showMessage: nativeAdmissionFault && !recoveryQueued);
+                        string diagnostic = nativeAdmissionFault ? NativeAdmissionFaultReason : PeerStopDiagnostic(active, sender);
+                        if (!nativeAdmissionFault)
+                            NativeApiLog.Error(log, "SIMULATION_FAULT_REMOTE_STOP " + diagnostic + " " + FaultContext(active, context));
+                        Economy.WorkerProductionWorldSafety.Fault(diagnostic, showMessage: nativeAdmissionFault && !recoveryQueued);
                     }
                 }
                 else if (nativeAdmissionFault)
@@ -476,6 +571,29 @@ namespace APIShared.Multiplayer
                 if (Send(host, SimulationAgreementPacket.Acknowledge, round, packet.Data))
                     accepted = CreateReceipt(packet.Data);
             }
+        }
+
+        internal static string RecordPeerFaultDetails(Attempt active, long? mission, SimulationAgreementPacket packet, ulong sender)
+        {
+            var receipt = active?.Decision;
+            if (packet.Operation != SimulationAgreementPacket.Fault || !MatchesReceipt(receipt, packet, sender) ||
+                mission != active.Session || sender == receipt.Local)
+                return null;
+
+            string details = SimulationAgreementPolicy.ReadFaultDetails(active.Epoch, packet.Data);
+            if (details == null) return null;
+            var reports = active.PeerFaultDetails ?? (active.PeerFaultDetails = new Dictionary<ulong, string>());
+            if (reports.ContainsKey(sender)) return null;
+            reports.Add(sender, details);
+            return $"SIMULATION_FAULT_PEER_DETAILS {FaultReference(active, sender)} {details}";
+        }
+
+        internal static string PeerStopDiagnostic(Attempt active, ulong sender)
+        {
+            string details = "details=unavailable; see the reporting peer's BepInEx/LogOutput.log";
+            if (active.PeerFaultDetails != null && active.PeerFaultDetails.TryGetValue(sender, out string reported))
+                details = reported;
+            return $"A multiplayer peer reported a simulation capability fault. {FaultReference(active, sender)} {details}";
         }
 
         internal static bool MatchesBoundFault(Attempt active, long? mission, SimulationAgreementPacket packet, ulong sender)
