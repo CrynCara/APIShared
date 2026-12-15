@@ -20,7 +20,7 @@ namespace APIShared.Wildlife
                 return false;
             }
             if (meatResyncRegistered) { reason = string.Empty; return true; }
-            meatResyncRegistered = MultiplayerResyncData.TryRegister<ButcheredPrey[]>(APISharedPlugin.PluginGuid,
+            meatResyncRegistered = MultiplayerResync.TryRegister<ButcheredPrey[]>(APISharedPlugin.PluginGuid,
                 "wildlife-butchered-prey", 1, sizeof(int) + (HunterNativeSites.UnitCapacity - 1) * MeatResyncRowBytes,
                 CaptureButcheredForRepair, data => PrepareButcheredForRepair(data.Span, MatchesHunter),
                 CommitButcheredForRepair, out reason);

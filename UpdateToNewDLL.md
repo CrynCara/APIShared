@@ -34,6 +34,7 @@
 - [Line of sight](#line-of-sight)
 - [AI castle plan variants](#ai-castle-plan-variants)
 - [Building variant placement orders](#building-variant-placement-orders)
+- [Registered ration foods](#registered-ration-foods)
 
 ## Vanilla AutoTrade option
 
@@ -1300,11 +1301,12 @@ directly. Update all of these together; the bodies are pinned by SHA-256 (`UnitO
 - `0x11D1B0` tribe reservation (tribe manager, player) -> tribe ID, called by the selection queue side `0x1914B0`.
 - `0x191250` Chore 16 executor (unit manager, player, tribe): reads the selection bitfield unit manager +0x74
   (`0x4E2` bytes), admits state +0x6E4 == 2, +0x8F8 == 0, owner +0x6EE; members get tribe +0x930.
-- `0x196100` Chore 17 executor (unit manager, tribe, x, y, patrol, flags) -> tribe move `0x11B520`.
+- `0x196100` Chore 17 executor (unit manager, tribe, x, y, patrol, flags) -> tribe move `0x11B520`. The wrapper preserves the mover's EAX return.
 - `0x199C70` Chore 36 executor: `lea rcx, tribe manager 0x7CC6720; jmp 0x11E960`.
 - Data: unit manager `0x67E8400` (stride 0x490, type +0x6E6, global ID +0x6F0), tribe manager `0x7CC6720`
-  (stride 0x688), Chore network state `0x8574B90`, ladder target list `0x60C89A4` (12-byte entries
-  {ground, wall, -}, written by `0xDC900`), Chore handler table `0x2C7A30` (tests only).
+  (stride 0x688), Chore network state `0x8574B90`, Chore handler table `0x2C7A30` (tests only).
+- Ladder assignment observation reads the live grouped ladderman after the original: AI state `0x67`, wall tile +0xA00,
+  and approach coordinates +0x934/+0x936. The publisher does not use the shared ladder scratch list as completion evidence.
 
 Commands of the click handler `0x8C5F0`: 4 attack unit, 9 attack building, 23 attack wall, 24 ladders.
 `UnitOrderTests` decodes the Chore handlers and the ladder click site `0x8FB9A`.
@@ -2726,6 +2728,113 @@ and 37.83 ns with one pass-through transform. Both managed scenarios allocated
 zero bytes per call. These are fixture timings for the compiled dispatcher.
 They exclude live native work, the bridge and caller-byte reads.
 
+## Additional ground portal connections
+
+The optional ground graph shares the `0xE2610` broker and owns the separate
+native ground precheck through `GroundPortalNative`. Both entries bind the
+reference hash above. Unsupported images and unknown layout leave the ground
+graph inactive. There is no signature fallback for the path manager and its
+scratch offsets.
+
+The Win64 `0xE2F60` arguments are the manager in RCX, player in EDX, source
+PCL in R8D and target PCL in R9D. Its EAX result is the next PCL, zero on
+failure. The `Indirect` patch displaces 12 bytes
+`40 55 57 41 57 48 81 EC 80 09 00 00` and resumes at `0xE2F6C`, with the
+security-cookie load and XOR verified by the next ten bytes
+`48 8B 05 35 54 25 00 48 33 C4`. Its native caller is `0xF4930`, at
+`0xF49C8`, with only the zero/nonzero result consumed there. `0xE2F94`
+increments manager `+0xC8` only for unequal components. The helper does
+not set `0xE2610`'s phase words. The adapter runs the original exactly once
+and only augments a rejected query on the canonical manager. The ordinary
+argument-preserving `NativeDemandBridge` jumps directly to the trampoline
+while dormant. The Windows fixture verifies both bridge paths with the actual
+RedBird backend, original prefix and Win64 arguments.
+
+For `0xE2610`, confirm the manager at RVA `0x60AD660`. First-phase success
+sets its phase word `+0xC0` to zero and leaves `+0x98` unchanged. The later
+phase writes `+0xC0` at `0xE297E/0xE2996`, and the fallback state at global
+`0x60AD6F8` (manager `+0x98`) at `0xE298A/0xE29A5/0xE2C29`. Normal
+query accounting remains in the original at `0xE2660` (manager `+0xC4`).
+Modes 0 and 1 can be augmented with a pure ground path only when the original
+rejects and existing transforms leave that result unmodified. At an accepted
+ground augmentation, the broker sets `+0xC0=0` and restores the incoming
+`+0x98` before final observers. `0xDF720` then returns the existing ordinary
+continuation sentinel 200, with no synthetic portal ID or waypoint. Revalidate
+`0xDF720`, its callers `0x11B520`, `0x18E1E0`, `0x196280`, and the
+`0xF4630` early return for phase zero. Mode 2 and mixed ladder routes retain
+the native continuation protocol.
+
+First valid nonempty publication acquires the native owners under the live
+engine monitor. The preflight checks both entry windows. Any published bridge
+stays rooted even if acquiring the other entry fails. The paired ground
+demand stays off in that case. RedBird suspends other threads outside the
+startup patch window. Reuse an installed `0xE2610` owner, preserving its
+independent broker demand. The separate `0xE2F60` owner turns off native-to-
+managed dispatch when the last graph is withdrawn. On a new hash, re-audit
+the complete bodies, native caller uses, entry and continuation spans, the
+manager pointer and scratch write sites, and the engine-monitor contract
+before allowing publication.
+
+
+## Optional dry ground-and-ladder routes
+
+The mixed route stage uses the same canonical hash and `0xE2610` broker.
+A provider must explicitly authorize ladders when publishing the ground graph.
+Only an original zero in mode 1, with no legacy replacement or ordinary
+ground answer, can arm this stage. No game state is changed simply by asking
+the read-only mixed reachability API.
+
+The demand byte has three states. Zero tail-jumps to the original. State 1
+retains the ordinary return-address attribution. State 2 additionally packs
+the actual actor into the high half of R9, leaving the target PCL in R9D and
+the fifth argument in its original stack slot. The actor is ESI for the
+single-unit request and R15D for the group and cursor-probe requests. The
+managed callback accepts only these paired CALL windows, including their
+result uses:
+
+| Actor context | E2610 call / return | DF720 call / return |
+| --- | --- | --- |
+| Single unit | 196523 / 196528 | 196548 / 19654D |
+| Group representative | 11B755 / 11B75A | 11B7C7 / 11B7CC |
+| Dry probe | 18E3B9 / 18E3BE | 18E3D6 / 18E3DB |
+
+The completed-moat probe pair `18E366 / 18E36B` and `18E383 / 18E388`
+is excluded. The single-unit and group pairs share a wet-source branch.
+For those calls, match the actor's actual dry start PCL and reject the
+completed-moat flag (`0x40000000`, packed tile properties RVA `0x48F71B0`).
+Single-unit movement may start at Next2, while a probe and group use Current.
+For the group, the native access player comes from the tribe, and the
+representative is used for ladder class and approach.
+
+The `0xDF720` Indirect detour displaces `40 57 41 54 41 55`. The next
+six bytes cover the continuation push and stack allocation through `0xDF72C` (`41 56 48 83 EC 58`, six bytes). Its Win64 arguments
+are RCX manager, EDX actor, R8D source, R9D next PCL. The optional active
+bridge preserves them and attributes the return address without changing
+the native frame. No pending selection means original exactly once.
+Selected mixed continuation uses a single-use native marker bound to the
+paired return, manager, mission and component generation, actor and global
+identity, and source/next PCL. Revalidate the actual active and enabled
+ladder, owner access, unit class, serial, installed subject identity, slot
+capacity, directional endpoints and live endpoint PCL before publishing.
+Never use a synthetic portal ID.
+
+A mixed acceptance sets manager `+0xC0=1` and fallback `+0x98=1`. Its
+selected continuation writes approach coordinates to manager `+0x18/+0x1C`
+and a ushort direction (0 at A, 1 at B) at native unit slot `+0x8F4`,
+public GameUnit offset `+0x298`. The positive result is the actual slot.
+`0x196280` stores the next PCL at raw unit `+0x900` and the selected slot
+at `+0x8EC`. `0xF4630` registers capacity and serial for movement.
+`0x1988F0` and `0x19AB10` consume them and replan to the actual original
+destination after climbing. No occupancy is reserved from a probe, which
+reports the selected real slot through the caller-thread capture and the
+existing saved scratch frame. Outer cursor and command admission can use
+the read-only mixed query before running the native proof.
+
+On a new hash, re-audit the complete call windows and actor registers,
+the native mode and start rules, no incoming control flow in the displaced
+spans, the path and unit layouts, `0x181E00` and the actual ladder lifecycle
+before enabling this optional stage.
+
 ## Tile refresh observation
 
 `TileRefreshNative` binds the reference image
@@ -3344,3 +3453,130 @@ accepted and original native branches against the real RedBird backend.
 Publish the pair transactionally. A changed image or a conflicting patch leaves
 the feature unavailable. There is no pattern fallback because the type catalog,
 group layout and caller scope are all hash-bound.
+
+## Native region-search FIFO capacity repair
+
+Owner `RegionSearchCapacityNative`, installed at LibraryLoaded before simulation.
+Reference image SHA-256 `FBCB93195FC7EFCA9BDAC5204852EFDD76F9818F59A6711750D77C9CEF2831E2`.
+Main admission boundary `E2741`, ground admission boundary `E3066`, 14 complete
+bytes each, checked against the load image and by NativeHookPublication live.
+Return through the original restore/cookie paths `E2B74` and `E3276`.
+The frame definitions and exits require the reference hash. No pattern fallback
+is justified for these internal stack contracts.
+
+The main entry has R12=manager, R8D=source, R13D=destination and EBX=admitted
+count. Admitted IDs/visited pairs start at RBP+230. Ground has R15=manager,
+R8D=source, EDI=destination, EBX=count and pairs at original RSP+320.
+The main prologue saved all nonvolatile registers used by the repair.
+Ground R13/R14 are retained explicitly and restored before its original exit.
+
+Native admission and capturer filters run before both sites. Counts <=50
+(main) and <=100 (ground) replay the displaced instructions unchanged. These
+limits bound their native 200-int FIFO by four/two writes per admitted record.
+Larger searches use a per-call 400-int stack FIFO. Every phase visits each
+admitted record once and appends at most two values. Main phase two resets
+the FIFO and visited flags. Original order, duplicates, ladder precedence,
+counter increments, +C0 search state and canonical +98 fallback writes remain.
+There are no calls, heap allocations, shared scratch or new locks in the stub.
+Queries retain their existing synchronization and live table reads.
+
+The installed backend test executes copies of both complete native functions
+with production stubs. It checks ordinary native results against an independent
+FIFO model, then tests all supported slot counts through 199, including
+duplicate endpoints and both result-state fields. The copied security-check
+callee is a test stub. Runtime never executes copied functions.
+
+As of 0.88.4 the central local startup preference can skip this installer's entire
+publication before either native site is claimed. Its immutable decision is taken
+in Awake; later UI edits only save the next startup value. This does not change
+the emitter, native boundaries or existing backend regression.
+
+### Multiplayer repair decision (qualification only)
+
+For FBCB9319, the host comparator at 0x27C50 exits at 0x27D54 after exhausting
+rows. Its natural mismatch jumps directly to 0x27D5F. The five-byte branch must
+preserve that second entry, RBX (manager), zero EDI and the original Win64
+shadow space. Replay the RBX restore before 0x27D59 on rejection. Validate
+one-based checksum/tick rows, zero-based removal exclusions, pending latch,
+host ownership and the allocator before entering the original request tail.
+Re-audit the following 200-tick report and executed 54/55/67 on updates.
+On a new game build repeat two-peer tests of empty sector flags, natural
+priority and convergence with UiAcceptance MP-mod-drift and MP-mixed-repair.
+Also exercise roster mismatches and the full-queue refusal. The fixtures
+use altered expected masks and a simulated occupied-slot reader to avoid
+changing live membership or overwriting game commands. See [trigger](src/Multiplayer/MultiplayerResyncTrigger.cs).
+
+## Shared ladder, gate and rally placement entries
+
+`NativeLadderLifecycle`, `NativeGateTopology` and `RallyPointPlacement` use the
+audited `FBCB93195FC7EFCA9BDAC5204852EFDD76F9818F59A6711750D77C9CEF2831E2` image.
+Verify live patch spans, continuation instructions and call sites before
+admitting another image. Publication occurs only during native startup.
+
+- `0x1950B0` stock ladder placement receives the unit ID. `0x19AB10` stock climb
+  update receives the manager and unit ID. Check the entry ABI, connection
+  geometry at `0xD7D50`, direction table at `0x2D2E50` and the installed portal
+  record and live actor identity checks in `LadderGeometry`.
+- `0xC4BF0` applies temporary restore (0), close (1) or open (2) to gate
+  directions. `0xF4540` refreshes portal regions. Audit both callers and confirm
+  how temporary directions and portal fields are restored.
+- Rally placement uses the preview span at `0x912AF` and acceptance branches
+  at `0x912E2`, `0x913D1`, `0x926FC`, `0x927EF`, `0x928E2` and `0x929D5`.
+  Audit all six branches to `0x91FEB` and the preview result selection. The
+  stub group bypasses the reachability failure and replays the remaining
+  instructions. Check with active and inactive requests and verify the other
+  placement restrictions and recruit movement.
+
+The detailed gameplay checks are in Pathfinding's `UpdateToNewDLL.md` in the
+modpack workspace.
+
+## Registered ration foods
+
+Reference native SHA-256: `FBCB93195FC7EFCA9BDAC5204852EFDD76F9818F59A6711750D77C9CEF2831E2`.
+`FoodRationsNativeDefinition` owns the site group `Economy.FoodRations`. Unknown hashes and
+changed spans fail closed: no span is written and registrations are refused.
+
+The scheduled step `0xCDE60` handles food in this order: `0xCC7D0` clears each player's
+stocks `+0x208C..+0x209C`; `0xCE1AD` (`LEA RCX,[0x64CCBB0]; CALL 0xC60F0`, followed by
+`LEA RCX,[0x405EDB0]; CALL 0x7D280`) sums the Granaries into them; `0xCEBF0` calls `0xCB9D0` (food types in store, `+0x20A0`),
+accumulates demand in `+0x20B4` and runs the eat block `0xCEE38..0xCEECC` once per
+15000 accumulated units; `0xCDB20` ends with `0xCB9D0` again.
+
+| Span | Mode | SHA-256 of the original bytes |
+|---|---|---|
+| `0xCE1AD`/19 | Exclusive | `DD7061F1756000F7307E8CB32B7C88C8EEE34AF0F4BE830BD0681AB9EBF71842` |
+| `0xCE1C0`/5 | Observe | `EF721C2D3E27C0FEE08EFA8378B1E02BEDEB0F05A4681030A6FC8DB027B59DB8` |
+| `0xCB9D0`/763 | Exclusive | `80E3E0D60A33024785C58422D65A0E3802CDD4D3A6F4FBAFA1FDCD1AFD80A96F` |
+| `0xCEE38`/148 | Exclusive | `B132D92ABC37985B656AF2DF2A6A19236612E187DCE287A9E815AE3C79FF8FF4` |
+| `0xCEE32`/6 | Observe | `41EE10E94E5F1EE7BD865797F66A18BF3CB10252470F78DC8FEF2B87CBA48273` |
+| `0xCEECC`/22 | Observe | `E10B8B594CD021922EAE6EBFB904E52E131420AA14BD66F7641A490EFF9CC246` |
+| `0xC60F0`, `0xB7D80` | CallOnly | called through the live entry |
+
+The three exclusive spans carry inline stubs. The totals hook displaces all 19 bytes and
+its stub returns to `0xCE1C0` with `RCX = 0x405EDB0`. The types hook displaces the first
+16 bytes of the function (`XOR EDX,EDX; CMP [RCX+0x134490],EDX; JLE; CMP [RCX+0x1345D0],EDX`)
+and the eat hook the first 18 bytes of the block (three 6-byte `MOV`s); their stubs never
+return into the rest of those spans, which is hashed so that a foreign patch there is noticed.
+
+Layout the stubs rely on: game state `0x366C210`; player record
+`G + 0x12EBC0 + player * 0x583C`; active player when `+0x94` and `+0x1D4` are above zero;
+stocks bread, cheese, meat, apples at `+0x208C` (+4 each, allowed foods only), total
+`+0x209C`, types `+0x20A0`, variety `+0x20A8`, rotation cursor `+0x20AC`, accumulator
+`+0x20B4`. Inside `0xCEBF0` at `0xCEE38`:
+`RBX = record + 0x1D4`, `EDI = player`, `RSP` 16-aligned, fifth argument slot `[RSP+0x20]`,
+free registers RAX, RCX, RDX and R8-R11. At `0xCE1AD` inside `0xCDE60` the stack is
+16-aligned with free shadow space (the original code calls there). The native removal is `0xB7D80(manager, player, 10 + cursor, 1, 0)`. `0xCED1F`
+multiplies the total by at most 15000 in 32 bits, hence the cap of 100000 on a total
+raised by registered foods.
+
+The eat stub keeps the native cursor `+0x20AC` in its original range 0-3 (it writes 3 while
+the last unit came from a registered food) and keeps the registered position in its own
+data block, so the native field stays valid for the original code. The service's state is
+applied at the raw native restore boundary (`NativeWorldRestoreEvents`, the existing
+`0x87D0` owner) before the first fold; it adds no native site for that.
+
+After an update: disassemble the three spans and their two neighbours again, confirm the
+register and frame contract of `0xCEE38` and every reader of `+0x20A0` and `+0x209C`,
+recompute the six hashes, then run `tests/FoodRations.NativeTests` with the new image and
+the gameplay checks in [the guide](docs/FOOD_RATIONS.md#tests). There is no pattern
+fallback.

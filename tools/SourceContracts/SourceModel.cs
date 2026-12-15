@@ -565,7 +565,7 @@ internal sealed class SourceModel
         var parts = Parts("MultiplayerResyncDataNativeRuntime").ToArray();
         if (parts.Length == 0) return allowed;
         var writers = parts.SelectMany(Calls).Where(call => IsCall(call, "CodePatch", "Write")).ToArray();
-        Require(writers.Length == 1, "Resync data requires exactly one host CALL writer.");
+        Require(writers.Length == 2, "Resync requires one host CALL and one qualification-only decision branch.");
         var writer = writers[0];
         var initializer = writer.Ancestors().OfType<MethodDeclarationSyntax>().FirstOrDefault();
         static IEnumerable<ExpressionSyntax> OrTerms(ExpressionSyntax condition) =>
@@ -581,14 +581,20 @@ internal sealed class SourceModel
             arguments.Arguments.Count == 5 && arguments.Arguments[4] == argument &&
             arguments.Parent is InvocationExpressionSyntax publish && IsCall(publish, "NativeHookPublication", "Enable") &&
             !publish.Ancestors().Any(node => node is AnonymousFunctionExpressionSyntax or LocalFunctionStatementSyntax) &&
-            callback.Block is BlockSyntax block && block.Statements.Count == 3 &&
+            callback.Block is BlockSyntax block && block.Statements.Count == 4 &&
             Text(block.Statements[0]) == "NativeIndirectEntry.VerifyBytes(module+HostCallRva,HostCall);" &&
             block.Statements[1] is ExpressionStatementSyntax writeStatement && writeStatement.Expression == writer &&
-            Text(block.Statements[2]) == "ValidatePublished();" &&
+            block.Statements[2] is IfStatementSyntax gate && Text(gate.Condition) == "TriggerEnabled" &&
+            gate.Else == null && gate.Statement is BlockSyntax decision && decision.Statements.Count == 2 &&
+            Text(decision.Statements[0]) == "NativeIndirectEntry.VerifyBytes(module+DecisionRva,DecisionEntry);" &&
+            decision.Statements[1] is ExpressionStatementSyntax branch && branch.Expression == writers[1] &&
+            Text(branch) == "CodePatch.Write(Address(module+DecisionRva),decisionPatch);" &&
+            Text(block.Statements[3]) == "ValidatePublished();" &&
             writer.ArgumentList.Arguments.Count == 2 &&
             Text(writer.ArgumentList.Arguments[0].Expression) == "Address(module+HostCallRva)" &&
             Text(writer.ArgumentList.Arguments[1].Expression) == "patchedCall",
-            "Resync data CALL must be verified and written within retained startup publication to the same address.");
+            "Both resync writes must verify their own spans in retained startup publication. The decision branch requires its qualification gate.");
+        allowed.Add(writers[1]);
         allowed.Add(writer);
         return allowed;
     }

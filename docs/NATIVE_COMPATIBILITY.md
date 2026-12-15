@@ -192,3 +192,26 @@ The process-local invocation identity is diagnostic only, never network state.
 `AiMarketEventsTests` executes all four real displaced entries on private native
 fixtures, both sale branches, nested tokens, callback failure, disable-in-flight
 and original exceptions. It does not prove the complete game's economy behavior.
+
+## Local startup protection switches
+
+APIShared Mod Options has a **Native crash protection** section below the existing
+Workshop controls. Keep these fixes enabled; disable one only when investigating
+faulty mod code and ruling out that correction as the cause. The preferences are
+local BepInEx startup settings, not mission presets, synchronized host options or
+savegame settings. Changes are blocked while a mission is active and only affect
+the next process. The page shows when a restart is pending.
+
+Since 0.88.4, `[NativeFixes] EnableRegionSearchCapacityProtection` in
+`BepInEx/config/APIShared_Serp.cfg` defaults to `true`. A startup snapshot is taken
+before native-library initialization. `false` skips the installer for both native
+region-search FIFO capacity hooks entirely. No span is claimed or patched by that
+fix in this process, and no consumer can re-enable it. Editing the checkbox never
+unpatches or reinstalls a published hook. APIShared 0.88.3's default protected
+behavior is retained when the new preference is absent or enabled.
+
+This protection is independent of Pathfinding, slotless ladders, and
+BugfixesAndQoL's own activation settings. BugfixesAndQoL documents it as a general
+Vanilla crash fix; the only control is the central APIShared startup preference.
+The algorithm, native admission and small-search passthrough remain unchanged by
+the addition of this switch. See the [native update contract](../UpdateToNewDLL.md#native-region-search-fifo-capacity-repair).

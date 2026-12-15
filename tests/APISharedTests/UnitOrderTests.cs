@@ -111,7 +111,7 @@ namespace APISharedTests
             Assert.AreEqual(Mnemonic.Jne, code[1].Mnemonic);
             Assert.AreEqual(Mnemonic.Lea, code[3].Mnemonic);
             Assert.AreEqual(Register.R8D, code[3].Op0Register);
-            Assert.AreEqual(UnitOrderNative.CommandAttachLadder, 5 + (int)code[3].MemoryDisplacement64);
+            Assert.AreEqual((int)SHCDESE.Interop.Enums.TribeAICommand.AttachLadderToWall, 5 + (int)code[3].MemoryDisplacement64);
             Assert.AreEqual(Base + 0x199B70UL, code[6].NearBranchTarget, "Chore 36 queue function");
             // The queue function only stores the fields and queues Chore 36 (0x24).
             Assert.IsTrue(CallsOrJumps(0x199B70, 0x30, 0x23990));
@@ -139,6 +139,24 @@ namespace APISharedTests
                 Assert.AreEqual(1, UnitOrders.CountMembers(units, accepted, 77));
             }
             finally { Marshal.FreeHGlobal(memory); }
+        }
+
+        [TestMethod]
+        public void GroupReceiptDistinguishesVetoNativeAndModResults()
+        {
+            var order = new UnitOrders.Dispatch(7, true, default) { PublisherClaimed = true, PublisherResult = 0 };
+            Assert.AreEqual(UnitOrderDisposition.Rejected, UnitOrders.ResolveDisposition(order, 0, out var raw));
+            Assert.IsNull(raw);
+            order.ObserveNative(0, default);
+            order.PublisherResult = 1;
+            Assert.AreEqual(UnitOrderDisposition.Handled, UnitOrders.ResolveDisposition(order, 1, out raw));
+            Assert.AreEqual(0L, raw);
+            order.ObserveNative(1, default);
+            Assert.AreEqual(UnitOrderDisposition.NativeAccepted, UnitOrders.ResolveDisposition(order, 1, out raw));
+            Assert.AreEqual(1L, raw);
+            var unobserved = new UnitOrders.Dispatch(7, true, default) { EntryClaimed = true };
+            Assert.AreEqual(UnitOrderDisposition.Unconfirmed, UnitOrders.ResolveDisposition(unobserved, 0, out raw));
+            Assert.IsNull(raw);
         }
 
         private static void Unit(byte* units, int id, short state, short busy, short owner)

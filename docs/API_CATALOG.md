@@ -1,5 +1,9 @@
 # API catalog
 
+`APIShared.SystemMemory.TryGetAvailableBytes` samples system-wide available RAM on
+Windows and Linux, plus remaining commit when the OS exposes an applicable limit.
+See [memory headroom](THIRD_PARTY_GUIDE.md#system-memory-headroom).
+
 `UnitRelocationService` (0.79.0+) coordinates one native relocation owner, exact-lifetime simulation-tick requests and ordered type-filtered veto policies. Consumers retain game rules and network authority; availability is based on sticky live integrity, not diagnostic counts. See [shared unit relocation](UNIT_RELOCATION.md).
 
 `UnitMoveEvents`, `WorldMutationEvents` and the bootstrap early-plugin activation contracts below require APIShared **0.78.0** or newer. Earlier private observer builds are not the public0.77 API.
@@ -9,8 +13,27 @@
 ## Player unit orders
 
 `APIShared.Units.UnitOrders` gives a player's units click orders (move, place ladders on an enemy wall,
-attack a wall, unit or building) through the game's own Chore 15/16/17/36 executors, single player only,
+attack a wall, unit or building) in single player and local skirmish through the shared command publishers,
 under the engine monitor. See [group, lock and result contracts](UNIT_ORDERS.md).
+
+## Group command scopes
+
+`APIShared.Units.NativePlayerCommands` exposes the shared entries for staged
+movement, synchronized movement, target chores and waypoint writes.
+`APIShared.Pathfinding.NativeRouteBuilds` provides the common route-builder
+and reconstruction entries and checked unit-route output. See
+[Native commands and route output](PATHFINDING_RULES.md#native-commands-and-route-output).
+
+`APIShared.Units.TribeCommandEvents` coordinates group-move and targeted-order
+publisher lifetimes, with a final target preparation point after Extender Pre
+callbacks. See [group command scopes](THIRD_PARTY_GUIDE.md#group-command-scopes).
+
+## Shared obstacle and rally-point mechanics
+
+APIShared 0.90.0 exposes one native owner for stock ladder placement and climb
+ticks, gate search transitions, portal refreshes and the rally placement
+reachability exception. It also supplies reusable ladder and drawbridge
+topology helpers. See [mechanics and lifetime contracts](PATHFINDING_RULES.md#shared-obstacle-and-rally-point-mechanics).
 
 ## Effective native unit moves
 
@@ -87,6 +110,18 @@ arrival and a qualified critical save owner are required. See
 [contracts, retries and save compatibility](NATIVE_STORAGE.md#external-production-cargo), including the
 material passive-record save-policy change, and the
 [compiled example](../examples/ThirdPartyMod/ExternalCargoExample.cs).
+
+## Registered ration foods
+
+`APIShared.Economy.FoodRations.TryRegister(ownerGuid, foodId, source, out food, out reason)`
+registers a food that is eaten like the four native foods: it counts in the food total and
+the food types, takes its turn in the native rotation and is withdrawn from the owner's
+storage in the next simulation tick. `TryRegisterStoredGood` binds a NativeStorage Granary
+good. APIShared owns the three native ration sites once and writes them on the first
+registration; up to eight foods share them. The service saves, restores before the first
+simulation step and repairs in multiplayer what it owns: pending withdrawals, "do not eat"
+flags, eaten variety and the rotation position, keyed by food identity. Storage, art, UI,
+trade and admission stay with the owner. See [usage, limits and implementation](FOOD_RATIONS.md).
 
 ## Custom goods inventory
 
@@ -410,6 +445,7 @@ Rounded fear coefficients and fixed contributions per signed level use [`Economy
 | `APIShared.Economy.AutoTrade` | Confirmed Vanilla AutoTrade permission for the current mission | [Consumer contract](THIRD_PARTY_GUIDE.md#respecting-the-vanilla-autotrade-option); read-only, audited image only |
 | `APIShared.Economy.AiMarketSellPolicies` | Final AI reserve and pre-booking quantity policies, OR-combined native safety | [Contract and example](AI_MARKET_SELL.md); initially disabled; native caller thread; process lifetime |
 | `APIShared.Economy.AiMarketEvents` | Paired native AI purchase-decision, recruitment, buy and sell observations (0.62.0) | Initially disabled registrations; nested caller-private numeric tokens; original exactly once; [guide](THIRD_PARTY_GUIDE.md#observing-ai-trade-and-recruitment) |
+| `APIShared.Multiplayer.MultiplayerResync` | Atomic record, lifecycle and rebuild registration with typed `ResyncState` containers (0.89.0) | [Registration and drift checks](THIRD_PARTY_GUIDE.md#registering-a-complete-repair-participant) |
 | `APIShared.Multiplayer.MultiplayerResyncEvents` | Critical callbacks at the common executed Vanilla repair boundaries (0.62.0) | Engine-serialized native caller; process lifetime; participant failure is terminal; [guide](THIRD_PARTY_GUIDE.md#multiplayer-repair-boundaries) |
 | `APIShared.Savegames.NativeWorldRestoreEvents` | Ordered critical callbacks after raw native world restoration, before derived folds (0.62.0) | Engine monitor held; false or exception rejects restoration; [save guide](SAVE_DATA.md) |
 | `APIShared.Units.UnitSettledEvents` | Created, recruited, assigned and disbanded units once their native creation or type change has finished; value notifications | Startup registration; SE simulation-tick thread; trigger order, then order/owner/ID; first registration subscribes to SE; no replay; process lifetime |
@@ -479,7 +515,8 @@ host-authoritative restoration before Vanilla releases a repair. Registration
 options support periodic state comparisons and a deterministic rebuild selected
 by the host. Matching
 local records are reused and changed records are transferred in bounded
-windows. See [the provider contract](THIRD_PARTY_GUIDE.md#host-authoritative-mod-data-during-repair).
+windows. Snapshots above the 128 MiB memory budget use temporary storage
+within the same Vanilla repair. See [the provider contract](THIRD_PARTY_GUIDE.md#host-authoritative-mod-data-during-repair).
 
 `TryRegisterEarlyCapture` (0.67.0) opts a frozen record into early host
 capture. See [when to use early capture](THIRD_PARTY_GUIDE.md#early-capture-for-frozen-records).
@@ -497,6 +534,7 @@ Member-level documentation is also shipped as `APIShared.xml` beside the DLL.
 | Feature | Public contracts / entry | Behavior / hook owner | Example |
 |---|---|---|---|
 | Client and readiness | [ModApiClient](../src/Core/ModApiClient.cs), [core contracts](../src/Core/Contracts.cs) | [ApiSharedRuntime](../src/Core/ApiSharedRuntime.cs) | [Plugin](../examples/ThirdPartyMod/ExamplePlugin.cs) |
+| Registered ration foods | [Registration, source and handle](../src/Economy/FoodRations/FoodRationsContracts.cs) | [Tick and popularity](../src/Economy/FoodRations/FoodRationsRuntime.cs), [site owner](../src/Economy/FoodRations/FoodRationsNativeRuntime.cs), [stubs](../src/Economy/FoodRations/FoodRationsNativeAssembly.cs) | [Usage](FOOD_RATIONS.md#usage) |
 | External production cargo | [Cargo snapshots and methods](../src/Economy/Storage/NativeStorageCargo.Contracts.cs) | [Closed cargo engine](../src/Economy/Storage/NativeStorageCargoEngine.cs), [world state](../src/Economy/Storage/NativeStorageState.Cargo.cs), [prepared load](../src/Economy/Storage/NativeStoragePreparedLoad.cs) | [Cargo and custody](../examples/ThirdPartyMod/ExternalCargoExample.cs) |
 | Stockpile sectors | [Stockpile goods, sectors and looks](../src/Economy/Storage/NativeStorageStockpile.Contracts.cs) | [Runtime](../src/Economy/Storage/NativeStorageRuntime.Stockpile.cs), [claim state](../src/Economy/Storage/NativeStorageState.Stockpile.cs), [BD490 cohort](../src/Economy/Storage/NativeStockpileNativeRuntime.cs) | [Stockpile sectors](NATIVE_STORAGE.md#stockpile-sectors) |
 | Saved-good retirement | [Owner handle and immutable plan](../src/Economy/Storage/NativeStorageRetirement.Contracts.cs) | [Retirement owner](../src/Economy/Storage/NativeStorageRuntime.Retirement.cs), [state transform](../src/Economy/Storage/NativeStorageState.Retirement.cs) | [Alternative storage startup](../examples/ThirdPartyMod/NativeStorageExample.cs) |
@@ -537,6 +575,7 @@ Member-level documentation is also shipped as `APIShared.xml` beside the DLL.
 | Path-component refresh | [PathComponentRefresh](../src/Pathfinding/Reachability/PathComponentRefresh.cs) | Synchronous native refresh in an active world under the engine monitor (0.61.0) | [Guide](THIRD_PARTY_GUIDE.md#refreshing-path-components) |
 | Tile-refresh notification | [TileRefreshBroker](../src/Pathfinding/Reachability/TileRefreshBroker.cs) | Ordered Post observations of Vanilla's tile-refresh helper through one process-owned hook | [Guide](PATHFINDING_RULES.md#observing-the-native-tile-refresh) |
 | Terrain cell edits | [TerrainCellEditBroker](../src/World/TerrainCellEditBroker.cs) | Ordered before/after-observed-write observations of the cells the native tile-type and clear brushes write, through two process-owned stubs | [Guide](WORLD_MUTATIONS.md#observing-terrain-cell-edits) |
+| Optional ground portals | [GroundPortals](../src/Pathfinding/Reachability/GroundPortals.cs) | Mission-scoped directed ground transitions with opt-in native integration ([guide](PATHFINDING_RULES.md#optional-ground-portals)) |
 | Native path-component results | [PclReachabilityBroker](../src/Pathfinding/Reachability/PclReachabilityBroker.cs) | Original result followed by ordered transforms and final observers, with audited boolean dispatcher and opt-in dispatcher-callee scopes | [Guide](PATHFINDING_RULES.md#transforming-the-native-path-component-result) |
 | Line of sight | [Contracts](../src/Sight/LineOfSightContracts.cs), [LineOfSight](../src/Sight/LineOfSight.cs), [sight-blocking buildings](../src/Sight/SightBlockingBuildings.cs) | [Native calls](../src/Sight/LineOfSightNative.cs), [height dispatch owner](../src/Sight/SightBlockingBuildingsNative.cs) | [Guide](LINE_OF_SIGHT.md) |
 | Building panel sections | [Contracts](../src/Presentation/BuildingPanel/BuildingPanelContracts.cs), [registration](../src/Presentation/BuildingPanel/BuildingPanelSections.cs), [recruitment areas](../src/Presentation/BuildingPanel/BuildingPanelRecruitmentAreaContracts.cs) | [Registry and detection](../src/Presentation/BuildingPanel/BuildingPanelSectionRegistry.cs), [replacement rules](../src/Presentation/BuildingPanel/BuildingPanelRecruitmentAreas.cs) | [Guide](BUILDING_PANELS.md) |
@@ -1499,3 +1538,13 @@ reports. Exact type/method filters do not expand to unrelated types or dependenc
 assemblies. See its guide for fresh-output, no-resolution and resource contracts;
 [metadata evidence limits](NATIVE_COMPATIBILITY.md#inspecting-managed-dependencies)
 remain separate from runtime/backend qualification.
+
+
+## Native crash protection settings
+
+APIShared 0.88.4 provides a default-enabled local startup switch for the native
+region-search FIFO overflow correction in its own Mod Options tab. It works
+without Pathfinding and can be disabled for troubleshooting; changes require a
+restart and consumers cannot override the choice. See [startup protection
+switches](NATIVE_COMPATIBILITY.md#local-startup-protection-switches) for persistence,
+mission editability, compatibility and installation semantics.

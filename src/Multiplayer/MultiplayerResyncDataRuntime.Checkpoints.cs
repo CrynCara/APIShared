@@ -14,34 +14,43 @@ namespace APIShared.Multiplayer
         private static readonly object CheckpointGate = new object();
         private static readonly CheckpointHistory History = new CheckpointHistory();
         private static World checkpointWorld;
+        private static int pendingTick;
+        private static long pendingRevision;
+        private static int verifying;
+        private static long? rosterTick;
+        private static bool waitingForConvergence;
+        private static bool reportedRecurring;
         private static Record[] checkpointProviders = Array.Empty<Record>();
         private static long completedCheckpointRepair;
         private static int checkpointSendFailure;
-        private static int checkpointCaptureFailures;
+        private static readonly int[] checkpointCaptureFailures = new int[MaxRecords];
 
         private static void ResetCheckpoints()
         {
             lock (CheckpointGate)
             {
+                pendingTick = 0;
+                reportedRecurring = waitingForConvergence = false;
                 checkpointWorld = null;
                 completedCheckpointRepair = 0;
                 History.Clear();
             }
             Volatile.Write(ref checkpointSendFailure, 0);
-            Volatile.Write(ref checkpointCaptureFailures, 0);
+            Array.Clear(checkpointCaptureFailures, 0, checkpointCaptureFailures.Length);
         }
 
         private static void CompleteCheckpointGeneration(long repair)
         {
             lock (CheckpointGate)
             {
+                pendingTick = 0;
                 completedCheckpointRepair = repair;
                 History.Clear();
             }
         }
 
-        // Runs after the regular APIShared tick subscribers. Checkpoints are diagnostic
-        // and cannot enter or release a repair or publish any provider's state.
+        // Runs after the regular APIShared tick subscribers. A comparison can request
+        // admission at a later native boundary but never executes or completes repair here.
         internal static void CaptureCheckpoint(long sessionId, int tick)
         {
             if (tick % CheckpointInterval != 0 || !MultiplayerResyncDataNativeRuntime.HoldsEngineMonitor ||
@@ -74,10 +83,12 @@ namespace APIShared.Multiplayer
                 generation = completedCheckpointRepair + 1;
                 if (world.Local == world.Host)
                 {
+                    pendingTick = 0;
                     var state = History.Capture(tick, digests, out var expired);
                     if (expired.HasValue && expired.Value.Value.Peers.Count < world.Peers.Count - 1)
                         NativeApiLog.Warning(log, $"RESYNC_CHECKPOINT_INCOMPLETE tick={expired.Value.Key} " +
                             $"reports={expired.Value.Value.Peers.Count} expected={world.Peers.Count - 1}");
+                    Evaluate(world, tick, records);
                     foreach (var peer in state.Peers) CompareCheckpoint(tick, peer.Key, digests, peer.Value, records);
                     return;
                 }
@@ -96,18 +107,13 @@ namespace APIShared.Multiplayer
 
         private static void ClearCheckpointCaptureFailure(int index)
         {
-            int seen = Volatile.Read(ref checkpointCaptureFailures);
-            int bit = 1 << index;
-            if ((seen & bit) != 0) Interlocked.CompareExchange(ref checkpointCaptureFailures, seen & ~bit, seen);
+            Volatile.Write(ref checkpointCaptureFailures[index], 0);
         }
 
         private static void ReportCheckpointCaptureFailure(int tick, int index, Record record, Exception error)
         {
-            int seen = Volatile.Read(ref checkpointCaptureFailures);
-            int bit = 1 << index;
-            if ((seen & bit) != 0) return;
-            if (Interlocked.CompareExchange(ref checkpointCaptureFailures, seen | bit, seen) != seen) return;
-            NativeApiLog.Warning(log, $"RESYNC_CHECKPOINT_CAPTURE_FAILED tick={tick} record={record.Owner}/{record.Id} reason={error.Message}");
+            if (Interlocked.Exchange(ref checkpointCaptureFailures[index], 1) != 0) return;
+            NativeApiLog.Warning(log, $"RESYNC_CHECKPOINT_CAPTURE_FAILED tick={tick} record={record.Owner}/{record.Id} reason={MultiplayerResync.Describe(error)}");
         }
 
         private static void QueueCheckpoint(World world, MultiplayerResyncDataPacket packet)
@@ -139,6 +145,7 @@ namespace APIShared.Multiplayer
             {
                 if (!SelectCheckpointWorld(world) || packet.Repair != completedCheckpointRepair + 1) return;
                 byte[] host = History.Observe(packet.Index, sender, packet.Body);
+                Evaluate(world, packet.Index, records);
                 if (host != null) CompareCheckpoint(packet.Index, sender, host, packet.Body, records);
             }
         }
@@ -155,6 +162,8 @@ namespace APIShared.Multiplayer
             if (!SimulationAgreement.IsAdmittedResyncWorldCurrent(world)) return false;
             if (!ReferenceEquals(checkpointWorld, world))
             {
+                pendingTick = 0;
+                reportedRecurring = waitingForConvergence = false;
                 checkpointWorld = world;
                 History.Clear();
             }
@@ -170,6 +179,80 @@ namespace APIShared.Multiplayer
                 var record = records[i];
                 NativeApiLog.Warning(log, $"RESYNC_CHECKPOINT_MISMATCH tick={tick} peer={peer} record={record.Owner}/{record.Id}");
             }
+        }
+
+        private static void Evaluate(World world, int sample, Record[] records)
+        {
+            var result = History.CompareLatest(world.Peers.Count - 1, records, out int tick);
+            if (sample != tick && sample != tick - CheckpointInterval) return;
+            if (result != CheckpointHistory.Result.Drift)
+            {
+                pendingTick = 0;
+                if (result == CheckpointHistory.Result.Clean) reportedRecurring = waitingForConvergence = false;
+                return;
+            }
+            if (waitingForConvergence)
+            {
+                if (!reportedRecurring)
+                {
+                    reportedRecurring = true;
+                    NativeApiLog.Warning(log, $"RESYNC_DRIFT_PERSISTS tick={tick} automatic retry suppressed");
+                }
+                return;
+            }
+            if (pendingTick == tick || MultiplayerResyncEvents.IsInProgress) return;
+            rosterTick = null;
+            pendingRevision = MultiplayerResync.Revision;
+            Volatile.Write(ref pendingTick, tick);
+            NativeApiLog.Warning(log, $"RESYNC_DRIFT_CONFIRMED tick={tick} trigger={MultiplayerResyncDataNativeRuntime.TriggerEnabled}");
+        }
+
+        // Called only at the host's normal equal-report exit. The request belongs
+        // to this exact world, repair revision and checkpoint. No managed enqueue.
+        internal static bool TryArm(long manager)
+        {
+            if (Volatile.Read(ref pendingTick) == 0 || !MultiplayerResyncDataNativeRuntime.HoldsEngineMonitor ||
+                MultiplayerResyncEvents.IsInProgress ||
+                Economy.WorkerProductionWorldSafety.IsFaulted) return false;
+            World world = SimulationAgreement.GetAdmittedResyncWorld();
+            if (world == null || world.Local != world.Host) return false;
+            bool unity = UnityMainThreadDispatch.IsMainThread;
+            if (unity && !SimulationAgreement.VerifyLiveResyncRoster(world)) return false;
+            long? now = SampleFaultTick(world.Session);
+            lock (CheckpointGate)
+            {
+                if (pendingTick <= 0 || pendingRevision != MultiplayerResync.Revision || waitingForConvergence ||
+                    !ReferenceEquals(world, checkpointWorld) || !now.HasValue || now.Value <= pendingTick ||
+                    now.Value >= (long)pendingTick + CheckpointInterval) return false;
+                if (!unity && (!rosterTick.HasValue || now.Value < rosterTick.Value || now.Value - rosterTick.Value > 1))
+                {
+                    if (Interlocked.Exchange(ref verifying, 1) == 0 &&
+                        !UnityMainThreadDispatch.TryEnqueue(VerifyPendingRoster)) Volatile.Write(ref verifying, 0);
+                    return false;
+                }
+                if (!MultiplayerResyncDataNativeRuntime.CanRequest(manager, world, pendingTick)) return false;
+                pendingTick = 0;
+                waitingForConvergence = true;
+                return true;
+            }
+        }
+
+        // Platform state is Unity-owned. On a worker engine run require a fresh
+        // main-thread witness and always check occupied native slots again at use.
+        private static void VerifyPendingRoster()
+        {
+            try
+            {
+                var world = SimulationAgreement.GetAdmittedResyncWorld();
+                if (world == null || !SimulationAgreement.VerifyLiveResyncRoster(world)) return;
+                RunUnderEngineMonitor(() => {
+                    lock (CheckpointGate)
+                        if (ReferenceEquals(world, checkpointWorld) && pendingTick > 0 &&
+                            pendingRevision == MultiplayerResync.Revision && SimulationAgreement.VerifyLiveResyncRoster(world))
+                            rosterTick = SampleFaultTick(world.Session);
+                });
+            }
+            finally { Volatile.Write(ref verifying, 0); }
         }
 
         internal sealed class CheckpointHistory
@@ -209,9 +292,42 @@ namespace APIShared.Multiplayer
                     state = new Checkpoint();
                     ahead.Add(tick, state);
                 }
-                if (state.Peers.ContainsKey(sender)) return null;
+                if (state.Peers.TryGetValue(sender, out var previous))
+                {
+                    if (!previous.AsSpan().SequenceEqual(digests)) state.Conflicted = true;
+                    return null;
+                }
                 state.Peers.Add(sender, digests);
                 return state.Host;
+            }
+
+            internal enum Result { Incomplete, Clean, Unconfirmed, Drift }
+
+            // Only the latest two adjacent host samples are actionable. Re-evaluating
+            // both also handles clients that deliver the older sample last.
+            internal Result CompareLatest(int peers, Record[] records, out int tick)
+            {
+                tick = latestHost;
+                if (!hasHost || peers < 1 || latestHost <= CheckpointInterval ||
+                    !captured.TryGetValue(latestHost, out var now) ||
+                    !captured.TryGetValue(latestHost - CheckpointInterval, out var before) ||
+                    now.Conflicted || before.Conflicted || now.Peers.Count != peers || before.Peers.Count != peers)
+                    return Result.Incomplete;
+                bool clean = true, confirmed = false;
+                foreach (var peer in now.Peers)
+                {
+                    if (!before.Peers.TryGetValue(peer.Key, out var prior)) return Result.Incomplete;
+                    for (int i = 0; i < records.Length; i++)
+                    {
+                        if (!records[i].Automatic) continue;
+                        int offset = i * DigestBytes;
+                        bool first = !before.Host.AsSpan(offset, DigestBytes).SequenceEqual(prior.AsSpan(offset, DigestBytes));
+                        bool second = !now.Host.AsSpan(offset, DigestBytes).SequenceEqual(peer.Value.AsSpan(offset, DigestBytes));
+                        clean &= !first && !second;
+                        confirmed |= first && second;
+                    }
+                }
+                return confirmed ? Result.Drift : clean ? Result.Clean : Result.Unconfirmed;
             }
 
             private static bool IsUpcoming(int current, int reported)
@@ -231,6 +347,7 @@ namespace APIShared.Multiplayer
 
         internal sealed class Checkpoint
         {
+            internal bool Conflicted;
             internal byte[] Host;
             internal readonly Dictionary<ulong, byte[]> Peers = new Dictionary<ulong, byte[]>();
         }

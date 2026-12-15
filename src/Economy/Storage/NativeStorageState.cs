@@ -142,6 +142,17 @@ namespace APIShared.Economy
             return position >= 0 ? rows[position].Quantity : 0;
         }
 
+        // A bounded view of this good's contiguous rows in the immutable allocation snapshot.
+        internal ReadOnlySpan<Row> RowsForGood(CustomGoodId good)
+        {
+            Row[] rows = published.Rows;
+            int first = Array.BinarySearch(rows, new Row(good, 0, 0, 0, default, 0), RowOrder.Instance);
+            first = first < 0 ? ~first : first;
+            int end = first;
+            while (end < rows.Length && rows[end].Good.Equals(good)) end++;
+            return rows.AsSpan(first, end - first);
+        }
+
         // Observation uses the existing exact row key. It never edits another building's
         // claims, the player ledger, owner sequences or the immutable publication tables.
         internal bool TryGetQuantity(CustomGoodId good, NativeStorageProbe building, out int quantity, out string reason)

@@ -31,7 +31,7 @@ namespace APIShared.WorldMutations
             }
             else throw new InvalidOperationException("World-mutation lifecycle is unavailable: " + diagnostic.Reason);
             if (Multiplayer.MultiplayerResyncEvents.IsAvailable &&
-                !Multiplayer.MultiplayerResyncEvents.TryRegister(APISharedPlugin.PluginGuid, "world-mutations-world",
+                !Multiplayer.MultiplayerResync.TryRegisterRebuild(APISharedPlugin.PluginGuid, "world-mutations-world",
                     () => { System.Threading.Volatile.Write(ref suspended, 1); Registry.Invalidate(); },
                     () => { Registry.Invalidate(); System.Threading.Volatile.Write(ref suspended, 0); }, out string reason))
                 throw new InvalidOperationException(reason);

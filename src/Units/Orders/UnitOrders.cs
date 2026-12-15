@@ -4,64 +4,51 @@ using System.Threading;
 using APIShared.GameModes;
 using SHCDESE.API;
 using SHCDESE.Interop;
+using SHCDESE.Interop.Enums;
 
 namespace APIShared.Units
 {
-    /// <summary>What one accepted <see cref="UnitOrders"/> call did natively.</summary>
+    /// <summary>Observed disposition of a synchronous group order.</summary>
+    public enum UnitOrderDisposition
+    {
+        /// <summary>The request or the shared publisher rejected the order.</summary>
+        Rejected,
+        /// <summary>The game executor acknowledged the order.</summary>
+        NativeAccepted,
+        /// <summary>A publisher participant handled the order with a nonzero result.</summary>
+        Handled,
+        /// <summary>The shared entry completed without an observed publisher result.</summary>
+        Unconfirmed
+    }
+
+    /// <summary>Group formation and command results observed during a UnitOrders call.</summary>
     public readonly struct UnitOrderReceipt
     {
-        internal UnitOrderReceipt(int groupId, int groupedUnits, int nativeResult, int ladderTargets)
+        internal UnitOrderReceipt(int groupId, int groupedUnits, long? nativeResult, int? ladderTargets, UnitOrderDisposition disposition)
         {
             GroupId = groupId;
             GroupedUnits = groupedUnits;
             NativeResult = nativeResult;
             LadderTargets = ladderTargets;
+            Disposition = disposition;
         }
 
-        /// <summary>The native tribe (command group) the units were formed into. It is the same kind of
-        /// group a player click creates; it lives until the game dissolves it.</summary>
+        /// <summary>Native group slot in the current world, or zero when no group was reserved.</summary>
         public int GroupId { get; }
-        /// <summary>How many of the requested units are members of <see cref="GroupId"/> after forming.</summary>
+        /// <summary>Requested units verified in the formed group before dispatch.</summary>
         public int GroupedUnits { get; }
-        /// <summary>The native order executor's return value: for moves 1 = route accepted, 0 = refused;
-        /// targeted orders return 1 except for a stale target identity.</summary>
-        public int NativeResult { get; }
-        /// <summary>Ladder orders only: how many laddermen received an enemy wall position; otherwise 0.</summary>
-        public int LadderTargets { get; }
-
-        /// <inheritdoc />
-        public override string ToString() =>
-            "group " + GroupId + ", units " + GroupedUnits + ", native " + NativeResult +
-            (LadderTargets > 0 ? ", ladder walls " + LadderTargets : string.Empty);
+        /// <summary>Captured original return, when the original was observed.</summary>
+        public long? NativeResult { get; }
+        /// <summary>Fresh ladder assignments observed on grouped members. Null means no assignment observation was available.</summary>
+        public int? LadderTargets { get; }
+        /// <summary>Dispatch disposition. Confirm eventual arrival or attack separately.</summary>
+        public UnitOrderDisposition Disposition { get; }
     }
 
-    /// <summary>
-    /// Gives a player's units the same orders a human player gives with a mouse click: the units are
-    /// formed into a new command group and the group receives one order, through the game's own Chore
-    /// executors (clear group, form group, move / targeted order) called directly in that order.
-    /// </summary>
-    /// <remarks>
-    /// <para><b>Thread and lock.</b> Call while your thread holds the game's engine monitor
-    /// (<c>EngineInterface.threadLock</c>) between simulation ticks, for example inside
-    /// <c>AutomationRun.InSimulation</c>. Without the monitor every method returns false. The calls
-    /// change the simulation immediately; units act from the next tick on. Never call from UI code
-    /// without the monitor and never retain the receipt's group ID across worlds.</para>
-    /// <para><b>Modes.</b> Single player only (Skirmish, missions, Trails, loaded single-player saves).
-    /// Real multiplayer and the map editor are refused: Vanilla sends player orders through Chores,
-    /// and a direct call would desynchronize the peers.</para>
-    /// <para><b>Group semantics.</b> Like a new click selection, a call first clears the player's native
-    /// command-group marker on all of the player's units (Chore 15, mode 0), then forms a fresh group
-    /// from the requested units (Chore 16). Earlier groups keep their current orders. The local
-    /// player's on-screen selection is not changed; the next human selection forms its own group.
-    /// Units are accepted only when they exist, are alive (not dying), belong to
-    /// <c>playerId</c> and are free (native +0x8F8 is zero, as Vanilla requires); others are skipped and
-    /// named in no error unless no unit remains. Any player 1..8 can be ordered; AI controllers may
-    /// immediately give their own units new orders.</para>
-    /// <para><b>Coordinates.</b> Map tile X/Y as used by Script Extender tile APIs. Tile IDs are derived
-    /// with <c>GameTileManagerAPI.GetTileId</c>.</para>
-    /// <para>The methods never throw for game-state reasons; they return false with a reason. Native
-    /// exceptions are not caught.</para>
-    /// </remarks>
+    /// <summary>Issues one immediate local simulation order for a fresh group of requested units.</summary>
+    /// <remarks>Hold the engine monitor between simulation ticks. Supports single player and local skirmish.
+    /// Group formation follows the native click selection sequence and may succeed even when dispatch is
+    /// rejected. Consult the receipt before trying again.</remarks>
     public static unsafe class UnitOrders
     {
         private const int MaximumUnits = 10000;
@@ -69,103 +56,104 @@ namespace APIShared.Units
         /// <summary>Whether the audited native executors were bound at startup.</summary>
         public static bool IsAvailable => UnitOrderNative.Current != null;
 
-        /// <summary>Orders the units to walk to a tile, like a left click (right click with SH1 RTS controls)
-        /// on open ground.</summary>
-        /// <remarks>The native group move (Chore 17 executor, flags 1 = keep formation pace) refuses a
-        /// target without a route; then the method returns false with <see cref="UnitOrderReceipt.NativeResult"/>
-        /// 0 and the units stay grouped without a new order. A wall top is reachable only over stairs,
-        /// gatehouses or placed ladders.</remarks>
+        [ThreadStatic] private static bool issuing;
+        [ThreadStatic] private static Dispatch current;
+
+        /// <summary>Whether this thread is dispatching an explicit local UnitOrders command for the group.</summary>
+        public static bool IsProgrammaticOrder(int groupId) => current != null && current.GroupId == groupId;
+
+        /// <summary>Issues an immediate move to the given tile.</summary>
         public static bool TryMove(int playerId, IReadOnlyList<int> unitIds, int x, int y,
-            out UnitOrderReceipt receipt, out string reason)
-        {
-            receipt = default;
-            if (!TryBegin(playerId, unitIds, out var context, out reason)) return false;
-            if (!TryTile(x, y, out _, out reason)) return false;
-            if (!TryForm(context, out int group, out int grouped, out reason)) return false;
-            int result = context.Native.Move((IntPtr)context.Native.Units, group, x, y, 0, 1);
-            receipt = new UnitOrderReceipt(group, grouped, result, 0);
-            reason = result == 0 ? "The native group move refused the target (no route)." : string.Empty;
-            return result != 0;
-        }
+            out UnitOrderReceipt receipt, out string reason) =>
+            TryIssue(playerId, unitIds, true, default, x, y, out receipt, out reason);
 
-        /// <summary>Orders laddermen in the units to place ladders on an enemy wall near a tile, like clicking
-        /// an enemy wall or crenel with laddermen selected.</summary>
-        /// <remarks>
-        /// Issues Vanilla's AttachLadderToWall group order (24) with the tile ID of <paramref name="x"/>/
-        /// <paramref name="y"/>. The native search starts at that tile, spreads up to ten steps over ground the
-        /// group leader can reach and pairs each found ground tile with an adjacent wall tile not owned by the
-        /// player. Each ladderman (type 29) is then sent to one pair and places the ladder there; other unit
-        /// types in the group get no order. Pass the enemy wall tile itself or a ground tile in front of it.
-        /// Returns false when the units contain no ladderman or no wall position was found
-        /// (<see cref="UnitOrderReceipt.LadderTargets"/> 0); then the laddermen were grouped but not moved.
-        /// </remarks>
+        /// <summary>Orders the grouped laddermen to place ladders near the given tile.</summary>
         public static bool TryAttachLadders(int playerId, IReadOnlyList<int> unitIds, int x, int y,
-            out UnitOrderReceipt receipt, out string reason)
-        {
-            receipt = default;
-            if (!TryBegin(playerId, unitIds, out var context, out reason)) return false;
-            if (!TryTile(x, y, out int tile, out reason)) return false;
-            int laddermen = 0;
-            foreach (int id in context.Accepted)
-                if (Read16(context.Native.Units, id, UnitOrderNative.UnitTypeOffset) == UnitOrderNative.LaddermanType) laddermen++;
-            if (laddermen == 0) { reason = "None of the units is a ladderman."; return false; }
-            if (!TryForm(context, out int group, out int grouped, out reason)) return false;
-            int result = context.Native.Targeted((IntPtr)context.Native.Units, group, UnitOrderNative.CommandAttachLadder, tile, 0, 0);
-            int targets = CountLadderWalls(context.Native, laddermen);
-            receipt = new UnitOrderReceipt(group, grouped, result, targets);
-            reason = targets == 0 ? "No enemy wall position was found near the tile for the laddermen." : string.Empty;
-            return targets > 0;
-        }
+            out UnitOrderReceipt receipt, out string reason) =>
+            TryIssue(playerId, unitIds, false, TribeAICommand.AttachLadderToWall, x, y, out receipt, out reason);
 
-        /// <summary>Orders the units to attack a wall tile, like clicking an enemy wall with fighting units
-        /// (Vanilla group order 23, AttackWallTileId). Units that cannot attack walls ignore it.</summary>
+        /// <summary>Orders an attack on the wall at the given tile.</summary>
         public static bool TryAttackWall(int playerId, IReadOnlyList<int> unitIds, int x, int y,
-            out UnitOrderReceipt receipt, out string reason)
-        {
-            receipt = default;
-            if (!TryBegin(playerId, unitIds, out var context, out reason)) return false;
-            if (!TryTile(x, y, out int tile, out reason)) return false;
-            if (!TryForm(context, out int group, out int grouped, out reason)) return false;
-            int result = context.Native.Targeted((IntPtr)context.Native.Units, group, UnitOrderNative.CommandAttackWall, tile, 0, 0);
-            receipt = new UnitOrderReceipt(group, grouped, result, 0);
-            return true;
-        }
+            out UnitOrderReceipt receipt, out string reason) =>
+            TryIssue(playerId, unitIds, false, TribeAICommand.AttackWallTileId, x, y, out receipt, out reason);
 
-        /// <summary>Orders the units to attack one unit, like clicking an enemy unit (Vanilla group order 4).</summary>
-        /// <remarks>The target's native global ID is read now; the native order returns 0 and the method
-        /// false if it no longer matches.</remarks>
+        /// <summary>Orders an attack on a live unit at its current identity.</summary>
         public static bool TryAttackUnit(int playerId, IReadOnlyList<int> unitIds, int targetUnitId,
-            out UnitOrderReceipt receipt, out string reason)
+            out UnitOrderReceipt receipt, out string reason) =>
+            TryIssue(playerId, unitIds, false, TribeAICommand.AttackUnit, targetUnitId, 0, out receipt, out reason);
+
+        /// <summary>Orders an attack on a live building at its current identity.</summary>
+        public static bool TryAttackBuilding(int playerId, IReadOnlyList<int> unitIds, int buildingId,
+            out UnitOrderReceipt receipt, out string reason) =>
+            TryIssue(playerId, unitIds, false, TribeAICommand.AttackBuilding, buildingId, 0, out receipt, out reason);
+
+        internal sealed class Dispatch
         {
-            receipt = default;
-            if (!TryBegin(playerId, unitIds, out var context, out reason)) return false;
-            byte* units = context.Native.Units;
-            if (targetUnitId <= 0 || targetUnitId >= *(int*)units ||
-                Read16(units, targetUnitId, UnitOrderNative.UnitStateOffset) != 2 ||
-                !UnitAccess.TryGetById(targetUnitId, out GameUnit* target, out _) || !UnitAccess.IsReallyAlive(target))
-            { reason = "The target unit does not exist or is not alive."; return false; }
-            int global = *(int*)(units + targetUnitId * UnitOrderNative.UnitStride + UnitOrderNative.UnitGlobalIdOffset);
-            if (!TryForm(context, out int group, out int grouped, out reason)) return false;
-            int result = context.Native.Targeted((IntPtr)units, group, UnitOrderNative.CommandAttackUnit, targetUnitId, global, 0);
-            receipt = new UnitOrderReceipt(group, grouped, result, 0);
-            reason = result == 0 ? "The native order rejected the target identity." : string.Empty;
-            return result != 0;
+            internal readonly int GroupId;
+            internal readonly bool Move;
+            internal readonly TribeAICommand Command;
+            internal List<LadderAssignment> Ladders;
+            internal bool EntryClaimed, PublisherClaimed;
+            internal int? MoveExecutorResult;
+            internal long? NativeResult, PublisherResult;
+            internal int? LadderTargets;
+
+            internal Dispatch(int groupId, bool move, TribeAICommand command)
+            { GroupId = groupId; Move = move; Command = command; }
+
+            internal void ObserveNative(long result, TribeAICommand effectiveCommand)
+            {
+                NativeResult = result;
+                if (Ladders == null || effectiveCommand != TribeAICommand.AttachLadderToWall) return;
+                int count = 0;
+                foreach (var ladder in Ladders)
+                    if (ladder.HasNewWallAssignment(GroupId)) count++;
+                LadderTargets = count;
+            }
         }
 
-        /// <summary>Orders the units to attack a building, like clicking an enemy building (Vanilla group order 9).</summary>
-        public static bool TryAttackBuilding(int playerId, IReadOnlyList<int> unitIds, int buildingId,
-            out UnitOrderReceipt receipt, out string reason)
+        internal static Dispatch ClaimMoveEntry(int group)
         {
-            receipt = default;
-            if (!TryBegin(playerId, unitIds, out var context, out reason)) return false;
-            if (!BuildingAccess.TryGetById(buildingId, out GameBuilding* building, out _) ||
-                building->r_AliveState != SHCDESE.Interop.Enums.AliveState.IsAlive || building->r_GlobalId == 0)
-            { reason = "The target building does not exist or is not alive."; return false; }
-            int global = (int)building->r_GlobalId;
-            if (!TryForm(context, out int group, out int grouped, out reason)) return false;
-            int result = context.Native.Targeted((IntPtr)context.Native.Units, group, UnitOrderNative.CommandAttackBuilding, buildingId, global, 0);
-            receipt = new UnitOrderReceipt(group, grouped, result, 0);
-            return true;
+            var order = current;
+            if (order == null || !order.Move || order.GroupId != group || order.EntryClaimed) return null;
+            order.EntryClaimed = true;
+            return order;
+        }
+
+        internal static Dispatch ClaimPublisher(int group, bool move)
+        {
+            var order = current;
+            if (order == null || order.Move != move || order.GroupId != group || order.PublisherClaimed) return null;
+            order.PublisherClaimed = true;
+            return order;
+        }
+
+        internal readonly struct LadderAssignment
+        {
+            // The stock ladder dispatch writes the wall tile and the approach coordinates
+            // after issuing the ladderman's move. AI state 0x67 selects the wall approach.
+            private readonly int id, wall, approach;
+            private readonly uint globalId;
+            private readonly ushort state;
+
+            internal LadderAssignment(int id, GameUnit* unit, byte* native)
+            {
+                this.id = id;
+                globalId = unit->r_GlobalId;
+                state = unit->r_AIState;
+                wall = *(int*)(native + 0xA00);
+                approach = *(int*)(native + 0x934);
+            }
+
+            internal bool HasNewWallAssignment(int group)
+            {
+                if (!UnitAccess.TryGetById(id, out GameUnit* unit, out _) ||
+                    unit->r_GlobalId != globalId || unit->r_TribeId != group || unit->r_AIState != 0x67)
+                    return false;
+                byte* native = UnitOrderNative.Current.Units + id * UnitOrderNative.UnitStride;
+                int assignedWall = *(int*)(native + 0xA00);
+                return assignedWall > 0 && (state != 0x67 || wall != assignedWall || approach != *(int*)(native + 0x934));
+            }
         }
 
         private sealed class Context
@@ -173,27 +161,144 @@ namespace APIShared.Units
             internal UnitOrderNative.Binding Native;
             internal int Player;
             internal List<int> Accepted;
+            internal object World;
         }
+
+        private static bool TryIssue(int playerId, IReadOnlyList<int> unitIds, bool move, TribeAICommand command,
+            int first, int second, out UnitOrderReceipt receipt, out string reason)
+        {
+            receipt = default;
+            if (issuing) { reason = "A programmatic group order is already being issued on this thread."; return false; }
+            issuing = true;
+            try
+            {
+                if (!TryBegin(playerId, unitIds, out var context, out reason)) return false;
+                if (!ValidateTarget(move, command, first, second, out int arg1, out int arg2, out reason)) return false;
+                bool ladders = command == TribeAICommand.AttachLadderToWall;
+                if (ladders && !context.Accepted.Exists(id => IsLadderman(context.Native.Units, id)))
+                { reason = "None of the eligible units is a ladderman."; return false; }
+
+                SelectionState selection = CaptureSelection(context);
+                try
+                {
+                    return FormAndDispatch(context, move, command, first, second, arg1, arg2, ladders, out receipt, out reason);
+                }
+                finally
+                {
+                    if (ReferenceEquals(context.World, MissionLifecycleService.NativeWorld))
+                        selection.Restore(context);
+                }
+            }
+            finally { issuing = false; }
+        }
+
+        private static bool FormAndDispatch(Context context, bool move, TribeAICommand command,
+            int first, int second, int arg1, int arg2, bool ladders, out UnitOrderReceipt receipt, out string reason)
+        {
+            bool formed = TryForm(context, out int group, out int grouped, out reason);
+            receipt = new UnitOrderReceipt(group, grouped, null, null, UnitOrderDisposition.Rejected);
+            if (!formed) return false;
+            if (!ReferenceEquals(context.World, MissionLifecycleService.NativeWorld))
+            { reason = "The active world changed during group formation."; return false; }
+            if (!ValidateTarget(move, command, first, second, out int effectiveFirst, out int effectiveSecond, out reason))
+                return false;
+            if (effectiveFirst != arg1 || effectiveSecond != arg2)
+            { reason = "The target identity changed during group formation."; return false; }
+
+            var dispatch = new Dispatch(group, move, command);
+            if (ladders)
+            {
+                dispatch.Ladders = new List<LadderAssignment>();
+                foreach (int id in context.Accepted)
+                {
+                    if (UnitAccess.TryGetById(id, out GameUnit* unit, out _) && unit->r_TribeId == group &&
+                        unit->r_UnitChimp == eChimps.CHIMP_TYPE_LADDERMAN)
+                        dispatch.Ladders.Add(new LadderAssignment(id, unit, context.Native.Units + id * UnitOrderNative.UnitStride));
+                }
+                if (dispatch.Ladders.Count == 0)
+                { reason = "No ladderman joined the group."; return false; }
+            }
+
+            current = dispatch;
+            long execution;
+            try
+            {
+                execution = move
+                    ? context.Native.Move((IntPtr)context.Native.Units, group, arg1, arg2, 0, 1)
+                    : context.Native.Targeted((IntPtr)context.Native.Units, group, (int)command, arg1, arg2, 0);
+            }
+            finally { current = null; }
+
+            var disposition = ResolveDisposition(dispatch, execution, out long? nativeResult);
+            receipt = new UnitOrderReceipt(group, grouped, nativeResult, dispatch.LadderTargets, disposition);
+            reason = disposition == UnitOrderDisposition.Rejected ? "The group order was refused." : string.Empty;
+            return disposition != UnitOrderDisposition.Rejected;
+        }
+
+        internal static UnitOrderDisposition ResolveDisposition(Dispatch dispatch, long execution, out long? native)
+        {
+            native = dispatch.NativeResult;
+            if (dispatch.PublisherClaimed)
+            {
+                if (dispatch.LadderTargets == 0) return UnitOrderDisposition.Rejected;
+                if (native.GetValueOrDefault() > 0 && (dispatch.Ladders == null || dispatch.LadderTargets.HasValue))
+                    return UnitOrderDisposition.NativeAccepted;
+                if (dispatch.PublisherResult == 0) return UnitOrderDisposition.Rejected;
+                if (native.GetValueOrDefault() == 0 && dispatch.PublisherResult.HasValue)
+                    return UnitOrderDisposition.Handled;
+                return UnitOrderDisposition.Unconfirmed;
+            }
+
+            if (dispatch.EntryClaimed && !dispatch.MoveExecutorResult.HasValue) return UnitOrderDisposition.Unconfirmed;
+            if (execution == 0) return UnitOrderDisposition.Rejected;
+            return UnitOrderDisposition.Unconfirmed;
+        }
+
+        private static bool ValidateTarget(bool move, TribeAICommand command, int first, int second,
+            out int arg1, out int arg2, out string reason)
+        {
+            arg1 = first;
+            arg2 = second;
+            reason = string.Empty;
+            if (move) return TryTile(first, second, out _, out reason);
+            if (command == TribeAICommand.AttachLadderToWall || command == TribeAICommand.AttackWallTileId)
+                return TryTile(first, second, out arg1, out reason);
+            if (command == TribeAICommand.AttackUnit)
+            {
+                if (UnitAccess.TryGetById(first, out GameUnit* target, out _) && UnitAccess.IsReallyAlive(target) && target->r_GlobalId != 0)
+                { arg2 = unchecked((int)target->r_GlobalId); return true; }
+                reason = "The target unit does not exist or is not alive.";
+                return false;
+            }
+            if (BuildingAccess.TryGetById(first, out GameBuilding* building, out _) &&
+                building->r_AliveState == AliveState.IsAlive && building->r_GlobalId != 0)
+            { arg2 = unchecked((int)building->r_GlobalId); return true; }
+            reason = "The target building does not exist or is not alive.";
+            return false;
+        }
+
+        private static bool IsLadderman(byte* units, int id) =>
+            Read16(units, id, UnitOrderNative.UnitTypeOffset) == (short)eChimps.CHIMP_TYPE_LADDERMAN;
 
         private static bool TryBegin(int playerId, IReadOnlyList<int> unitIds, out Context context, out string reason)
         {
             context = null;
             var native = UnitOrderNative.Current;
-            if (native == null) { reason = "Unit orders are unavailable (native executors not bound)."; return false; }
+            if (native == null || !TribeCommandRuntime.IsApplied)
+            { reason = "The shared unit order executors are unavailable."; return false; }
             if (!Monitor.IsEntered(native.Engine)) { reason = "Unit orders require the game engine monitor."; return false; }
-            if (!MissionLifecycleService.HasContext) { reason = "No mission is running."; return false; }
+            var world = MissionLifecycleService.NativeWorld;
+            if (world == null) { reason = "No confirmed native world is running."; return false; }
             GameModeSnapshot mode = GameModeHelper.Capture();
-            if (mode.IsRealMultiplayer || mode.IsMapEditor)
-            { reason = "Unit orders are refused in real multiplayer and in the map editor."; return false; }
             int network = *(int*)((byte*)native.Module + UnitOrderNative.NetworkStateRva);
-            // 0 = single player, 99 = local skirmish (multiplayer-type native state without a real session); others refused
-            if (network != 0 && network != 99) { reason = "The native Chore manager is in network state " + network + "."; return false; }
+            if (mode.IsRealMultiplayer || mode.IsMapEditor || (network != 0 && network != 99))
+            { reason = "Unit orders require single player or local skirmish."; return false; }
             if (!PlayerSlots.IsValidPlayerId(playerId)) { reason = "Player IDs are 1 to 8."; return false; }
             if (unitIds == null || unitIds.Count == 0) { reason = "No unit IDs were given."; return false; }
             var accepted = SelectUnits(native.Units, playerId, unitIds, IsReallyAlive);
             if (accepted.Count == 0)
-            { reason = "No given unit exists, is alive, free and owned by player " + playerId + "."; return false; }
-            context = new Context { Native = native, Player = playerId, Accepted = accepted };
+            { reason = "No given unit exists, is alive, free and owned by the player."; return false; }
+            context = new Context { Native = native, Player = playerId, Accepted = accepted, World = world };
             reason = string.Empty;
             return true;
         }
@@ -223,6 +328,49 @@ namespace APIShared.Units
 
         // Reserve first so a failure leaves no trace; then clear the player's group (Chore 15, mode 0),
         // write the selection bitfield that Chore 16 unpacks and run the Chore 16 executor.
+        private readonly struct SelectionMark
+        {
+            internal SelectionMark(int id, int global, short mark)
+            { Id = id; Global = global; Mark = mark; }
+            internal readonly int Id, Global;
+            internal readonly short Mark;
+        }
+
+        private sealed class SelectionState
+        {
+            internal readonly List<SelectionMark> Marks = new List<SelectionMark>();
+            internal int Count;
+
+            internal void Restore(Context context)
+            {
+                byte* units = context.Native.Units;
+                foreach (var mark in Marks)
+                {
+                    byte* unit = units + mark.Id * UnitOrderNative.UnitStride;
+                    if (*(int*)(unit + UnitOrderNative.UnitGlobalIdOffset) == mark.Global &&
+                        *(short*)(unit + UnitOrderNative.UnitOwnerOffset) == context.Player)
+                        *(short*)(unit + UnitOrderNative.UnitGroupPlayerOffset) = mark.Mark;
+                }
+                *(int*)(units + UnitOrderNative.GroupCountOffset + context.Player * sizeof(int)) = Count;
+            }
+        }
+
+        private static SelectionState CaptureSelection(Context context)
+        {
+            byte* units = context.Native.Units;
+            var state = new SelectionState {
+                Count = *(int*)(units + UnitOrderNative.GroupCountOffset + context.Player * sizeof(int))
+            };
+            for (int id = 1, limit = Math.Min(*(int*)units, MaximumUnits); id < limit; id++)
+            {
+                byte* unit = units + id * UnitOrderNative.UnitStride;
+                if (*(short*)(unit + UnitOrderNative.UnitOwnerOffset) != context.Player) continue;
+                state.Marks.Add(new SelectionMark(id, *(int*)(unit + UnitOrderNative.UnitGlobalIdOffset),
+                    *(short*)(unit + UnitOrderNative.UnitGroupPlayerOffset)));
+            }
+            return state;
+        }
+
         private static bool TryForm(Context context, out int group, out int grouped, out string reason)
         {
             grouped = 0;
@@ -231,8 +379,15 @@ namespace APIShared.Units
             if (group <= 0 || group >= UnitOrderNative.TribeCapacity)
             { reason = "The native tribe table has no free group."; group = 0; return false; }
             native.ClearGroup((IntPtr)native.Units, context.Player, 0, 0);
-            WriteSelection(native.Units, context.Accepted);
-            native.FormGroup((IntPtr)native.Units, context.Player, group);
+            var selection = new Span<byte>(native.Units + UnitOrderNative.SelectionBitfieldOffset, UnitOrderNative.SelectionBitfieldBytes);
+            Span<byte> previous = stackalloc byte[UnitOrderNative.SelectionBitfieldBytes];
+            selection.CopyTo(previous);
+            try
+            {
+                WriteSelection(native.Units, context.Accepted);
+                native.FormGroup((IntPtr)native.Units, context.Player, group);
+            }
+            finally { previous.CopyTo(selection); }
             grouped = CountMembers(native.Units, context.Accepted, group);
             if (grouped == 0) { reason = "No unit joined the native group."; return false; }
             reason = string.Empty;
@@ -251,19 +406,6 @@ namespace APIShared.Units
             int count = 0;
             foreach (int id in accepted)
                 if (Read16(units, id, UnitOrderNative.UnitTribeOffset) == group) count++;
-            return count;
-        }
-
-        private static int CountLadderWalls(UnitOrderNative.Binding native, int laddermen)
-        {
-            byte* entries = (byte*)native.Module + UnitOrderNative.LadderTargetsRva;
-            int count = 0;
-            for (int index = 0; index < laddermen && index < 500; index++)
-            {
-                int* entry = (int*)(entries + index * UnitOrderNative.LadderTargetStride);
-                if (entry[0] == 0 || entry[1] == 0) break;
-                count++;
-            }
             return count;
         }
 

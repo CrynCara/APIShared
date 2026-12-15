@@ -16,6 +16,83 @@ namespace APISharedTests
     [TestClass, DoNotParallelize]
     public sealed class MultiplayerResyncSessionTests
     {
+        [TestMethod]
+        public void OverflowRetainsFrozenBytesAndDeletesTheFileOnRetirement()
+        {
+            string path;
+            using (var snapshot = new ResyncSnapshot(9))
+            {
+                var full = new byte[Packet.MaxRecordBytes];
+                for (int i = 0; i < 8; i++)
+                {
+                    full[0] = (byte)i;
+                    snapshot.Store(i, full);
+                }
+                Assert.IsNull(snapshot.SpillPath);
+                Assert.AreEqual(Packet.BufferBudget, snapshot.BufferedBytes);
+                snapshot.Store(8, new byte[] { 99 });
+                path = snapshot.SpillPath;
+                Assert.IsTrue(System.IO.File.Exists(path));
+                Assert.IsTrue(snapshot.BufferedBytes + Packet.MaxRecordBytes <= Packet.BufferBudget);
+                Assert.AreEqual((byte)0, snapshot.Read(0)[0]);
+                Assert.AreEqual((byte)7, snapshot.Read(7)[0]);
+                CollectionAssert.AreEqual(new byte[] { 99 }, snapshot.Slice(8, 0, 1));
+            }
+            Assert.IsFalse(System.IO.File.Exists(path));
+        }
+
+        [TestMethod]
+        public void OneRepairHandlesLargeMatchingAndDivergentSnapshotsTogether()
+        {
+            // One matching peer needs only four bytes. The other needs over 128 MiB.
+            var mesh = new Mesh();
+            var full = new byte[Packet.MaxRecordBytes];
+            var different = new byte[Packet.MaxRecordBytes];
+            different[0] = 1;
+            foreach (var node in mesh.Nodes)
+            {
+                node.Records.Clear();
+                for (int i = 0; i < 10; i++)
+                {
+                    int slot = i;
+                    node.Records.Add(new Record("mod", i.ToString(), 1, Packet.MaxRecordBytes,
+                        () => node.Capture(slot == 9 ? BitConverter.GetBytes(node.Id) : node.Id == 3 ? different : full),
+                        bytes => {
+                            Assert.IsTrue(node.EngineHeld);
+                            node.Prepares++;
+                            return bytes.Span[0];
+                        }, prepared => {
+                            Assert.IsTrue(mesh.Nodes.All(n => n.Prepares == 10));
+                            Assert.AreEqual((byte)(slot == 9 ? 1 : 0), (byte)prepared);
+                            node.Commits++;
+                        }, i < 8));
+                }
+            }
+            mesh.Start();
+            mesh.PrepareAll();
+            Assert.AreEqual(4L, mesh.Nodes[1].Transferred);
+            Assert.AreEqual(9L * Packet.MaxRecordBytes + 4, mesh.Nodes[2].Transferred);
+            Assert.AreEqual(9L * Packet.MaxRecordBytes + 8, mesh.Host.Transferred);
+            Assert.IsTrue(mesh.Nodes.All(n => n.Commits == 0 && n.Captures == 10 && !n.Faulted));
+            Assert.IsTrue(mesh.ReleaseHost());
+            mesh.ReleaseClients();
+            Assert.IsTrue(mesh.Nodes.All(n => n.Commits == 10 && n.NativeCompletions == 1));
+        }
+
+        [TestMethod]
+        public void MaximumManifestAndCheckpointFitTheRegisteredChannel()
+        {
+            foreach (var kind in new[] { Packet.Kind.Manifest, Packet.Kind.Checkpoint })
+            {
+                int stride = kind == Packet.Kind.Manifest ? Packet.ManifestEntryBytes : Packet.DigestBytes;
+                var packet = new Packet(kind, 1, 1, 1, 1, 1, kind == Packet.Kind.Manifest ? -1 : 200,
+                    0, new byte[Packet.MaxRecords * stride]);
+                var encoded = MessagePackSerializer.Serialize(packet);
+                Assert.IsTrue(encoded.Length <= Packet.MaximumBody);
+                Assert.AreEqual(packet.Body.Length, MessagePackSerializer.Deserialize<Packet>(encoded).Body.Length);
+            }
+        }
+
         private enum Broken { None, Capture, Prepare, Commit }
         private sealed class Envelope
         {
@@ -41,7 +118,7 @@ namespace APISharedTests
                 int guard = 0;
                 while (Nodes.Any(n => n.Unity.Count != 0) || Wire.Count != 0)
                 {
-                    Assert.IsTrue(++guard < 10000, "A bounded transfer must quiesce.");
+                    Assert.IsTrue(++guard < 50000, "A bounded transfer must quiesce.");
                     foreach (var node in Nodes)
                         if (node.Unity.Count != 0) node.Unity.Dequeue()();
                     if (Wire.Count == 0) continue;
@@ -84,6 +161,8 @@ namespace APISharedTests
             internal readonly ulong Steam;
             internal readonly Queue<Action> Unity = new Queue<Action>();
             internal readonly MultiplayerResyncDataSession Session;
+            internal readonly List<Record> Records;
+            internal long Transferred => Session.TransferredBytes;
             internal World World;
             internal int NativeState = 10, NativeCompletions, Captures, Prepares, Commits, Chunks, ChunksReceived, Requests;
             internal bool EngineHeld, Faulted, Dispatcher = true, Transport = true, Roster = true, QueueFree = true;
@@ -118,7 +197,8 @@ namespace APISharedTests
                             RepairPolicy = MultiplayerResyncRepairPolicy.ResetOrRebuild,
                             PrepareReset = () => Prepare(new byte[] { 70 })
                         }, out records[0], out var reason), reason);
-                Session = new MultiplayerResyncDataSession(records, new MultiplayerResyncDataSession.Services
+                Records = new List<Record>(records);
+                Session = new MultiplayerResyncDataSession(Records, new MultiplayerResyncDataSession.Services
                 {
                     GetWorld = () => Faulted ? null : World,
                     BindWorld = () => World,
@@ -153,7 +233,7 @@ namespace APISharedTests
             { bool previous = EngineHeld; EngineHeld = true; try { action(); } finally { EngineHeld = previous; } }
             internal T Engine<T>(Func<T> action)
             { bool previous = EngineHeld; EngineHeld = true; try { return action(); } finally { EngineHeld = previous; } }
-            private byte[] Capture(byte[] value)
+            internal byte[] Capture(byte[] value)
             {
                 Assert.IsTrue(EngineHeld); Captures++;
                 if (Break == Broken.Capture) throw new InvalidOperationException("capture");
@@ -427,6 +507,21 @@ namespace APISharedTests
             Assert.IsFalse(mesh.Host.Engine(() => mesh.Host.Session.AllowHostCompletion(1)));
             mesh.Now += 1001; mesh.NativeReady(); mesh.Run(); mesh.Run();
             Assert.IsTrue(mesh.ReleaseHost()); mesh.ReleaseClients();
+        }
+
+        [TestMethod]
+        public void LeavingDuringSilentTransferStopsBeforePublication()
+        {
+            var mesh = new Mesh();
+            mesh.Start();
+            mesh.Run();
+            mesh.Host.Roster = false;
+            Assert.IsFalse(mesh.Host.Session.TryObserveTransfer(out _, out _));
+            mesh.Pump();
+            Assert.IsTrue(mesh.Host.Faulted);
+            Assert.AreEqual("roster-changed", mesh.Host.FaultDetails.Code);
+            Assert.IsFalse(mesh.ReleaseHost());
+            Assert.AreEqual(0, mesh.Nodes.Sum(node => node.Commits));
         }
 
         [TestMethod]

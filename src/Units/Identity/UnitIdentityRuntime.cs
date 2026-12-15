@@ -32,10 +32,8 @@ namespace APIShared.Units
         internal void RegisterResync()
         {
             // Register the shared fence even when a particular party has no variants.
-            if (!MultiplayerResyncEvents.TryRegister(APISharedPlugin.PluginGuid, RecordId, () => { }, () => { }, out string reason))
-                throw new InvalidOperationException("Unit identity repair boundaries are unavailable: " + reason);
-            resyncRegistered = MultiplayerResyncData.TryRegister(APISharedPlugin.PluginGuid, RecordId, 1,
-                UnitIdentityRegistry.MaximumRepairBytes, CaptureRepair, PrepareRepair, CommitRepair, out reason);
+            resyncRegistered = MultiplayerResync.TryRegister(APISharedPlugin.PluginGuid, RecordId, 1,
+                UnitIdentityRegistry.MaximumRepairBytes, CaptureRepair, PrepareRepair, CommitRepair, out string reason);
             if (!resyncRegistered)
                 throw new InvalidOperationException("Unit identity repair data is unavailable: " + reason);
         }

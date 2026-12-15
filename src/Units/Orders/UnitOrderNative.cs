@@ -40,21 +40,13 @@ namespace APIShared.Units
         internal const int TargetedOrderRva = 0x11E960;
 
         internal const int UnitManagerRva = 0x67E8400, TribeManagerRva = 0x7CC6720;
-        internal const int SelectionBitfieldOffset = 0x74, SelectionBitfieldBytes = 0x4E2;
+        internal const int GroupCountOffset = 0x24, SelectionBitfieldOffset = 0x74, SelectionBitfieldBytes = 0x4E2;
         internal const int UnitStride = 0x490, UnitStateOffset = 0x6E4, UnitTypeOffset = 0x6E6,
             UnitOwnerOffset = 0x6EE, UnitGlobalIdOffset = 0x6F0, UnitGroupPlayerOffset = 0x70A,
             UnitBusyOffset = 0x8F8, UnitTribeOffset = 0x930;
         internal const int TribeStride = 0x688, TribeUnitCountOffset = 0x5C, TribeCapacity = 0x1194;
         // Network game state of the Chore manager; Vanilla takes its single-player branches at zero.
         internal const int NetworkStateRva = 0x8574B90;
-        // Ladder target list written by 0x1800DC900 (map manager 0x60AD660 + 0x1B344): 12-byte
-        // entries {ground tile, wall tile, -}; wall entries first, a zero wall marks a ground fallback.
-        internal const int LadderTargetsRva = 0x60C89A4, LadderTargetStride = 12;
-
-        internal const int CommandAttackUnit = 4, CommandAttackBuilding = 9, CommandAttackWall = 0x17,
-            CommandAttachLadder = 0x18;
-        internal const int LaddermanType = 29;
-
         [UnmanagedFunctionPointer(CallingConvention.Winapi)]
         internal delegate void ClearGroupCall(IntPtr units, int player, int mode, int extra);
         [UnmanagedFunctionPointer(CallingConvention.Winapi)]
@@ -64,7 +56,7 @@ namespace APIShared.Units
         [UnmanagedFunctionPointer(CallingConvention.Winapi)]
         internal delegate int MoveCall(IntPtr units, int tribe, int x, int y, int patrol, int flags);
         [UnmanagedFunctionPointer(CallingConvention.Winapi)]
-        internal delegate int TargetedCall(IntPtr units, int tribe, int command, int arg1, int arg2, int arg3);
+        internal delegate long TargetedCall(IntPtr units, int tribe, int command, int arg1, int arg2, int arg3);
 
         internal sealed class Binding
         {
@@ -124,6 +116,9 @@ namespace APIShared.Units
                     new NativeSiteSpan(TargetedRva, 1, NativeSiteMode.CallOnly)
                 });
                 if (!claim.Succeeded) throw new InvalidOperationException(claim.Reason);
+                TribeCommandRuntime.EnsureInitialized();
+                if (!TribeCommandRuntime.IsApplied)
+                    throw new InvalidOperationException("The shared group command publisher is unavailable.");
                 IntPtr module = context.ModuleHandle;
                 Volatile.Write(ref binding, new Binding
                 {

@@ -177,7 +177,7 @@ namespace APIShared.Multiplayer
         private static void ReportFault(string owner, string id, string code, string phase, long? repair, Exception error)
         {
             string reason = $"Required resync work failed: participant={owner}/{id} " +
-                $"repair={repair?.ToString() ?? "unknown"} phase={phase}; {error.Message}";
+                $"repair={repair?.ToString() ?? "unknown"} phase={phase}; {MultiplayerResync.Describe(error)}";
             try { NativeApiLog.Error(log, "RESYNC_PARTICIPANT_FAILED: " + reason + "\n" + error); } catch { }
             try
             {
