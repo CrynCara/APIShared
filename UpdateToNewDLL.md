@@ -34,6 +34,7 @@
 - [Line of sight](#line-of-sight)
 - [AI castle plan variants](#ai-castle-plan-variants)
 - [Building variant placement orders](#building-variant-placement-orders)
+- [Registered ration foods](#registered-ration-foods)
 
 ## Vanilla AutoTrade option
 
@@ -3326,3 +3327,54 @@ accepted and original native branches against the real RedBird backend.
 Publish the pair transactionally. A changed image or a conflicting patch leaves
 the feature unavailable. There is no pattern fallback because the type catalog,
 group layout and caller scope are all hash-bound.
+
+## Registered ration foods
+
+Reference native SHA-256: `FBCB93195FC7EFCA9BDAC5204852EFDD76F9818F59A6711750D77C9CEF2831E2`.
+`FoodRationsNativeDefinition` owns the site group `Economy.FoodRations`. Unknown hashes and
+changed spans fail closed: no span is written and registrations are refused.
+
+The scheduled step `0xCDE60` handles food in this order: `0xCC7D0` clears each player's
+stocks `+0x208C..+0x209C`; `0xCE1AD` (`LEA RCX,[0x64CCBB0]; CALL 0xC60F0`, followed by
+`LEA RCX,[0x405EDB0]; CALL 0x7D280`) sums the Granaries into them; `0xCEBF0` calls `0xCB9D0` (food types in store, `+0x20A0`),
+accumulates demand in `+0x20B4` and runs the eat block `0xCEE38..0xCEECC` once per
+15000 accumulated units; `0xCDB20` ends with `0xCB9D0` again.
+
+| Span | Mode | SHA-256 of the original bytes |
+|---|---|---|
+| `0xCE1AD`/19 | Exclusive | `DD7061F1756000F7307E8CB32B7C88C8EEE34AF0F4BE830BD0681AB9EBF71842` |
+| `0xCE1C0`/5 | Observe | `EF721C2D3E27C0FEE08EFA8378B1E02BEDEB0F05A4681030A6FC8DB027B59DB8` |
+| `0xCB9D0`/763 | Exclusive | `80E3E0D60A33024785C58422D65A0E3802CDD4D3A6F4FBAFA1FDCD1AFD80A96F` |
+| `0xCEE38`/148 | Exclusive | `B132D92ABC37985B656AF2DF2A6A19236612E187DCE287A9E815AE3C79FF8FF4` |
+| `0xCEE32`/6 | Observe | `41EE10E94E5F1EE7BD865797F66A18BF3CB10252470F78DC8FEF2B87CBA48273` |
+| `0xCEECC`/22 | Observe | `E10B8B594CD021922EAE6EBFB904E52E131420AA14BD66F7641A490EFF9CC246` |
+| `0xC60F0`, `0xB7D80` | CallOnly | called through the live entry |
+
+The three exclusive spans carry inline stubs. The totals hook displaces all 19 bytes and
+its stub returns to `0xCE1C0` with `RCX = 0x405EDB0`. The types hook displaces the first
+16 bytes of the function (`XOR EDX,EDX; CMP [RCX+0x134490],EDX; JLE; CMP [RCX+0x1345D0],EDX`)
+and the eat hook the first 18 bytes of the block (three 6-byte `MOV`s); their stubs never
+return into the rest of those spans, which is hashed so that a foreign patch there is noticed.
+
+Layout the stubs rely on: game state `0x366C210`; player record
+`G + 0x12EBC0 + player * 0x583C`; active player when `+0x94` and `+0x1D4` are above zero;
+stocks bread, cheese, meat, apples at `+0x208C` (+4 each, allowed foods only), total
+`+0x209C`, types `+0x20A0`, variety `+0x20A8`, rotation cursor `+0x20AC`, accumulator
+`+0x20B4`. Inside `0xCEBF0` at `0xCEE38`:
+`RBX = record + 0x1D4`, `EDI = player`, `RSP` 16-aligned, fifth argument slot `[RSP+0x20]`,
+free registers RAX, RCX, RDX and R8-R11. At `0xCE1AD` inside `0xCDE60` the stack is
+16-aligned with free shadow space (the original code calls there). The native removal is `0xB7D80(manager, player, 10 + cursor, 1, 0)`. `0xCED1F`
+multiplies the total by at most 15000 in 32 bits, hence the cap of 100000 on a total
+raised by registered foods.
+
+The eat stub keeps the native cursor `+0x20AC` in its original range 0-3 (it writes 3 while
+the last unit came from a registered food) and keeps the registered position in its own
+data block, so the native field stays valid for the original code. The service's state is
+applied at the raw native restore boundary (`NativeWorldRestoreEvents`, the existing
+`0x87D0` owner) before the first fold; it adds no native site for that.
+
+After an update: disassemble the three spans and their two neighbours again, confirm the
+register and frame contract of `0xCEE38` and every reader of `+0x20A0` and `+0x209C`,
+recompute the six hashes, then run `tests/FoodRations.NativeTests` with the new image and
+the gameplay checks in [the guide](docs/FOOD_RATIONS.md#tests). There is no pattern
+fallback.

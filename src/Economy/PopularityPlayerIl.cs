@@ -53,6 +53,14 @@ namespace APIShared.Economy
             var cursor=plan.Resolve;foreach(var added in capture){processor.InsertAfter(cursor,added);cursor=added;}
             foreach(var pair in plan.Reads) {
                 cursor=pair.Key;
+                if (pair.Value == PopularitySource.FoodVarietyPopModifierFourTypes)
+                {
+                    foreach (var added in new[] { Instruction.Create(OpCodes.Ldloc, snapshot),
+                        Instruction.Create(OpCodes.Ldloc, plan.Player),
+                        Instruction.Create(OpCodes.Call, Method(il, typeof(FoodRationsRuntime), "ResolveVariety")) })
+                    { processor.InsertAfter(cursor, added); cursor = added; }
+                    continue;
+                }
                 foreach(var added in new[]{Instruction.Create(OpCodes.Ldloc,snapshot),Instruction.Create(OpCodes.Ldc_I4,(int)pair.Value),
                     Instruction.Create(OpCodes.Call,Method(il,typeof(PopularitySelection),"Resolve"))}){processor.InsertAfter(cursor,added);cursor=added;}
             }

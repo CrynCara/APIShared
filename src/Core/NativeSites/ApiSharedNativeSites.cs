@@ -240,6 +240,7 @@ namespace APIShared
             Group(AllyTransfersNative.SiteName, AllyTransfersNative.Spans()),
             Group(NativeStorageNativeRuntime.SiteName, NativeStorageNativeRuntime.Spans()),
             Group(NativeStockpileNativeDefinition.SiteName, NativeStockpileNativeDefinition.Spans()),
+            Group(FoodRationsNativeDefinition.SiteGroup, FoodRationsNativeDefinition.Spans()),
             Group(AssassinPath, AssassinPathSpans()),
             Group(AssassinAttack, AssassinAttackSpans()),
             Group(AssassinRetarget, AssassinRetargetSpans()),

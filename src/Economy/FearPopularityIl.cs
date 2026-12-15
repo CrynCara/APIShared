@@ -383,7 +383,8 @@ namespace APIShared.Economy
                 var value=(PopularitySource)Enum.Parse(typeof(PopularitySource),getterMethod.Name.Substring(4));
                 plan.Reads.Add(instruction,value);covered.Add(value);
             }
-            if(!covered.SetEquals(Enum.GetValues(typeof(PopularitySource)).Cast<PopularitySource>()))throw Unsupported("Not every declared popularity source is covered.");
+            if(!covered.SetEquals(Enum.GetValues(typeof(PopularitySource)).Cast<PopularitySource>()
+                .Where(source => source != PopularitySource.FoodVarietyPopModifierFiveOrMoreTypes)))throw Unsupported("Not every declared popularity source is covered.");
             return plan;
         }
         internal static void Apply(ILContext context)
