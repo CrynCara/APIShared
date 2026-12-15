@@ -37,6 +37,15 @@ public sealed class PopularityModifierTests
             Check(1, 6, 125);
             Check(1, 12, 275);
             Assert.AreEqual(75, PopularitySelection.ResolveFoodVariety(50, PopularitySelection.ForKind(1), 5));
+            baseline.SetContributions(null, 0.1m, 1.7m);
+            Check(1, 5, 78);
+            Check(1, 6, 80);
+            Check(1, 12, 95);
+            Check(2, 5, 118);
+            Check(2, 6, 160);
+            Assert.AreEqual(3.1m.ToString("0.#"),
+                APIShared.ScriptExtenderFixes.PopularityPresentation.FoodPoints(78));
+
             baseline.SetContributions(null, 0.5m, 0);
             Check(1, 4, 75);
             Check(1, 5, 88);

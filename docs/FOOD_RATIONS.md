@@ -54,7 +54,7 @@ and storing the food as before.
   types were counted at the last eat event, the existing APIShared popularity calculation
   and reports add one point per type beyond four to the effective four-type value.
   The three-argument overloads of `PopularityOverrideRegistration.SetContributions`
-  and `SetModifiers` set separate human and AI increments from 0 to 6 in half points.
+  and `SetModifiers` set separate human and AI increments from 0 to 6 in tenths of a point.
   A null role inherits the next matching registration or the one-point default.
   With three points at four types and an increment of 0.5, five types give 3.5
   shown points, six give 4, and twelve give 7. The total increment rounds once to

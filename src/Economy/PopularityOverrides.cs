@@ -130,7 +130,7 @@ namespace APIShared.Economy
         }
         internal static void Set(PopularityOverrideRegistration registration,IReadOnlyDictionary<PopularitySource,PopularityOverrideValues> values, decimal? humanPerExtraType = null, decimal? aiPerExtraType = null)
         {
-            int? humanStep = ToHalfPoints(humanPerExtraType), aiStep = ToHalfPoints(aiPerExtraType);
+            int? humanStep = ToTenthsOfPoint(humanPerExtraType), aiStep = ToTenthsOfPoint(aiPerExtraType);
             var copied=new Dictionary<PopularitySource,PopularityOverrideValues>();
             if(values!=null) foreach(var pair in values) {
                 if(!Enum.IsDefined(typeof(PopularitySource),pair.Key)) throw new ArgumentException("Unknown popularity source.",nameof(values));
@@ -144,7 +144,7 @@ namespace APIShared.Economy
         }
         internal static void SetModifiers(PopularityOverrideRegistration registration,IReadOnlyDictionary<PopularitySource,PopularityModifierValues> values, decimal? humanPerExtraType = null, decimal? aiPerExtraType = null)
         {
-            int? humanStep = ToHalfPoints(humanPerExtraType), aiStep = ToHalfPoints(aiPerExtraType);
+            int? humanStep = ToTenthsOfPoint(humanPerExtraType), aiStep = ToTenthsOfPoint(aiPerExtraType);
             var copied=new Dictionary<PopularitySource,PopularityModifierValues>();
             if(values!=null) foreach(var pair in values) {
                 if(!Enum.IsDefined(typeof(PopularitySource),pair.Key)) throw new ArgumentException("Unknown popularity source.",nameof(values));
@@ -183,13 +183,13 @@ namespace APIShared.Economy
         }
         private static void Add(List<ValueModifierContribution>[] values,int key,ValueModifierContribution value)
         {if(values[key]==null)values[key]=new List<ValueModifierContribution>();values[key].Add(value);}
-        private static int? ToHalfPoints(decimal? points)
+        private static int? ToTenthsOfPoint(decimal? points)
         {
             if (!points.HasValue) return null;
-            decimal halves = points.Value >= 0 && points.Value <= 6 ? points.Value * 2 : -1;
-            if (halves < 0 || halves != decimal.Truncate(halves))
-                throw new ArgumentOutOfRangeException(nameof(points), "Use 0 to 6 points in half-point increments.");
-            return (int)halves;
+            decimal tenths = points.Value >= 0 && points.Value <= 6 ? points.Value * 10 : -1;
+            if (tenths < 0 || tenths != decimal.Truncate(tenths))
+                throw new ArgumentOutOfRangeException(nameof(points), "Use 0 to 6 points in increments of 0.1.");
+            return (int)tenths;
         }
 
         internal static int? ToUnits(int? points) => points.HasValue?(int?)checked(points.Value*25):null;
@@ -209,8 +209,8 @@ namespace APIShared.Economy
 
         /// <summary>Atomically sets the sources and the increment per variety type above four.</summary>
         /// <param name="contributions">Role-specific source policies, or null.</param>
-        /// <param name="humanPerExtraType">Human increment, 0 to 6 in half points, or null to inherit.</param>
-        /// <param name="aiPerExtraType">AI increment, 0 to 6 in half points, or null to inherit.</param>
+        /// <param name="humanPerExtraType">Human increment, 0 to 6 in tenths of a point, or null to inherit.</param>
+        /// <param name="aiPerExtraType">AI increment, 0 to 6 in tenths of a point, or null to inherit.</param>
         public void SetContributions(IReadOnlyDictionary<PopularitySource, PopularityOverrideValues> contributions,
             decimal? humanPerExtraType, decimal? aiPerExtraType) =>
             PopularityOverrides.Set(this, contributions, humanPerExtraType, aiPerExtraType);
@@ -222,8 +222,8 @@ namespace APIShared.Economy
 
         /// <summary>Atomically sets the sources and the increment per variety type above four.</summary>
         /// <param name="contributions">Role-specific source policies, or null.</param>
-        /// <param name="humanPerExtraType">Human increment, 0 to 6 in half points, or null to inherit.</param>
-        /// <param name="aiPerExtraType">AI increment, 0 to 6 in half points, or null to inherit.</param>
+        /// <param name="humanPerExtraType">Human increment, 0 to 6 in tenths of a point, or null to inherit.</param>
+        /// <param name="aiPerExtraType">AI increment, 0 to 6 in tenths of a point, or null to inherit.</param>
         public void SetModifiers(IReadOnlyDictionary<PopularitySource, PopularityModifierValues> contributions,
             decimal? humanPerExtraType, decimal? aiPerExtraType) =>
             PopularityOverrides.SetModifiers(this, contributions, humanPerExtraType, aiPerExtraType);
@@ -235,8 +235,8 @@ namespace APIShared.Economy
         internal readonly int?[] Sources;
         internal readonly FearPopularity.Selection Fear;
         private readonly ValueModifierPlan[] modifiers;
-        private readonly int extraTypeHalfPoints;
-        internal PopularitySelection(int?[] sources,FearPopularity.Selection fear,ValueModifierPlan[] modifiers=null,int? step=null){Sources=sources;Fear=fear;this.modifiers=modifiers;extraTypeHalfPoints=step ?? 2;}
+        private readonly int extraTypeTenths;
+        internal PopularitySelection(int?[] sources,FearPopularity.Selection fear,ValueModifierPlan[] modifiers=null,int? step=null){Sources=sources;Fear=fear;this.modifiers=modifiers;extraTypeTenths=step ?? 10;}
         private sealed class State {
             internal readonly PopularitySelection Human,AI,Legacy;
             internal readonly bool Targeted;
@@ -267,9 +267,9 @@ namespace APIShared.Economy
             int effective = Resolve(original, selection, four);
             if (types <= 4) return effective;
 
-            // Convert the total increment once. Half a report point is 12.5 native units.
-            int halfUnits = (types - 4) * (selection?.extraTypeHalfPoints ?? 2) * 25;
-            int increment = (halfUnits + 1) / 2;
+            // Convert the total increment once. A tenth of a report point is 2.5 native units.
+            int tenths = (types - 4) * (selection?.extraTypeTenths ?? 10);
+            int increment = (tenths * 5 + 1) / 2;
             int extended = (int)Math.Min(int.MaxValue, (long)effective + increment);
             return Resolve(extended, selection, five);
         }
