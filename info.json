@@ -13,7 +13,9 @@
     {
       "Version": "0.91.0",
       "Changes": [
-        "Add immediate local group commands for movement, ladder placement and attacks with observed dispatch receipts and shared mod command handling."
+        "Add immediate local group commands for movement, ladder placement and attacks with observed dispatch receipts and shared mod command handling.",
+        "Coordinate minimap refresh and uploaded projection data among presentation mods.",
+        "Provide exclusive high-speed singleplayer tick scheduling with buffer backpressure and save admission."
       ]
     },
     {
