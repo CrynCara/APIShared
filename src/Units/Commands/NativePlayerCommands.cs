@@ -71,6 +71,10 @@ namespace APIShared.Units
         [UnmanagedFunctionPointer(CallingConvention.Winapi)]
         private delegate void MoveCall(IntPtr manager, int tribe, int x, int y, int context, int flags);
         [UnmanagedFunctionPointer(CallingConvention.Winapi)]
+        private delegate int ExecuteMoveCall(IntPtr manager, int tribe, int x, int y, int context, int flags);
+
+        [ThreadStatic] private static int? moveReturn;
+        [UnmanagedFunctionPointer(CallingConvention.Winapi)]
         private delegate void TargetCall();
         [UnmanagedFunctionPointer(CallingConvention.Winapi)]
         private delegate void WaypointCall(IntPtr manager, int tribe, ushort x, ushort y, int index, short mode);
@@ -78,9 +82,9 @@ namespace APIShared.Units
         private static readonly SharedNativeEndpoint<MoveCall, NativeGroupMove, NativeCommandResult> Stage =
             new SharedNativeEndpoint<MoveCall, NativeGroupMove, NativeCommandResult>("Commands.StageMove", 0x195E30, 10,
                 "48895C241048896C2418488974242048894C2408", StageNative, CallMove);
-        private static readonly SharedNativeEndpoint<MoveCall, NativeGroupMove, NativeCommandResult> Move =
-            new SharedNativeEndpoint<MoveCall, NativeGroupMove, NativeCommandResult>("Commands.ExecuteMove", 0x196100, 7,
-                "4883EC484863C24C8D1D1206B307", MoveNative, CallMove);
+        private static readonly SharedNativeEndpoint<ExecuteMoveCall, NativeGroupMove, NativeCommandResult> Move =
+            new SharedNativeEndpoint<ExecuteMoveCall, NativeGroupMove, NativeCommandResult>("Commands.ExecuteMove", 0x196100, 7,
+                "4883EC484863C24C8D1D1206B307", MoveNative, CallExecuteMove);
         private static readonly SharedNativeEndpoint<TargetCall, NativeTargetOrderChore, NativeCommandResult> Target =
             new SharedNativeEndpoint<TargetCall, NativeTargetOrderChore, NativeCommandResult>("Commands.TargetChore", 0x12BF0, 6,
                 "40534883EC308B05F0635E08C705EE635E080F000000", TargetNative, CallTarget);
@@ -93,8 +97,26 @@ namespace APIShared.Units
 
         private static void StageNative(IntPtr manager, int tribe, int x, int y, int context, int flags) =>
             Stage.Entry.Dispatch(new NativeGroupMove(manager, tribe, x, y, context, flags));
-        private static void MoveNative(IntPtr manager, int tribe, int x, int y, int context, int flags) =>
-            Move.Entry.Dispatch(new NativeGroupMove(manager, tribe, x, y, context, flags));
+        private static int MoveNative(IntPtr manager, int tribe, int x, int y, int context, int flags)
+        {
+            int? parent = moveReturn;
+            moveReturn = null;
+            var order = UnitOrders.ClaimMoveEntry(tribe);
+            try
+            {
+                Move.Entry.Dispatch(new NativeGroupMove(manager, tribe, x, y, context, flags));
+                if (order != null) order.MoveExecutorResult = moveReturn;
+                return moveReturn.GetValueOrDefault();
+            }
+            finally { moveReturn = parent; }
+        }
+
+        private static NativeCommandResult CallExecuteMove(ExecuteMoveCall call, NativeGroupMove value)
+        {
+            int result = call(value.Manager, value.TribeId, value.X, value.Y, value.Context, value.Flags);
+            if (Move.Entry.IsDispatching) moveReturn = result;
+            return default;
+        }
         private static void TargetNative() => Target.Entry.Dispatch(default);
         private static void WaypointNative(IntPtr manager, int tribe, ushort x, ushort y, int index, short mode) =>
             Waypoint.Entry.Dispatch(new NativeWaypoint(manager, tribe, x, y, index, mode));

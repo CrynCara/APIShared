@@ -19,7 +19,7 @@ namespace APIShared
         /// <summary>Display name of the API plugin.</summary>
         public const string PluginName = "APIShared";
         /// <summary>Current API plugin version.</summary>
-        public const string PluginVersion = "0.91.0";
+        public const string PluginVersion = "0.92.0";
 
         // Services retain this forwarding logger after startup cleanup (failures via RuntimeHealth; Debug only with diagnostics).
         private BepInEx.Logging.ManualLogSource RuntimeLogger => Internal.DebugLogHelper.ForExternalCode(Logger);
@@ -181,6 +181,7 @@ namespace APIShared
                 new NativeInitializationStep("enemy building proximity", () => Buildings.EnemyProximityPolicies.Initialize(context, hash, RuntimeLogger)),
                 new NativeInitializationStep("native peace-time state", () => Simulation.PeaceTimeState.Initialize(context, hash, RuntimeLogger)),
                 new NativeInitializationStep("attack target rules", () => Units.AttackTargetRuleNative.Initialize(context, hash, RuntimeLogger)),
+                new NativeInitializationStep("unit orders", () => Units.UnitOrderNative.Initialize(context, hash, RuntimeLogger)),
                 new NativeInitializationStep("effective unit-move Original owner", () => Units.AiMilitary.Orders.AiMilitaryOrderBroker.InitializeUnitMove(RuntimeLogger, hash)),
                 new NativeInitializationStep("military AI assignment", () =>
                     Units.AiMilitary.AiMilitaryService.Instance.Initialize(context, hash, RuntimeLogger)),

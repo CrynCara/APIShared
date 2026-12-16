@@ -40,6 +40,7 @@ namespace APIShared.Units
             internal int MoveTribe;
             internal bool IsMove;
             internal long? NativeResult;
+            internal UnitOrders.Dispatch Programmatic;
         }
 
         private static readonly object Gate = new object();
@@ -66,10 +67,12 @@ namespace APIShared.Units
         }
 
         // Called by the existing IL bridge after the actual Original returns, before legacy Post.
-        internal static void RecordNativeResult(bool isMove, long result)
+        internal static void RecordNativeResult(bool isMove, long result, int tribe, TribeAICommand command = default)
         {
             Frame frame = current;
-            if (frame != null && frame.IsMove == isMove) frame.NativeResult = result;
+            if (frame == null || frame.IsMove != isMove) return;
+            frame.NativeResult = result;
+            if (frame.Programmatic?.GroupId == tribe) frame.Programmatic.ObserveNative(result, command);
         }
 
         internal static bool IsMovingTribe(int tribeId)
@@ -112,6 +115,11 @@ namespace APIShared.Units
             }
             reason = null;
             return true;
+        }
+
+        internal static void EnsureInitialized()
+        {
+            lock (Gate) Initialize();
         }
 
         private static void Initialize()
@@ -210,11 +218,11 @@ namespace APIShared.Units
             }
         }
 
-        private static Frame Begin(int tribe, bool move, Registration[] entries)
+        private static Frame Begin(int tribe, bool move, Registration[] entries, UnitOrders.Dispatch programmatic)
         {
             var frame = new Frame
             {
-                Parent = current, MoveTribe = move ? tribe : 0, IsMove = move, Entries = entries,
+                Parent = current, MoveTribe = move ? tribe : 0, IsMove = move, Entries = entries, Programmatic = programmatic,
                 States = entries.Length > 1 ? new object[entries.Length] : null
             };
             current = frame;
@@ -271,18 +279,32 @@ namespace APIShared.Units
             var entries = Volatile.Read(ref registrations);
             // A failed Accepted rebuild disables that phase. Published lifetime wrappers still
             // finish Pathfinding and other consumers' scopes around ordinary Extender events.
-            if (entries.Length == 0) return moveOriginal(manager, tribe, x, y, patrol, newOrder, mode);
-            Frame frame = Begin(tribe, true, entries);
-            try { return Returned(frame, moveOriginal(manager, tribe, x, y, patrol, newOrder, mode)); }
+            var programmatic = UnitOrders.ClaimPublisher(tribe, true);
+            if (entries.Length == 0 && programmatic == null) return moveOriginal(manager, tribe, x, y, patrol, newOrder, mode);
+            Frame frame = Begin(tribe, true, entries, programmatic);
+            try
+            {
+                long result = moveOriginal(manager, tribe, x, y, patrol, newOrder, mode);
+                result = Returned(frame, result);
+                if (programmatic != null) programmatic.PublisherResult = result;
+                return result;
+            }
             finally { End(frame); }
         }
 
         private static long Target(NativePointer<GameTribeManager> manager, int tribe, TribeAICommand command, int first, int second, int extra)
         {
             var entries = Volatile.Read(ref registrations);
-            if (entries.Length == 0) return targetOriginal(manager, tribe, command, first, second, extra);
-            Frame frame = Begin(tribe, false, entries);
-            try { return Returned(frame, targetOriginal(manager, tribe, command, first, second, extra)); }
+            var programmatic = UnitOrders.ClaimPublisher(tribe, false);
+            if (entries.Length == 0 && programmatic == null) return targetOriginal(manager, tribe, command, first, second, extra);
+            Frame frame = Begin(tribe, false, entries, programmatic);
+            try
+            {
+                long result = targetOriginal(manager, tribe, command, first, second, extra);
+                result = Returned(frame, result);
+                if (programmatic != null) programmatic.PublisherResult = result;
+                return result;
+            }
             finally { End(frame); }
         }
 

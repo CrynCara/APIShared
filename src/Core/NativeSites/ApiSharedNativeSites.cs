@@ -35,6 +35,7 @@ namespace APIShared
         internal const string PlayerViewNetwork = "Players.ViewNetworkIdentity";
         internal const string PlayerControlInput = "Players.ControlInput";
         internal const string MapperCamera = "Presentation.MapperSelectionCamera";
+        internal const string UnitOrders = "Units.PlayerOrders";
 
         internal static NativeSiteSpan[] MapperCameraSpans() => new[] {
             Exclusive(Presentation.MapperCameraNative.Rva, Presentation.MapperCameraNative.DisplacedLength),

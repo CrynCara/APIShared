@@ -124,6 +124,8 @@ namespace APIShared
             finally { current = parent; }
         }
 
+        internal bool IsDispatching => ReferenceEquals(current.Registration?.Entry, this);
+
         internal bool IsInvoking(NativeCallRegistration<TRequest, TResult> registration) =>
             ReferenceEquals(current.Registration, registration);
 
