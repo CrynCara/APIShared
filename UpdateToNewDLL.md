@@ -7,6 +7,7 @@
 - [Native pooled storage](#native-pooled-storage)
 - [Stored workshop delivery](#stored-workshop-delivery)
 - [Shared health initialization](#shared-health-initialization)
+- [Shared minimap presentation](#shared-minimap-presentation)
 - [Authenticated Chore context and submission](#authenticated-chore-context-and-submission)
 - [Spectator input control boundaries](#spectator-input-control-boundaries)
 - [Player-view identity: common save writer and raw Chore submission](#player-view-identity-common-save-writer-and-raw-chore-submission)
@@ -3561,3 +3562,24 @@ register and frame contract of `0xCEE38` and every reader of `+0x20A0` and `+0x2
 recompute the six hashes, then run `tests/FoodRations.NativeTests` with the new image and
 the gameplay checks in [the guide](docs/FOOD_RATIONS.md#tests). There is no pattern
 fallback.
+
+## Shared minimap presentation
+
+`RadarPresentation` owns the native entry at RVA `0xF5A40` on
+`FBCB93195FC7EFCA9BDAC5204852EFDD76F9818F59A6711750D77C9CEF2831E2`.
+The 6-byte Indirect detour displaces `48 89 5C 24 10 55`. The unique direct
+caller at `0x86B9B` is observed, with bytes `E8 A0 EE 06 00`. It passes four
+register arguments and seven stack arguments. The return is unused. The image
+pointer is the pinned array for the producing tick. Radar object offsets
+`+0x44` and `+0x70` give the square dimension and tile-lookup pointer.
+Verify both audited spans in the reference image and on the live module.
+Confirm the trampoline and recheck both spans at mission and editor boundaries.
+On an unsupported build the capability is unavailable.
+
+Re-audit the order of native drawing, `MemoryBuffers.returnBuffer` on the worker,
+`GameMap.processTestMap` on Unity, release of the reader slot, and the final
+`GameMap.ApplyRadarMap` upload. The shared path copies a confirmed draw while
+the reader still owns its slot. Samples and bytes are valid for one map epoch
+and only confirmed after an actual upload. Validate zoom, rotation and a
+same-size map replacement, alongside the game-independent cadence and
+generation tests.

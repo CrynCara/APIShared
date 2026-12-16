@@ -2703,6 +2703,38 @@ spectator rights, return to a lobby or read consumer settings. Existing mods tha
 do not register remain on their existing paths; consumers using this addition
 must require the APIShared package that supplies it.
 
+## Shared minimap and singleplayer timing
+
+Use `RadarPresentation.TryRegister` during native readiness on Unity. Give each
+request your mod GUID and one stable local ID. Set the interval in real
+milliseconds using the returned process-lifetime registration. Zero withdraws
+the request. The shortest active request applies, and the renderer redraws
+promptly for changes to the view, layout or map. Set `acceleratedOnly` to apply
+a request only while the shared high-rate clock is active. Failed registration
+returns a diagnostic.
+
+Call `registration.SetProjectionObservation(true)` while a consumer needs
+projection samples. On Unity, `RadarPresentation.TryGetDisplayedProjection` returns the sequence,
+pixel width and five tile samples for the image that reached the texture.
+The upper and lower even rows are `width / 4 & ~1` and
+`width * 3 / 4 & ~1`. Their two X samples are `width / 8 * 2 + 1` and
+`width * 3 / 8 * 2 + 1`. The middle sample uses X `width / 4 * 2` and row
+`width / 2 | 1`. Cache derived projection by sequence. The service records
+the samples after the native call completes and associates them with the pixels
+while the worker still owns the picture buffer. The Unity-side image copy
+stays available through upload, including a deferred upload.
+
+Use `SinglePlayerTickScheduling.TryRegister` in plugin Awake before the game
+creates its Director worker. A single owner holds the registration for the
+process. Configure clock credit, the backlog in real milliseconds, picture
+buffer draining and optional yielding after a 50 ms Unity update gap. Set game speed through the existing
+game or Script Extender controls. The policy applies only to a running
+singleplayer game above 90.5 ticks per second. During a save check the
+service closes tick admission and clears queued requests under the same gate
+used by the worker. Vanilla still decides whether the engine has reached a
+safe save point. Full visible-map export, PlayState delivery and HUD calls
+remain in the tick path.
+
 ## Shared render and pause-menu presentation
 
 Requires APIShared 0.18.0 or later. These are opt-in services; consumers need no
