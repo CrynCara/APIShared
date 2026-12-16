@@ -213,13 +213,14 @@ namespace APIShared.Units
             encodedBytes -= RowBytes(old.Owner, old.Variant); marks.Remove(slot); PublishUnmark(definition.Key, slot); return true;
         }
 
+        // A null owner reads any owner's mark (UnitCatalog); owner-bound clients always pass their own GUID.
         internal bool TryGet(string owner, int slot, uint globalId, out UnitIdentitySnapshot identity)
         {
             identity = default;
             var snapshot = Volatile.Read(ref published);
             object current = world();
             if (current == null || !ReferenceEquals(snapshot.World, current) || globalId == 0 ||
-                !snapshot.TryGetMark(slot, out var found) || found.GlobalId != globalId || found.OwnerGuid != owner ||
+                !snapshot.TryGetMark(slot, out var found) || found.GlobalId != globalId || (owner != null && found.OwnerGuid != owner) ||
                 !ReferenceEquals(current, world())) return false;
             identity = found; return true;
         }

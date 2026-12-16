@@ -44,6 +44,7 @@
     <Compile Include="SoundExample.cs" />
     <Compile Include="UnitVoiceExample.cs" />
     <Compile Include="UnitIdentityExample.cs" />
+    <Compile Include="UnitCatalogExample.cs" />
     <Compile Include="LordMessageExample.cs" />
     <Compile Include="PopularityExample.cs" />
     <Compile Include="BuildingTooltipExample.cs" />

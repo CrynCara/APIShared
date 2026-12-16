@@ -28,6 +28,9 @@ namespace APIShared.Units
         private IMissionLifecycleCapability missions;
         private readonly UnitIdentityLifetime lifetime = new UnitIdentityLifetime();
         private UnitIdentityRuntime() { }
+        // Every registration of every owner, in registration order; replaced whole, never mutated (UnitCatalog).
+        private UnitCatalogEntry[] catalog = Array.Empty<UnitCatalogEntry>();
+        internal UnitCatalogEntry[] Catalog => Volatile.Read(ref catalog);
 
         internal void RegisterResync()
         {
@@ -51,7 +54,12 @@ namespace APIShared.Units
                 if (MissionLifecycleService.NativeWorld != null || missions.Current != null)
                 { reason = "Register variants before the first world that uses them is loaded."; return false; }
                 if (!registry.Register(owner, id, nativeType, out var definition, out reason)) return false;
-                registration = new UnitVariantRegistration(this, definition); return true;
+                registration = new UnitVariantRegistration(this, definition);
+                var entries = new UnitCatalogEntry[catalog.Length + 1];
+                Array.Copy(catalog, entries, catalog.Length);
+                entries[catalog.Length] = new UnitCatalogEntry(owner, id, nativeType);
+                Volatile.Write(ref catalog, entries);
+                return true;
             }
         }
 
@@ -126,10 +134,20 @@ namespace APIShared.Units
         internal bool TryGetLive(string owner, int slot, uint globalId, out UnitIdentitySnapshot identity)
         {
             identity = default;
-            return ready && !Blocked && (!MultiplayerResyncEvents.IsInProgress || SimulationMutationScope.IsAuthenticatedChore) &&
-                Monitor.IsEntered(engine) && registry.TryGetLive(owner, slot, globalId, out identity);
+            return ready && !Blocked &&
+                AdmitsLiveRead(Monitor.IsEntered(engine), MultiplayerResyncEvents.IsInProgress, SimulationMutationScope.IsAuthenticatedChore) &&
+                registry.TryGetLive(owner, slot, globalId, out identity);
         }
+        // During a multiplayer repair only an authenticated Chore may read live marks, besides holding the engine monitor.
+        internal static bool AdmitsLiveRead(bool holdsMonitor, bool resyncInProgress, bool authenticatedChore) =>
+            holdsMonitor && (!resyncInProgress || authenticatedChore);
         internal IReadOnlyList<UnitIdentitySnapshot> Members(UnitVariantDefinition definition) => registry.Members(definition);
+        // Any owner's mark (UnitCatalog): the same read path; the registry treats a null owner as "every owner".
+        internal bool TryGetAny(int slot, uint globalId, out UnitIdentitySnapshot identity) =>
+            TryGet(null, slot, globalId, out identity);
+
+        internal bool TryGetLiveAny(int slot, uint globalId, out UnitIdentitySnapshot identity) =>
+            TryGetLive(null, slot, globalId, out identity);
         private static UnitIdentityProbe Read(int slot)
         {
             if (!UnitAccess.TryGetById(slot, out GameUnit* unit, out _) || unit == null) return default;
