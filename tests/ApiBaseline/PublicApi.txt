@@ -4190,12 +4190,30 @@ APIShared.Presentation.PresentationPreEventArgs | public object Parameter { get;
 APIShared.Presentation.PresentationRegistration | public sealed class APIShared.Presentation.PresentationRegistration
 APIShared.Presentation.PresentationRegistration | public bool IsEnabled { get; }
 APIShared.Presentation.PresentationRegistration | public void SetEnabled(bool value)
+APIShared.Presentation.RadarPresentation | public static class APIShared.Presentation.RadarPresentation
+APIShared.Presentation.RadarPresentation | public static bool TryGetDisplayedProjection(out APIShared.Presentation.RadarProjectionSamples samples)
+APIShared.Presentation.RadarPresentation | public static bool TryRegister(string ownerGuid, string id, out APIShared.Presentation.RadarRefreshRegistration registration, out string reason, bool acceleratedOnly = false)
+APIShared.Presentation.RadarProjectionSamples | public struct APIShared.Presentation.RadarProjectionSamples
+APIShared.Presentation.RadarProjectionSamples | public int BottomLeft { get; }
+APIShared.Presentation.RadarProjectionSamples | public int BottomRight { get; }
+APIShared.Presentation.RadarProjectionSamples | public int OddRowCenter { get; }
+APIShared.Presentation.RadarProjectionSamples | public int TopLeft { get; }
+APIShared.Presentation.RadarProjectionSamples | public int TopRight { get; }
+APIShared.Presentation.RadarProjectionSamples | public int Width { get; }
+APIShared.Presentation.RadarProjectionSamples | public long Sequence { get; }
+APIShared.Presentation.RadarRefreshRegistration | public sealed class APIShared.Presentation.RadarRefreshRegistration
+APIShared.Presentation.RadarRefreshRegistration | public void SetInterval(int milliseconds)
+APIShared.Presentation.RadarRefreshRegistration | public void SetProjectionObservation(bool enabled)
 APIShared.Presentation.SideHudVisibility | public static class APIShared.Presentation.SideHudVisibility
 APIShared.Presentation.SideHudVisibility | public static bool TryGetState(CrusaderDE.MainViewModel view, out APIShared.Presentation.SideHudVisibilityState state)
 APIShared.Presentation.SideHudVisibilityState | public enum APIShared.Presentation.SideHudVisibilityState : int
 APIShared.Presentation.SideHudVisibilityState | Hidden = 0
 APIShared.Presentation.SideHudVisibilityState | HiddenByHudMode = 2
 APIShared.Presentation.SideHudVisibilityState | Visible = 1
+APIShared.Presentation.SinglePlayerTickRegistration | public sealed class APIShared.Presentation.SinglePlayerTickRegistration
+APIShared.Presentation.SinglePlayerTickRegistration | public void Configure(bool enabled, int backlogMilliseconds, bool drainAllBuffers, int maximumBuffersPerUpdate = 0, bool clockCredit = true, bool waitForFreeBuffer = true, int yieldEveryMilliseconds = 15)
+APIShared.Presentation.SinglePlayerTickScheduling | public static class APIShared.Presentation.SinglePlayerTickScheduling
+APIShared.Presentation.SinglePlayerTickScheduling | public static bool TryRegister(string pluginGuid, out APIShared.Presentation.SinglePlayerTickRegistration registration, out string reason)
 APIShared.Presentation.TileColourPaint | public struct APIShared.Presentation.TileColourPaint : APIShared.Presentation.IPaintNotification
 APIShared.Presentation.TileColourPaint | public GameMapTile Tile { get; }
 APIShared.Presentation.TileColourPaint | public UnityEngine.Vector3Int Location { get; }
