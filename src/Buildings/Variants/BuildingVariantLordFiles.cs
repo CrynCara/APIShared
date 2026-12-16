@@ -3,7 +3,6 @@ using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
 using System.Linq;
-using System.Text.RegularExpressions;
 using APIShared.GameModes;
 using APIShared.Internal;
 using BepInEx.Logging;
@@ -63,37 +62,37 @@ namespace APIShared.Buildings.Variants
 
         // ---- parsing (pure) ----
 
-        private static readonly Regex ListPattern = new Regex("\"" + FieldName + "\"\\s*:\\s*\\[(?<body>[^\\]]*)\\]", RegexOptions.CultureInvariant);
-        private static readonly Regex ObjectPattern = new Regex("\\{(?<body>[^{}]*)\\}", RegexOptions.CultureInvariant);
-        private static readonly Regex VariantPattern = new Regex("\"variant\"\\s*:\\s*\"(?<v>[^\"]*)\"", RegexOptions.CultureInvariant);
-        private static readonly Regex ReplacesPattern = new Regex("\"replaces\"\\s*:\\s*(\"(?<v>[^\"]*)\"|(?<v>-?\\d+))", RegexOptions.CultureInvariant);
-        private static readonly Regex NthPattern = new Regex("\"nth\"\\s*:\\s*(?<v>-?\\d+)", RegexOptions.CultureInvariant);
-
         // Entries of the lord file in file order. Invalid entries are skipped and described in problems.
         internal static List<Entry> Parse(string json, List<string> problems)
         {
             var entries = new List<Entry>();
-            if (string.IsNullOrEmpty(json)) return entries;
-            Match list = ListPattern.Match(json);
-            if (!list.Success)
-            {
-                if (json.IndexOf("\"" + FieldName + "\"", StringComparison.Ordinal) >= 0) problems?.Add(FieldName + " is not a list of objects.");
+            if (string.IsNullOrEmpty(json) || !(DependencyFreeJson.Parse(json) is Dictionary<string, object> root))
                 return entries;
-            }
-            int index = 0;
-            foreach (Match item in ObjectPattern.Matches(list.Groups["body"].Value))
+            if (!root.TryGetValue(FieldName, out object list) && root.TryGetValue("lord", out object lord) &&
+                lord is Dictionary<string, object> fields)
+                fields.TryGetValue(FieldName, out list);
+            if (list == null) return entries;
+            if (!(list is List<object> items))
+            { problems?.Add(FieldName + " is not a list of objects."); return entries; }
+            for (int index = 0; index < items.Count; index++)
             {
-                string body = item.Groups["body"].Value, where = FieldName + "[" + index++ + "]: ";
-                if (entries.Count >= MaximumEntries) { problems?.Add(where + "more than " + MaximumEntries + " entries; the rest is ignored."); break; }
-                Match variant = VariantPattern.Match(body), replaces = ReplacesPattern.Match(body), nth = NthPattern.Match(body);
-                if (!variant.Success || !TrySplitKey(variant.Groups["v"].Value, out string owner, out string id))
+                string where = FieldName + "[" + index + "]: ";
+                if (entries.Count >= MaximumEntries)
+                { problems?.Add(where + "more than " + MaximumEntries + " entries; the rest is ignored."); break; }
+                if (!(items[index] is Dictionary<string, object> item) ||
+                    !item.TryGetValue("variant", out object key) || !TrySplitKey(key as string, out string owner, out string id))
                 { problems?.Add(where + "\"variant\" must be \"<ownerGuid>:<variantId>\"."); continue; }
-                if (!replaces.Success || replaces.Groups["v"].Value.Trim().Length == 0)
+                if (!item.TryGetValue("replaces", out object native) ||
+                    (!(native is int) && !(native is string)) || string.IsNullOrWhiteSpace(Convert.ToString(native, CultureInfo.InvariantCulture)))
                 { problems?.Add(where + "\"replaces\" names no native structure."); continue; }
-                int n = 1;
-                if (nth.Success && (!int.TryParse(nth.Groups["v"].Value, NumberStyles.Integer, CultureInfo.InvariantCulture, out n) || n < 1))
-                { problems?.Add(where + "\"nth\" must be 1 or more."); continue; }
-                entries.Add(new Entry(owner, id, replaces.Groups["v"].Value.Trim(), n));
+                int nth = 1;
+                if (item.TryGetValue("nth", out object position))
+                {
+                    if (!(position is int n) || n < 1)
+                    { problems?.Add(where + "\"nth\" must be 1 or more."); continue; }
+                    nth = n;
+                }
+                entries.Add(new Entry(owner, id, Convert.ToString(native, CultureInfo.InvariantCulture).Trim(), nth));
             }
             return entries;
         }
@@ -190,16 +189,11 @@ namespace APIShared.Buildings.Variants
             GameModeSnapshot snapshot = GameModeHelper.Capture();
             mode = snapshot.Kind.ToString();
             if (snapshot.IsRealMultiplayer) return false;
-            switch (snapshot.Kind)
-            {
-                case GameModeKind.MapEditor:
-                case GameModeKind.Campaign:
-                case GameModeKind.StandaloneMission:
-                case GameModeKind.Tutorial:
-                    return false;
-                default: return true;
-            }
+            return AllowsLordFileRules(snapshot.Kind);
         }
+
+        internal static bool AllowsLordFileRules(GameModeKind kind) =>
+            kind == GameModeKind.CustomGame;
 
         // The lord's entries; the file is read again when it changed.
         private static List<Entry> EntriesOf(string lord)

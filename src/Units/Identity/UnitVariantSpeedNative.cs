@@ -33,6 +33,7 @@ namespace APIShared.Units
         private static long module;
         internal static volatile bool AnySpeed;
         internal static long Applied;
+        internal static bool IsReady => Publication.IsReady;
         private static ManualLogSource log;
 
         internal static void Install(CrusaderLibraryLoadContext context, string hash, ManualLogSource logger)
@@ -78,25 +79,38 @@ namespace APIShared.Units
         internal static int CarrierSpeed(int type) =>
             module == 0 || type < 0 || type >= 90 ? 0 : *(int*)(module + SpeedTableRva + type * 4) & 0xFFFF;
 
+        internal static ushort EffectiveDelay(int unitId, uint globalId, ushort delay)
+        {
+            if (!AnySpeed || !IsReady || !UnitIdentityRuntime.Instance.TryGetLiveAny(unitId, globalId, out var identity) ||
+                identity.IsPendingRecruitment) return delay;
+            int? wanted = UnitVariantValuesRuntime.SpeedOf(identity.OwnerGuid, identity.VariantId);
+            return wanted.HasValue
+                ? (ushort)Math.Max(1, Math.Min(ushort.MaxValue, delay + wanted.Value - CarrierSpeed(identity.NativeType)))
+                : delay;
+        }
+
         private static void Invoke(IntPtr manager, int unitId, byte flag)
         {
-            Volatile.Read(ref hook).Original(manager, unitId, flag);
-            if (!AnySpeed || !Publication.IsReady) return;
+            var original = Volatile.Read(ref hook).Original;
+            if (!AnySpeed || !IsReady || manager.ToInt64() != module + UnitVariantRangeNative.ManagerRva ||
+                !UnitAccess.TryGetById(unitId, out GameUnit* unit, out _))
+            { original(manager, unitId, flag); return; }
+
+            ushort previous = unit->r_CurrentSpeed;
+            ushort effective = EffectiveDelay(unitId, unit->r_GlobalId, previous);
+            if (previous == effective) { original(manager, unitId, flag); return; }
+            uint globalId = unit->r_GlobalId;
+            unit->r_CurrentSpeed = effective;
             try
             {
-                if (!GameUnitManagerAPI.Instance.TryGetUnitById(unitId, out GameUnit* unit) || unit == null) return;
-                if (!UnitIdentityRuntime.Instance.TryGetAny(unitId, unit->r_GlobalId, out UnitIdentitySnapshot identity)) return;
-                int? wanted = UnitVariantValuesRuntime.SpeedOf(identity.OwnerGuid, identity.VariantId);
-                if (!wanted.HasValue) return;
-                int delta = wanted.Value - CarrierSpeed(identity.NativeType);
-                if (delta == 0) return;
-                int step = unit->r_CurrentSpeed2 + delta;
-                unit->r_CurrentSpeed2 = (ushort)Math.Max(1, Math.Min(ushort.MaxValue, step));
+                // The original applies the march cap and then terrain to this input.
+                original(manager, unitId, flag);
                 Interlocked.Increment(ref Applied);
             }
-            catch (Exception error)
+            finally
             {
-                RuntimeHealth.Failure(log, "unit-variant-values/speed", false, "Variant speed failed: " + error.Message);
+                if (unit->r_GlobalId == globalId && unit->r_CurrentSpeed == effective)
+                    unit->r_CurrentSpeed = previous;
             }
         }
     }

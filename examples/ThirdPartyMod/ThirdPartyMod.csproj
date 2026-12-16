@@ -49,6 +49,7 @@
     <Compile Include="PopularityExample.cs" />
     <Compile Include="BuildingTooltipExample.cs" />
     <Compile Include="PathfindingReplacementExample.cs" />
+    <Compile Include="TribeCommandExample.cs" />
     <Compile Include="SaveDataExample.cs" />
     <Compile Include="CustomGoodsExample.cs" />
     <Compile Include="GoodsWalletExample.cs" />

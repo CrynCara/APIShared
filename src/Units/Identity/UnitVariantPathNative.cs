@@ -94,8 +94,10 @@ namespace APIShared.Units
         private static long module;
         private static bool[] restricted = new bool[Types];
         // Units whose ladder mode this owner changed: slot -> GlobalId.
-        private static readonly Dictionary<int, uint> laddered = new Dictionary<int, uint>();
+        private static readonly Dictionary<int, (uint GlobalId, ushort Previous, ushort Applied)> laddered =
+            new Dictionary<int, (uint, ushort, ushort)>();
         private static readonly List<int> stale = new List<int>();
+        private static readonly Dictionary<uint, int> activeIdentities = new Dictionary<uint, int>();
         private static ManualLogSource log;
         private static string unavailable = "Variant pathfinding is not initialised.";
 
@@ -236,7 +238,7 @@ namespace APIShared.Units
             }
 
             if (!ApiShared.ForMod(APISharedPlugin.PluginGuid).TryGetMissionLifecycle(out var lifecycle, out var diagnostic) ||
-                !lifecycle.TryRegisterObserver("unit-variant-path", _ => Clear(), _ => Clear(), null, out diagnostic))
+                !lifecycle.TryRegisterObserver("unit-variant-path", null, _ => Clear(), null, out diagnostic))
             {
                 unavailable = "Variant pathfinding needs mission lifecycle: " + diagnostic?.Reason;
                 throw new InvalidOperationException(unavailable);
@@ -298,7 +300,47 @@ namespace APIShared.Units
         {
             var current = Volatile.Read(ref table);
             if (current == null) return;
-            lock (Gate) { current.Clear(); laddered.Clear(); }
+            lock (Gate) { current.Clear(); laddered.Clear(); activeIdentities.Clear(); }
+        }
+
+        // Also used by the identity publisher while the engine is still held.
+        internal static void Refresh() => Tick(0);
+
+        internal static void UpdateMember(int slot, uint globalId, UnitIdentitySnapshot identity, UnitVariantValues values)
+        {
+            var current = Volatile.Read(ref table);
+            if (current == null || !IsReady) return;
+            lock (Gate)
+            {
+                if (values?.PathfindingAs is int type && !identity.IsPendingRecruitment &&
+                    current.Set(slot, globalId, Encode(type, identity.NativeType, restricted)))
+                {
+                    activeIdentities[globalId] = slot;
+                    ApplyLadderMode(slot, globalId, LadderMode(type));
+                    return;
+                }
+                current.Remove(slot, globalId);
+                activeIdentities.Remove(globalId);
+                if (laddered.TryGetValue(slot, out var previous) && previous.GlobalId == globalId) RestoreLadderMode(slot);
+            }
+        }
+
+        internal static bool TryGetEffectiveType(uint globalId, out eChimps type, out bool surfaceDiffers)
+        {
+            type = default;
+            surfaceDiffers = false;
+            var current = Volatile.Read(ref table);
+            if (globalId == 0 || current == null || !IsReady || Volatile.Read(ref rows).Length == 0) return false;
+            lock (Gate)
+            {
+                if (!activeIdentities.TryGetValue(globalId, out int slot) ||
+                    !current.TryRead(slot, globalId, out int encoded) ||
+                    !UnitAccess.TryGetById(slot, out GameUnit* unit, out _) || unit->r_GlobalId != globalId ||
+                    !UnitAccess.IsReallyAlive(unit)) return false;
+                type = (eChimps)((encoded & TypeMask) - 1);
+                surfaceDiffers = (encoded & SurfaceDiffers) != 0;
+                return true;
+            }
         }
 
         private static void Tick(int ignored)
@@ -310,8 +352,9 @@ namespace APIShared.Units
                 var wanted = Volatile.Read(ref rows);
                 lock (Gate)
                 {
-                    if (wanted.Length == 0 && current.ActiveCount == 0 && laddered.Count == 0) { Mirror(); return; }
+                    if (wanted.Length == 0 && current.ActiveCount == 0 && laddered.Count == 0) return;
                     current.Begin();
+                    activeIdentities.Clear();
                     foreach (var row in wanted)
                     {
                         var members = UnitIdentityRuntime.Instance.Members(row.Definition);
@@ -321,6 +364,7 @@ namespace APIShared.Units
                             if (member.IsPendingRecruitment) continue; // still a peasant walking to the barracks
                             int value = Encode(row.Type, member.NativeType, restricted);
                             if (value == 0 || !current.Set(member.UnitId, member.GlobalId, value)) continue;
+                            activeIdentities[member.GlobalId] = member.UnitId;
                             ApplyLadderMode(member.UnitId, member.GlobalId, LadderMode(row.Type));
                         }
                     }
@@ -341,9 +385,12 @@ namespace APIShared.Units
 
         private static void ApplyLadderMode(int slot, uint globalId, ushort mode)
         {
-            if (!GameUnitManagerAPI.Instance.TryGetUnitById(slot, out GameUnit* unit) || unit == null || unit->r_GlobalId != globalId) return;
-            laddered[slot] = globalId;
-            if (unit->r_PathConnectionMode == mode) return;
+            if (!UnitAccess.TryGetById(slot, out GameUnit* unit, out _) || unit->r_GlobalId != globalId) return;
+            ushort live = unit->r_PathConnectionMode;
+            bool retained = laddered.TryGetValue(slot, out var previous) && previous.GlobalId == globalId && previous.Applied == live;
+            if (!retained && live == mode) { laddered.Remove(slot); return; }
+            laddered[slot] = (globalId, retained ? previous.Previous : live, mode);
+            if (live == mode) return;
             unit->r_PathConnectionMode = mode;
             Interlocked.Increment(ref LadderModeWrites);
         }
@@ -353,17 +400,18 @@ namespace APIShared.Units
         {
             stale.Clear();
             foreach (var entry in laddered)
-                if (!current.TryRead(entry.Key, entry.Value, out _)) stale.Add(entry.Key);
-            foreach (int slot in stale)
-            {
-                uint globalId = laddered[slot];
-                laddered.Remove(slot);
-                if (!GameUnitManagerAPI.Instance.TryGetUnitById(slot, out GameUnit* unit) || unit == null || unit->r_GlobalId != globalId) continue;
-                ushort mode = LadderMode((int)unit->r_UnitChimp);
-                if (unit->r_PathConnectionMode == mode) continue;
-                unit->r_PathConnectionMode = mode;
-                Interlocked.Increment(ref LadderModeWrites);
-            }
+                if (!current.TryRead(entry.Key, entry.Value.GlobalId, out _)) stale.Add(entry.Key);
+            foreach (int slot in stale) RestoreLadderMode(slot);
+        }
+
+        private static void RestoreLadderMode(int slot)
+        {
+            var previous = laddered[slot];
+            laddered.Remove(slot);
+            if (!UnitAccess.TryGetById(slot, out GameUnit* unit, out _) || unit->r_GlobalId != previous.GlobalId ||
+                unit->r_PathConnectionMode != previous.Applied || previous.Previous == previous.Applied) return;
+            unit->r_PathConnectionMode = previous.Previous;
+            Interlocked.Increment(ref LadderModeWrites);
         }
 
         private static void Mirror()

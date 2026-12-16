@@ -25,8 +25,8 @@ namespace APIShared.Units
     //   is gone after the entry. The entry stub stores the id (0 for a foreign manager) in the caller's free r9 home slot
     //   [rsp+0x20]; the Extender's own entry-side hook (0x19B64E) uses [rsp+0x18]. The Extender's hook at 0x19B786 displaces
     //   0x19B786..0x19B795 (table read, rdi restore, first imul), so the second stub ends right before it (0x19B777..0x19B785)
-    //   and redirects the read's index register r10 so that [r10+rdi+0x2DA8F0] addresses the variant's table entry.
-    //   An Extender per-type range set for the carrier therefore still wins in this check (it overwrites ecx afterwards).
+    //   and evaluates the verified leaf tail using the explicit variant range. The unmarked path continues through
+    //   the Extender's own table read. The carrier's earlier special attack prerequisites still apply.
     // Lookups are native: a per-slot table (UnitVariantSlotTable) holds range and GlobalId, rebuilt after every simulation
     // tick from the identity marks (deterministic on every peer) and cleared on mission start and end.
     // - Projectile flight: the init leaf 0xA1DB0 (projectile manager rcx -> r9, projectile id -> rdx = id*0xE8, type r8d ->
@@ -195,7 +195,7 @@ namespace APIShared.Units
 
             // Hooks are live with an empty table; without maintenance no range may be accepted.
             if (!ApiShared.ForMod(APISharedPlugin.PluginGuid).TryGetMissionLifecycle(out var lifecycle, out var diagnostic) ||
-                !lifecycle.TryRegisterObserver("unit-variant-range", _ => Clear(), _ => Clear(), null, out diagnostic))
+                !lifecycle.TryRegisterObserver("unit-variant-range", null, _ => Clear(), null, out diagnostic))
             {
                 unavailable = "Variant attack range needs mission lifecycle: " + diagnostic?.Reason;
                 throw new InvalidOperationException(unavailable);
@@ -218,6 +218,19 @@ namespace APIShared.Units
             var current = Volatile.Read(ref table);
             if (current == null) return;
             lock (Gate) current.Clear();
+        }
+
+        internal static void Refresh() => Tick(0);
+
+        internal static void UpdateMember(int slot, uint globalId, UnitIdentitySnapshot identity, UnitVariantValues values)
+        {
+            var current = Volatile.Read(ref table);
+            if (current == null || !IsReady) return;
+            lock (Gate)
+            {
+                if (values?.AttackRange is int range && !identity.IsPendingRecruitment) current.Set(slot, globalId, range);
+                else current.Remove(slot, globalId);
+            }
         }
 
         private static void Tick(int ignored)
@@ -302,11 +315,18 @@ namespace APIShared.Units
             asm.mov(r8d, __dword_ptr[rax + r8]);
             asm.mov(rax, tableAddress);
             asm.cmp(r8d, __dword_ptr[rax + r11 * 8 + 4]); asm.jne(keep);
-            asm.cmp(__dword_ptr[rax + r11 * 8], 0); asm.je(keep);
-            // The following read is mov ecx,[r10+rdi+0x2DA8F0] (rdi = image base): point it at the entry's range.
-            asm.lea(rax, __qword_ptr[rax + r11 * 8 - RangeTableRva]);
-            asm.sub(rax, rdi);
-            asm.mov(r10, rax);
+            asm.mov(ecx, __dword_ptr[rax + r11 * 8]);
+            asm.test(ecx, ecx); asm.je(keep);
+            // 19B786's audited leaf tail. The Extender overrides the table read in
+            // this tail, so an explicit variant takes the same compare directly.
+            asm.pop(rax);
+            asm.mov(rdi, __qword_ptr[rsp + 0x10]);
+            asm.imul(edx, edx);
+            asm.imul(ecx, ecx);
+            asm.add(edx, r9d);
+            asm.cmp(edx, ecx);
+            asm.setle(al);
+            asm.ret();
             asm.Label(ref keep);
             asm.pop(rax);
         }

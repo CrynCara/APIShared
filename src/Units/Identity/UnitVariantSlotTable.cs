@@ -46,6 +46,11 @@ namespace APIShared.Units
             return true;
         }
 
+        internal void Remove(int slot, uint globalId)
+        {
+            if (TryRead(slot, globalId, out _)) Volatile.Write(ref entries[slot], 0L);
+        }
+
         internal void End()
         {
             int kept = 0;

@@ -290,7 +290,8 @@ or refuses it. It atomically decreases cargo and increases physical stock, using
 the same native-plus-virtual pool limits. It does not read/write gold, debit an
 external native cargo field, move actors or make an unrelated consumer save update
 atomic. Keep related custody updates inside the consumer's existing protected save
-boundary. Granary storage does not make a good edible or add ration consumption.
+boundary. Granary storage does not make a good edible or add ration consumption;
+register the good with [FoodRations](FOOD_RATIONS.md) for that.
 
 ### Checkpoints and bounded retries
 

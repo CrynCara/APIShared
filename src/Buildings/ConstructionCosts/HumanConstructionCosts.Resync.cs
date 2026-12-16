@@ -24,7 +24,7 @@ namespace APIShared.Buildings
 
         internal static void RegisterResync()
         {
-            if (!MultiplayerResyncData.TryRegister<HumanConstructionLedger[]>(APISharedPlugin.PluginGuid,
+            if (!MultiplayerResync.TryRegister<HumanConstructionLedger[]>(APISharedPlugin.PluginGuid,
                 "human-construction-payments", 1, MaximumRepairBytes, CaptureRepair, PrepareRepair, CommitRepair, out string reason))
                 throw new InvalidOperationException("Human construction payment repair unavailable: " + reason);
         }

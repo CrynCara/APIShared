@@ -22,8 +22,12 @@ public sealed class FearPopularityIlTests
         using(var context=new ILContext(definition.Definition)) {
             context.Invoke(il=>{
                 var plan=FearPopularityIl.PlayerSites(il);
-                CollectionAssert.AreEquivalent(Enum.GetValues(typeof(PopularitySource)),plan.Reads.Values.Distinct().ToArray());
+                CollectionAssert.AreEquivalent(Enum.GetValues(typeof(PopularitySource)).Cast<PopularitySource>()
+                    .Where(source => source != PopularitySource.FoodVarietyPopModifierFiveOrMoreTypes).ToArray(),
+                    plan.Reads.Values.Distinct().ToArray());
                 Assert.IsTrue(PopularityPlayerIl.Apply(il));
+                Assert.AreEqual(1, il.Body.Instructions.Count(instruction =>
+                    instruction.Operand is Mono.Cecil.MethodReference called && called.Name == "ResolveVariety"));
             });
             var generated=definition.Generate();
             var signature=(method.IsStatic?Enumerable.Empty<Type>():new[]{method.DeclaringType})

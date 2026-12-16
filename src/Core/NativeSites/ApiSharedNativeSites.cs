@@ -36,6 +36,7 @@ namespace APIShared
         internal const string PlayerViewNetwork = "Players.ViewNetworkIdentity";
         internal const string PlayerControlInput = "Players.ControlInput";
         internal const string MapperCamera = "Presentation.MapperSelectionCamera";
+        internal const string UnitOrders = "Units.PlayerOrders";
 
         internal static NativeSiteSpan[] MapperCameraSpans() => new[] {
             Exclusive(Presentation.MapperCameraNative.Rva, Presentation.MapperCameraNative.DisplacedLength),
@@ -252,6 +253,7 @@ namespace APIShared
             Group(AllyTransfersNative.SiteName, AllyTransfersNative.Spans()),
             Group(NativeStorageNativeRuntime.SiteName, NativeStorageNativeRuntime.Spans()),
             Group(NativeStockpileNativeDefinition.SiteName, NativeStockpileNativeDefinition.Spans()),
+            Group(FoodRationsNativeDefinition.SiteGroup, FoodRationsNativeDefinition.Spans()),
             Group(AssassinPath, AssassinPathSpans()),
             Group(AssassinAttack, AssassinAttackSpans()),
             Group(AssassinRetarget, AssassinRetargetSpans()),
@@ -282,6 +284,8 @@ namespace APIShared
             Group(Pathfinding.TileRefreshNative.Site, Pathfinding.TileRefreshNative.Spans()),
             Group(WorldMutations.TerrainCellEditNative.SiteGroup, WorldMutations.TerrainCellEditNative.Spans()),
             Group(Pathfinding.PclReachabilityNative.Site, Pathfinding.PclReachabilityNative.Spans()),
+            Group(Pathfinding.GroundPortalNative.Site, Pathfinding.GroundPortalNative.Spans()),
+            Group(Pathfinding.GroundPortalMixedNative.Site, Pathfinding.GroundPortalMixedNative.Spans()),
             Group(AllyTransferChatNative.Site, AllyTransferChatNative.Spans()),
             Group("Units.AiMilitary.Calls", Units.AiMilitary.Native.AiMilitaryNativeBindings.CallOnlySpans()),
             Group(Units.AiMilitary.Native.AiRaidAdmissionNative.SiteName, Units.AiMilitary.Native.AiRaidAdmissionNative.Spans()),

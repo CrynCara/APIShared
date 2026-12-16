@@ -24,13 +24,10 @@ namespace APIShared.Units.AiMilitary
 
         internal void RegisterResync()
         {
-            if (!MultiplayerResyncData.TryRegisterWithCheckpoint<RepairState>(APISharedPlugin.PluginGuid,
+            if (!MultiplayerResync.TryRegister<RepairState>(APISharedPlugin.PluginGuid,
                 AiMilitarySaveComparison.RecordId, RepairSchema, MaximumRepairBytes,
-                CaptureRepair, PrepareRepair, CommitRepair, CaptureCheckpoint, out string reason))
+                CaptureRepair, PrepareRepair, CommitRepair, out string reason, BeginRepair, CompleteRepair, checkpoint: CaptureCheckpoint, automatic: true))
                 throw new InvalidOperationException("AI military resync data unavailable: " + reason);
-            if (!MultiplayerResyncEvents.TryRegister(APISharedPlugin.PluginGuid, AiMilitarySaveComparison.RecordId,
-                BeginRepair, CompleteRepair, out reason))
-                throw new InvalidOperationException("AI military resync lifecycle unavailable: " + reason);
         }
 
         private void BeginRepair() => repairing = true;

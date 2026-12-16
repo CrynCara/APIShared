@@ -349,32 +349,40 @@ namespace APISharedTests
         }
 
         [TestMethod]
-        public void OwnerChargeIsAValueAndIsGuarded()
+        public void OwnerChargeSettlesByNativeOutcome()
         {
-            Assert.ThrowsExactly<ArgumentNullException>(() => new UnitVariantRecruitCharge("x", null, (p, u, g) => true));
-            Assert.ThrowsExactly<ArgumentNullException>(() => new UnitVariantRecruitCharge("x", p => true, null));
-            Assert.AreEqual("custom cost", new UnitVariantRecruitCharge(null, p => true, (p, u, g) => true).Description);
-            var paid = new List<(int, int, uint)>();
-            var charge = new UnitVariantRecruitCharge("1 lamellar", p => p == 2, (p, u, g) => { paid.Add((p, u, g)); return p == 2; });
+            Assert.ThrowsExactly<ArgumentNullException>(() => new UnitVariantRecruitCharge("x", null));
+            Assert.ThrowsExactly<ArgumentNullException>(() => new UnitVariantRecruitReservation(null, () => { }));
+            Assert.AreEqual("custom cost", new UnitVariantRecruitCharge(null, _ => null).Description);
+            var paid = new List<(int, uint)>();
+            int released = 0;
+            var charge = new UnitVariantRecruitCharge("1 lamellar", p => p == 2
+                ? new UnitVariantRecruitReservation((id, global) => paid.Add((id, global)), () => released++) : null);
             var row = new UnitVariantValues { RecruitCharge = charge };
             Assert.IsTrue(row.Validate(out string reason), reason);
-            Assert.IsFalse(row.IsEmpty);
-            Assert.IsTrue(row.HasRecruitment);
             Assert.IsTrue(row.HasRecruitCosts);
             Assert.AreSame(charge, row.Copy().RecruitCharge);
-            Assert.IsFalse(new UnitVariantValues { RecruitBuilding = "a:b" }.HasRecruitCosts);
 
-            Assert.IsTrue(UnitVariantRecruitment.CanPay(charge, "o", "v", 2));
-            Assert.IsFalse(UnitVariantRecruitment.CanPay(charge, "o", "v", 3));
-            var throwing = new UnitVariantRecruitCharge("bad", p => throw new InvalidOperationException("x"), (p, u, g) => throw new InvalidOperationException("y"));
-            Assert.IsFalse(UnitVariantRecruitment.CanPay(throwing, "o", "bad", 1), "an exception refuses the recruit");
-            long failed = UnitVariantRecruitment.ChargesFailed, done = UnitVariantRecruitment.ChargesPaid;
-            Assert.IsTrue(UnitVariantRecruitment.PayCharge(charge, "o", "v", 2, 17, 99u));
-            Assert.IsFalse(UnitVariantRecruitment.PayCharge(charge, "o", "v", 3, 18, 100u));
-            Assert.IsFalse(UnitVariantRecruitment.PayCharge(throwing, "o", "bad", 1, 19, 101u), "an exception counts as not charged");
-            CollectionAssert.AreEqual(new[] { (2, 17, 99u), (3, 18, 100u) }, paid);
-            Assert.AreEqual(done + 1, UnitVariantRecruitment.ChargesPaid);
-            Assert.AreEqual(failed + 2, UnitVariantRecruitment.ChargesFailed);
+            Assert.IsNull(UnitVariantRecruitment.Reserve(charge, "o", "v", 3));
+            Assert.IsNull(UnitVariantRecruitment.Reserve(new UnitVariantRecruitCharge("bad", p => throw new InvalidOperationException()),
+                "o", "bad", 1));
+            var accepted = UnitVariantRecruitment.Reserve(charge, "o", "v", 2);
+            var rejected = UnitVariantRecruitment.Reserve(charge, "o", "v", 2);
+            UnitVariantRecruitment.Settle(accepted, true, 17, 99u, "o", "v");
+            UnitVariantRecruitment.Settle(rejected, false, 0, 0u, "o", "v");
+            CollectionAssert.AreEqual(new[] { (17, 99u) }, paid);
+            Assert.AreEqual(1, released);
+        }
+
+        [TestMethod]
+        public void LordTranslationDecodesEscapesAndIgnoresUnrelatedNestedFields()
+        {
+            string json = "{\"meta\":{\"bodyguard_type\":\"ARCHER\"},\"lord\":{\"defensive_troops\":[\"ARCH\\u0045R\",22]}}";
+            var plan = new UnitVariantLordFiles.LordPlan();
+            string translated = UnitVariantLordFiles.Translate(json, plan, out int changed);
+            Assert.AreEqual(1, changed);
+            CollectionAssert.AreEqual(new[] { (int)eChimps.CHIMP_TYPE_ARCHER, 22 }, plan.Numbers["defensive_troops"]);
+            StringAssert.Contains(translated, "\"bodyguard_type\":\"ARCHER\"");
         }
 
         private static byte[] MapImage(byte[] file)

@@ -100,8 +100,12 @@ namespace APISharedTests
             // Flight: the original per-type store comes first, the launch store last.
             Assert.AreEqual(0, IndexOf(flight, stub, Mnemonic.Mov, i => i.Op1Kind == OpKind.Memory && i.MemoryDisplacement64 == 0x2DAEA0));
             Assert.IsTrue(IndexOf(flight, stub, Mnemonic.Mov, i => i.Op0Kind == OpKind.Memory && i.MemoryDisplacement64 == (ulong)UnitVariantRangeNative.LaunchOffset) > 0);
-            // Reach: r10 is set after the original instructions and rax is restored last.
-            Assert.IsTrue(IndexOf(reach, stub, Mnemonic.Mov, i => i.Op0Register == Register.R10) > IndexOf(reach, stub, Mnemonic.Sub, i => i.Op0Register == Register.EDX));
+            // The variant branch tests the final distance and restores the original leaf's rdi.
+            int restore = IndexOf(reach, stub, Mnemonic.Mov, i => i.Op0Register == Register.RDI);
+            int compare = IndexOf(reach, stub, Mnemonic.Cmp, i => i.Op0Register == Register.EDX && i.Op1Register == Register.ECX);
+            Assert.IsTrue(restore > IndexOf(reach, stub, Mnemonic.Sub, i => i.Op0Register == Register.EDX));
+            Assert.IsTrue(compare > restore);
+            Assert.IsTrue(IndexOf(reach, stub, Mnemonic.Setle, i => i.Op0Register == Register.AL) > compare);
         }
 
         [UnmanagedFunctionPointer(CallingConvention.Cdecl)]

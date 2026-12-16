@@ -53,26 +53,40 @@ namespace APIShared.Multiplayer
         private Registration[] registrations = Array.Empty<Registration>();
         private Registration[] current = Array.Empty<Registration>();
         private int inProgress, sealedRegistrations, faulted;
-        private long world, repair;
+        private long world, repair, revision;
+        internal long Revision => Interlocked.Read(ref revision);
         internal MultiplayerResyncRegistry(Action<string, string, string, long, Exception> fault) => this.fault = fault;
         internal bool IsInProgress => Volatile.Read(ref inProgress) != 0;
         internal bool TryRegister(string owner, string id, Action started, Action completed, out string reason, int order)
+            => TryBundle(owner, id, started, completed, out reason, order, null, null);
+
+        internal delegate bool Admit(out string reason);
+
+        // Allocate and check the whole ordered snapshot before reserving a record.
+        // BeginWorld seals under this same lock, so it cannot see half of a bundle.
+        internal bool TryBundle(string owner, string id, Action started, Action completed,
+            out string reason, int order, Action freeze, Admit admit)
         {
             if (string.IsNullOrWhiteSpace(owner) || string.IsNullOrWhiteSpace(id) || started == null || completed == null)
             { reason = "An owner, registration ID and both callbacks are required."; return false; }
             lock (sync)
             {
                 if (sealedRegistrations != 0) { reason = "Resync registrations must precede the first native world."; return false; }
+                string freezeId = id + "/freeze";
                 foreach (var old in registrations)
-                    if (old.Owner == owner && old.Id == id) { reason = "Duplicate resync owner/registration ID."; return false; }
-                var next = new Registration[registrations.Length + 1];
+                    if (old.Owner == owner && (old.Id == id || (freeze != null && old.Id == freezeId)))
+                    { reason = "Duplicate resync owner/registration ID."; return false; }
+                var next = new Registration[registrations.Length + (freeze == null ? 1 : 2)];
                 Array.Copy(registrations, next, registrations.Length);
+                if (freeze != null)
+                    next[registrations.Length] = new Registration { Owner = owner, Id = freezeId, Order = -100, Started = freeze, Completed = () => { } };
                 next[next.Length - 1] = new Registration { Owner = owner, Id = id, Order = order, Started = started, Completed = completed };
                 Array.Sort(next, (a, b) => {
                     int value = a.Order.CompareTo(b.Order);
                     if (value == 0) value = string.CompareOrdinal(a.Owner, b.Owner);
                     return value != 0 ? value : string.CompareOrdinal(a.Id, b.Id);
                 });
+                if (admit != null && !admit(out reason)) return false;
                 Volatile.Write(ref registrations, next);
             }
             reason = string.Empty; return true;
@@ -86,13 +100,14 @@ namespace APIShared.Multiplayer
         internal void EndWorld(long session)
         { if (world == session) { world = 0; Volatile.Write(ref faulted, 0); RetireRepair(); } }
         private void RetireRepair()
-        { Volatile.Write(ref inProgress, 0); current = Array.Empty<Registration>(); }
+        { Interlocked.Increment(ref revision); Volatile.Write(ref inProgress, 0); current = Array.Empty<Registration>(); }
 
         internal void Start(int entryPhase)
         {
             if (entryPhase != 0 || IsInProgress || Volatile.Read(ref registrations).Length == 0) return;
             current = Volatile.Read(ref registrations);
             repair++;
+            Interlocked.Increment(ref revision);
             Volatile.Write(ref inProgress, 1);
             Publish(current, true);
         }

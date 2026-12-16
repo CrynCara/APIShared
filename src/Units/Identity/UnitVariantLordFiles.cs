@@ -2,10 +2,9 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
-using System.Text;
-using System.Text.RegularExpressions;
 using System.Threading;
 using APIShared.Economy;
+using APIShared.Buildings.Variants;
 using APIShared.Internal;
 using BepInEx.Logging;
 using HarmonyLib;
@@ -69,6 +68,7 @@ namespace APIShared.Units
         private static readonly HashSet<uint> Decided = new HashSet<uint>();
         private static readonly Dictionary<(int, int), int> ShareCounter = new Dictionary<(int, int), int>();
         private static object world;
+        private static string lordFileRoot;
         private static int scanTicks;
         // The player whose 0x40740 call is running on the simulation thread (0 = none), set by Begin and cleared by End.
         private static int windowPlayer, windowThread;
@@ -102,6 +102,7 @@ namespace APIShared.Units
         internal static void Initialize(CrusaderLibraryLoadContext context, string hash, ManualLogSource logger)
         {
             log = logger;
+            lordFileRoot = UnityEngine.Application.persistentDataPath;
             if (!string.Equals(hash, ApiSharedRuntime.SupportedHash, StringComparison.OrdinalIgnoreCase)) return;
             module = context.ModuleHandle.ToInt64();
             harmony = new Harmony(APISharedPlugin.PluginGuid + ".unit-variant-lord-files");
@@ -134,48 +135,41 @@ namespace APIShared.Units
             catch (Exception error) { NativeApiLog.Info(log, "Lord file troop names not translated: " + error.Message); }
         }
 
-        private static Regex FieldPattern(string field) =>
-            new Regex("\"" + Regex.Escape(field) + "\"\\s*:\\s*(\\[[^\\]]*\\]|\"[^\"]*\"|-?\\d+)", RegexOptions.CultureInvariant);
-
-        // Rewrites names to numbers; fills plan (numbers and variants per position) when given.
+        // A single structural pass drives both the text sent to Vanilla and the slot plan.
         internal static string Translate(string json, LordPlan plan, out int changed)
         {
-            int count = 0;
+            changed = 0;
+            if (!(DependencyFreeJson.Parse(json) is Dictionary<string, object> root)) return json;
+            var fields = root.TryGetValue("lord", out object lord) && lord is Dictionary<string, object> nested ? nested : root;
             var entries = UnitIdentityRuntime.Instance.Catalog;
             foreach (string field in ListFields.Concat(SingleFields))
             {
-                bool list = Array.IndexOf(ListFields, field) >= 0;
-                json = FieldPattern(field).Replace(json, m =>
+                if (!fields.TryGetValue(field, out object value)) continue;
+                bool array = Array.IndexOf(ListFields, field) >= 0;
+                if (array && !(value is List<object>)) continue;
+                var items = array ? (List<object>)value : new List<object> { value };
+                var numbers = new int[items.Count];
+                var variants = new (string, string)?[items.Count];
+                for (int i = 0; i < items.Count; i++)
                 {
-                    string value = m.Groups[1].Value;
-                    string[] items = list && value.StartsWith("[", StringComparison.Ordinal)
-                        ? value.Substring(1, value.Length - 2).Split(',') : new[] { value };
-                    var numbers = new int[items.Length]; var variants = new (string, string)?[items.Length];
-                    var text = new StringBuilder();
-                    for (int i = 0; i < items.Length; i++)
+                    if (items[i] is string name)
                     {
-                        string item = items[i].Trim();
-                        if (item.StartsWith("\"", StringComparison.Ordinal))
-                        {
-                            string name = item.Trim('"');
-                            numbers[i] = Resolve(entries, name, out variants[i]);
-                            count++;
-                        }
-                        else int.TryParse(item, out numbers[i]);
-                        if (i > 0) text.Append(", ");
-                        text.Append(numbers[i]);
+                        numbers[i] = Resolve(entries, name, out variants[i]);
+                        items[i] = numbers[i];
+                        changed++;
                     }
-                    if (plan != null)
-                    {
-                        plan.Numbers[field] = numbers; plan.Variants[field] = variants;
-                        if (variants.Any(v => v.HasValue)) plan.HasVariants = true;
-                    }
-                    string result = list && value.StartsWith("[", StringComparison.Ordinal) ? "[" + text + "]" : text.ToString();
-                    return m.Value.Substring(0, m.Value.Length - value.Length) + result;
-                });
+                    else if (items[i] is int number)
+                        numbers[i] = number;
+                }
+                if (!array) fields[field] = items[0];
+                if (plan != null)
+                {
+                    plan.Numbers[field] = numbers;
+                    plan.Variants[field] = variants;
+                    if (variants.Any(v => v.HasValue)) plan.HasVariants = true;
+                }
             }
-            changed = count;
-            return json;
+            return changed == 0 ? json : DependencyFreeJson.SerializeCompact(root);
         }
 
         internal static int Resolve(UnitCatalogEntry[] entries, string name, out (string, string)? variant)
@@ -193,19 +187,20 @@ namespace APIShared.Units
         // Plan of a lord by its file name, read from the custom/extended lord folders on first use.
         private static LordPlan PlanFor(string lordName)
         {
-            if (string.IsNullOrWhiteSpace(lordName)) return null;
+            if (string.IsNullOrWhiteSpace(lordName) || lordName.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0) return null;
+            EnsureWorld();
             lock (Gate)
             {
                 if (Plans.TryGetValue(lordName, out LordPlan cached)) return cached;
                 LordPlan plan = null;
                 try
                 {
-                    string root = UnityEngine.Application.persistentDataPath;
                     foreach (string dir in new[] { "CustomLords", "ExtendedLords" })
                     {
-                        string folder = Path.Combine(root, dir);
+                        string folder = Path.Combine(lordFileRoot, dir);
                         if (!Directory.Exists(folder)) continue;
-                        string file = Directory.GetFiles(folder, lordName + ".lordjson", SearchOption.AllDirectories).FirstOrDefault();
+                        string file = Directory.GetFiles(folder, lordName + ".lordjson", SearchOption.AllDirectories)
+                            .OrderBy(path => path, StringComparer.OrdinalIgnoreCase).FirstOrDefault();
                         if (file == null) continue;
                         plan = new LordPlan();
                         Translate(File.ReadAllText(file), plan, out _);
@@ -218,10 +213,17 @@ namespace APIShared.Units
                 }
                 catch (Exception error) { NativeApiLog.Info(log, "Lord file of '" + lordName + "' unreadable: " + error.Message); plan = null; }
                 if (plan == null) NativeApiLog.Info(log, "Lord '" + lordName + "': no troop variants in its lord file (or file not found under " +
-                    UnityEngine.Application.persistentDataPath + ").");
+                    lordFileRoot + ").");
                 Plans[lordName] = plan;
                 return plan;
             }
+        }
+
+        private static bool AllowsRecruitment()
+        {
+            var clock = MissionLifecycleService.NativeClock;
+            return clock != null && !clock.Context.Mode.IsRealMultiplayer &&
+                BuildingVariantLordFiles.AllowsLordFileRules(clock.Context.Mode.Kind);
         }
 
         // ---- recruitment ----
@@ -231,7 +233,7 @@ namespace APIShared.Units
         {
             if (context.Operation != AiMarketOperation.Recruitment || module == 0 || context.PlayerId < 1 || context.PlayerId > 8) return 0;
             UnitVariantBuildingAdmission.Clear(context.PlayerId);
-            if (MissionLifecycleService.NativeClock?.Context.Mode.IsRealMultiplayer == true) return 0;
+            if (!AllowsRecruitment()) return 0;
             string lordName = GameAIManagerAPI.Instance.GetCustomAILordNameByPlayerId(context.PlayerId);
             if (SeenPlayers.Add(context.PlayerId)) NativeApiLog.Info(log, "AI recruitment of player " + context.PlayerId + ": lord '" + lordName + "'.");
             LordPlan plan = PlanFor(lordName);
@@ -260,7 +262,7 @@ namespace APIShared.Units
             if (module == 0 || player < 1 || player > 8 || carrier <= 0) return null;
             // Taken first, so a record never outlives the recruit it was written for.
             bool recorded = AiRaidAdmissionNative.TakeContext(player, out int kind, out int type, out int moat, out int subrole) && type == carrier;
-            if (MissionLifecycleService.NativeClock?.Context.Mode.IsRealMultiplayer == true) return null;
+            if (!AllowsRecruitment()) return null;
             if (!GamePlayerManagerAPI.Instance.IsAIPlayer(player)) return null;
             LordPlan plan = PlanFor(GameAIManagerAPI.Instance.GetCustomAILordNameByPlayerId(player));
             if (plan == null || !plan.VariantEntries.TryGetValue(carrier, out var entries)) return null;
@@ -341,8 +343,17 @@ namespace APIShared.Units
         {
             object current = MissionLifecycleService.NativeWorld;
             if (ReferenceEquals(current, world)) return;
-            lock (Gate) { Known.Clear(); Decided.Clear(); ShareCounter.Clear(); }
-            world = current;
+            lock (Gate)
+            {
+                if (ReferenceEquals(current, world)) return;
+                Plans.Clear();
+                Open.Clear();
+                SeenPlayers.Clear();
+                Known.Clear();
+                Decided.Clear();
+                ShareCounter.Clear();
+                world = current;
+            }
         }
 
         private static HashSet<int> PendingOf(int player)
@@ -373,7 +384,7 @@ namespace APIShared.Units
             int defence = s.Defence, raid = s.Raid, wall = s.Wall;
             foreach (int id in fresh.OrderBy(x => x))
             {
-                if (!GameUnitManagerAPI.Instance.TryGetUnitById(id, out GameUnit* unit) || unit == null) continue;
+                if (!UnitAccess.TryGetById(id, out GameUnit* unit, out _) || unit == null) continue;
                 int carrier = (int)unit->r_TransformIntoUnitOfType, role = *(ushort*)((byte*)unit + RoleOffset);
                 (string, string)? variant = null; int index = 0;
                 string field = UnitVariantRecruitSlots.FieldOfRole(role);
@@ -386,11 +397,10 @@ namespace APIShared.Units
                 string what = $"AI recruit {id} of player {s.Player}: carrier {carrier}, role 0x{role:X}, {field ?? "unknown field"}[{index}]";
                 if (!variant.HasValue) { NativeApiLog.Info(log, what + ": no variant."); continue; }
                 var v = variant.Value;
-                if (!UnitVariantRecruitment.TryAdmitLate(s.Player, carrier, v.Item1, v.Item2, out UnitVariantRecruitment.LateCharge charge, out string refused))
+                if (!UnitVariantRecruitment.CanMarkLate(v.Item1, v.Item2, out string refused))
                 { NativeApiLog.Info(log, what + ": " + v.Item1 + ":" + v.Item2 + " not given: " + refused); continue; }
                 if (!UnitIdentityRuntime.Instance.TryMarkAs(v.Item1, v.Item2, carrier, id, unit->r_GlobalId, out string reason))
                 { NativeApiLog.Info(log, what + ": " + v.Item1 + ":" + v.Item2 + " NOT marked: " + reason); continue; }
-                charge.Apply(id, unit->r_GlobalId);
                 Interlocked.Increment(ref Marked);
                 NativeApiLog.Info(log, what + ": marked as " + v.Item1 + ":" + v.Item2 + ".");
             }
@@ -412,7 +422,7 @@ namespace APIShared.Units
         {
             if (++scanTicks % 25 != 0 || module == 0 || Plans.Count == 0) return;
             if (scanTicks % 2500 == 0) NativeApiLog.Info(log, "AI variant recruitment scan: " + Plans.Count + " lord plan(s), " + Known.Sum(k => k.Value.Count) + " unit(s) seen.");
-            if (MissionLifecycleService.NativeClock?.Context.Mode.IsRealMultiplayer == true) return;
+            if (!AllowsRecruitment()) return;
             EnsureWorld();
             if (world == null) return;
             for (int player = 1; player <= 8; player++)
@@ -434,16 +444,16 @@ namespace APIShared.Units
                     // A single field known by the unit's role (bodyguard, economy protection, moat digger, siege troop) decides
                     // exactly; lists and unknown roles use the share.
                     (string, string)? picked;
-                    string single = GameUnitManagerAPI.Instance.TryGetUnitById(i + 1, out GameUnit* row) && row != null
+                    string single = UnitAccess.TryGetById(i + 1, out GameUnit* row, out _) && row != null
                         ? UnitVariantRecruitSlots.FieldOfRole(*(ushort*)((byte*)row + RoleOffset)) : null;
                     if (single != null && !UnitVariantRecruitSlots.IsList(single) && ListEntry(plan, single, 0, carrier, out var byRole)) picked = byRole;
                     else picked = ShareStep(player, carrier, plan, entries);
                     if (!picked.HasValue) continue;
                     var v = picked.Value;
-                    if (!UnitVariantRecruitment.TryAdmitLate(player, carrier, v.Item1, v.Item2, out UnitVariantRecruitment.LateCharge charge, out string refused))
+                    if (!UnitVariantRecruitment.CanMarkLate(v.Item1, v.Item2, out string refused))
                     { NativeApiLog.Info(log, $"AI unit {i + 1} of player {player} (carrier {carrier}): {v.Item1}:{v.Item2} not given: {refused}"); continue; }
                     if (UnitIdentityRuntime.Instance.TryMarkAs(v.Item1, v.Item2, carrier, i + 1, u.r_GlobalId, out string reason))
-                    { charge.Apply(i + 1, u.r_GlobalId); Interlocked.Increment(ref Marked); NativeApiLog.Info(log, $"AI unit {i + 1} of player {player} (carrier {carrier}, outside the recruitment call): marked as {v.Item1}:{v.Item2}."); }
+                    { Interlocked.Increment(ref Marked); NativeApiLog.Info(log, $"AI unit {i + 1} of player {player} (carrier {carrier}, outside the recruitment call): marked as {v.Item1}:{v.Item2}."); }
                     else NativeApiLog.Info(log, $"AI unit {i + 1} of player {player} (carrier {carrier}): {v.Item1}:{v.Item2} NOT marked: {reason}");
                 }
             }

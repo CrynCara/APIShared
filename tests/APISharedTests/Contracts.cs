@@ -35,7 +35,8 @@ namespace APISharedTests
                 foreach (MethodInfo method in type.GetMethods(BindingFlags.Public | BindingFlags.Instance | BindingFlags.Static | BindingFlags.DeclaredOnly))
                 {
                     if (!IsAuditedGateNativeType(type, method, null) &&
-                        !IsAuditedObservationPointer(type, method.Name, method.ReturnType))
+                        !IsAuditedObservationPointer(type, method.Name, method.ReturnType) &&
+                        !IsAuditedPathManagerProperty(type, method.Name, method.ReturnType))
                         AssertSafePublicType(method.ReturnType, $"{type.FullName}.{method.Name} return type");
                     foreach (ParameterInfo parameter in method.GetParameters())
                     {
@@ -70,21 +71,56 @@ namespace APISharedTests
                             parameter.Name == "context" && parameter.ParameterType == typeof(IntPtr))
                             continue;
                         if (!IsAuditedGateNativeType(type, method, parameter) &&
-                            !IsAuditedPclNativeParameter(type, method, parameter))
+                            !IsAuditedPclNativeParameter(type, method, parameter) &&
+                            !IsAuditedPathOutputParameter(type, method, parameter))
                             AssertSafePublicType(parameter.ParameterType, $"{type.FullName}.{method.Name} parameter {parameter.Name}");
                     }
                 }
                 if (!typeof(Delegate).IsAssignableFrom(type))
                     foreach (ConstructorInfo constructor in type.GetConstructors(BindingFlags.Public | BindingFlags.Instance | BindingFlags.DeclaredOnly))
                         foreach (ParameterInfo parameter in constructor.GetParameters())
-                            AssertSafePublicType(parameter.ParameterType, $"{type.FullName} constructor parameter {parameter.Name}");
+                            if (!IsAuditedPathRequestConstructor(type, constructor, parameter))
+                                AssertSafePublicType(parameter.ParameterType, $"{type.FullName} constructor parameter {parameter.Name}");
                 foreach (PropertyInfo property in type.GetProperties(BindingFlags.Public | BindingFlags.Instance | BindingFlags.Static | BindingFlags.DeclaredOnly))
-                    if (!IsAuditedObservationPointer(type, property.Name, property.PropertyType))
+                    if (!IsAuditedObservationPointer(type, property.Name, property.PropertyType) &&
+                        !IsAuditedPathManagerProperty(type, property.Name, property.PropertyType))
                         AssertSafePublicType(property.PropertyType, $"{type.FullName}.{property.Name} property type");
                 foreach (FieldInfo field in type.GetFields(BindingFlags.Public | BindingFlags.Instance | BindingFlags.Static | BindingFlags.DeclaredOnly))
                     AssertSafePublicType(field.FieldType, $"{type.FullName}.{field.Name} field type");
             }
         }
+        // Borrowed Win64 entry arguments must survive an exact continuation. Route rollback also
+        // needs the verified previous buffer identity. No hook, RVA or allocator types are exposed.
+        private static bool IsAuditedPathManagerProperty(Type owner, string member, Type actual) =>
+            (member == "Manager" || member == "get_Manager") && actual == typeof(IntPtr) &&
+            (owner == typeof(APIShared.Units.NativeGroupMove) || owner == typeof(APIShared.Units.NativeWaypoint) ||
+             owner == typeof(NativeRouteBuild) || owner == typeof(LadderClimbTick));
+
+        private static bool IsAuditedPathRequestConstructor(Type owner, ConstructorInfo constructor, ParameterInfo parameter)
+        {
+            if (parameter.Position != 0 || parameter.Name != "manager" || parameter.ParameterType != typeof(IntPtr))
+                return false;
+            var signature = constructor.GetParameters().Select(item => item.ParameterType);
+            if (owner == typeof(APIShared.Units.NativeGroupMove))
+                return signature.SequenceEqual(new[] { typeof(IntPtr), typeof(int), typeof(int), typeof(int), typeof(int), typeof(int) });
+            if (owner == typeof(APIShared.Units.NativeWaypoint))
+                return signature.SequenceEqual(new[] { typeof(IntPtr), typeof(int), typeof(ushort), typeof(ushort), typeof(int), typeof(short) });
+            return owner == typeof(NativeRouteBuild) &&
+                signature.SequenceEqual(new[] { typeof(IntPtr), typeof(int), typeof(int) });
+        }
+
+        private static bool IsAuditedPathOutputParameter(Type owner, MethodInfo method, ParameterInfo parameter)
+        {
+            if (owner != typeof(NativeRouteOutput) || !method.IsStatic ||
+                method.ReturnType != typeof(void) || parameter.ParameterType != typeof(IntPtr) ||
+                parameter.Position > 1) return false;
+            var signature = method.GetParameters().Select(item => item.ParameterType);
+            return method.Name == nameof(NativeRouteOutput.WriteVerified)
+                ? signature.SequenceEqual(new[] { typeof(IntPtr), typeof(IntPtr), typeof(ReadOnlySpan<byte>), typeof(int), typeof(int) })
+                : method.Name == nameof(NativeRouteOutput.RestoreVerified) &&
+                    signature.SequenceEqual(new[] { typeof(IntPtr), typeof(IntPtr), typeof(ReadOnlySpan<byte>), typeof(int) });
+        }
+
         private static bool IsAuditedObservationPointer(Type owner, string member, Type actual)
         {
             // The market broker forwards the unmodified first argument for this synchronous

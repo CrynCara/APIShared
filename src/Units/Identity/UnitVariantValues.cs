@@ -55,9 +55,9 @@ namespace APIShared.Units
         /// enter walls and building tiles). Example: a camel variant with the spearman's type may climb ladders and walk on
         /// walls; a pikeman variant with the archer's type may climb ladders. Every other type rule (animations, combat,
         /// orders) stays the carrier's.</summary>
-        /// <remarks>Plans already computed keep their route; new path requests use the variant's rules. The ladder mode is
-        /// applied to marked units once per simulation tick (it is stored per unit by the game and restored to the carrier's
-        /// value when the unit stops being a variant with this value). The Script Extender's per-type surface-check bypass
+        /// <remarks>Plans already computed keep their route; new path requests use the variant's rules. The ladder mode
+        /// is published with the mark and reconciled as live unit state changes. When the mark is removed, the previous
+        /// value is restored if the same live unit still holds the value written by this service. The Script Extender's per-type surface-check bypass
         /// still applies when the variant's type and its carrier share the same surface class; otherwise the variant's type
         /// decides.</remarks>
         public int? PathfindingAs { get; set; }
@@ -87,9 +87,8 @@ namespace APIShared.Units
         public int? RecruitGold { get; set; }
         /// <summary>Goods an AI player pays for one recruit of the variant instead of the carrier's goods (each good at most once;
         /// gold is <see cref="RecruitGold"/>). Null keeps the carrier's goods; an empty list makes the recruit free of goods.</summary>
-        /// <remarks>Goods the game took for the carrier are given back and the variant's goods are taken in the same recruitment
-        /// call. For European carriers the game still checks its own goods before it recruits; the AI must hold them as well.
-        /// A knight's horse stays with the game.</remarks>
+        /// <remarks>Applied to the confirmed recruit. Explicit variant goods replace the carrier's materials for this
+        /// attempt. The game retains the carrier's horse requirement.</remarks>
         public IReadOnlyList<UnitVariantGoodsCost> RecruitGoods { get; set; }
         /// <summary>An owner-provided cost an AI player pays for one recruit of the variant on top of <see cref="RecruitGold"/> and
         /// <see cref="RecruitGoods"/>, for anything that is not a native good (for example a mod's own stock). Null charges nothing more.</summary>
@@ -171,39 +170,37 @@ namespace APIShared.Units
         }
     }
 
-    /// <summary>An owner-provided AI recruitment cost of a troop variant (<see cref="UnitVariantValues.RecruitCharge"/>): a check and a
-    /// charge that APIShared calls while an AI player recruits the variant.</summary>
-    /// <remarks>
-    /// <para><b>When.</b> Both callbacks run on the simulation thread inside the game's AI recruitment, for AI players only, never in
-    /// real multiplayer. <see cref="CanPay"/> is asked once per recruit decision after the variant's gold, goods and building were
-    /// found sufficient and before the game takes a peasant. When it answers false the recruit is refused as if the player lacked
-    /// gold (the AI plans no purchase and tries again later). <see cref="Pay"/> is called once for a recruit that was taken and marked as
-    /// the variant, after its gold and goods were charged, with the engine monitor held (the identity mark requires it). No other
-    /// recruit of that player runs between the two calls of one recruit, except when the recruit is decided after the game's call
-    /// (no recruitment hooks installed), where <see cref="CanPay"/> and <see cref="Pay"/> follow each other directly.</para>
-    /// <para><b>Rules.</b> Answer deterministically from simulation state only (no UI state, time or randomness), keep it cheap, and
-    /// do not recruit, kill, move or mark units or change AI recruitment from inside. Exceptions are caught: from <see cref="CanPay"/>
-    /// they refuse the recruit, from <see cref="Pay"/> they count as not charged; each is logged once per variant.
-    /// <see cref="Pay"/> returning false (or throwing) leaves the recruit in place, because it cannot be undone at that point.</para>
-    /// </remarks>
+    /// <summary>A deterministic, owner-provided reservation for one local AI recruit.</summary>
+    public sealed class UnitVariantRecruitReservation
+    {
+        /// <summary>Commits the reservation to the marked unit, or releases it when recruitment did not take place.
+        /// Exactly one callback runs on the simulation thread. Both callbacks must complete without throwing.</summary>
+        public UnitVariantRecruitReservation(Action<int, uint> commit, Action release)
+        {
+            Commit = commit ?? throw new ArgumentNullException(nameof(commit));
+            Release = release ?? throw new ArgumentNullException(nameof(release));
+        }
+
+        internal Action<int, uint> Commit { get; }
+        internal Action Release { get; }
+    }
+
+    /// <summary>An owner-provided AI recruitment cost. Reserve before the game takes a peasant.</summary>
     public sealed class UnitVariantRecruitCharge
     {
-        /// <summary>Creates a charge. <paramref name="canPay"/>(player) answers whether the player can pay one recruit now;
-        /// <paramref name="pay"/>(player, unitId, unitGlobalId) charges it for the new recruit (the peasant becoming the variant)
-        /// and answers whether it was charged.</summary>
-        public UnitVariantRecruitCharge(string description, Func<int, bool> canPay, Func<int, int, uint, bool> pay)
+        /// <summary>The callback reserves stock for a player and returns null for insufficient stock.
+        /// It runs under the engine monitor and must leave stock unchanged on refusal or exception.</summary>
+        public UnitVariantRecruitCharge(string description, Func<int, UnitVariantRecruitReservation> reserve)
         {
-            CanPay = canPay ?? throw new ArgumentNullException(nameof(canPay));
-            Pay = pay ?? throw new ArgumentNullException(nameof(pay));
+            Reserve = reserve ?? throw new ArgumentNullException(nameof(reserve));
             Description = string.IsNullOrWhiteSpace(description) ? "custom cost" : description;
         }
-        /// <summary>Text for logs, for example "1 lamellar armour".</summary>
+
+        /// <summary>Text describing the required stock.</summary>
         public string Description { get; }
-        /// <summary>Player 1..8 -> can that player pay one recruit now.</summary>
-        public Func<int, bool> CanPay { get; }
-        /// <summary>(player 1..8, unit ID, unit GlobalId) -> charged.</summary>
-        public Func<int, int, uint, bool> Pay { get; }
-        /// <summary>Text form, for logs.</summary>
+        internal Func<int, UnitVariantRecruitReservation> Reserve { get; }
+
+        /// <summary>Text form for diagnostics.</summary>
         public override string ToString() => Description;
     }
 

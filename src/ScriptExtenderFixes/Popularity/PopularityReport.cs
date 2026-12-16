@@ -21,6 +21,8 @@ namespace APIShared.ScriptExtenderFixes
                 RationName((RationsMode)RationMode);
             result.Rations = Value(active, ration, Rations);
             string variety = FoodTypes == 2 ? "FoodVarietyPopModifierTwoTypes" : FoodTypes == 3 ? "FoodVarietyPopModifierThreeTypes" : FoodTypes == 4 ? "FoodVarietyPopModifierFourTypes" : null;
+            if (FoodTypes == 4 && active.ContainsKey(nameof(Economy.PopularitySource.FoodVarietyPopModifierFiveOrMoreTypes)))
+                variety = nameof(Economy.PopularitySource.FoodVarietyPopModifierFiveOrMoreTypes);
             result.Variety = Value(active, variety, Variety);
             result.Food = Food + result.Rations - Rations + result.Variety - Variety;
             string tax = TaxMode < (int)TaxesMode.None && Gold <= 0 ? "TaxPopModifierUnaffordableDonation" : TaxName((TaxesMode)TaxMode);

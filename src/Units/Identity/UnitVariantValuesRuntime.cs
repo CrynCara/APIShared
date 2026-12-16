@@ -47,9 +47,18 @@ namespace APIShared.Units
         {
             if (values == null) throw new ArgumentNullException(nameof(values));
             if (!values.Validate(out reason)) return false;
+            if (MissionLifecycleService.NativeWorld != null &&
+                (EngineMonitor.Current == null || !Monitor.IsEntered(EngineMonitor.Current)))
+            { reason = "Replacing active variant values requires the engine monitor."; return false; }
             lock (Gate)
             {
                 if (unavailable != null) { reason = unavailable; return false; }
+                if (values.Speed.HasValue && !UnitVariantSpeedNative.IsReady) { reason = "Variant movement delay is unavailable."; return false; }
+                if (values.HasRecruitment && !UnitVariantRecruitNative.IsReady)
+                { reason = "AI variant recruitment executors are unavailable."; return false; }
+                if (values.RecruitBuilding != null && definition.NativeType >= UnitVariantRecruitment.FirstEuropean &&
+                    definition.NativeType <= UnitVariantRecruitment.LastEuropean && !UnitVariantRecruitSpawnNative.IsReady)
+                { reason = "The European recruit destination is unavailable."; return false; }
                 if (values.AttackRange.HasValue && !UnitVariantRangeNative.IsReady) { reason = UnitVariantRangeNative.Diagnostic; return false; }
                 if (values.PathfindingAs.HasValue && !UnitVariantPathNative.IsReady) { reason = UnitVariantPathNative.Diagnostic; return false; }
                 var next = new Dictionary<(string, string), UnitVariantValues>(rows);
@@ -78,6 +87,11 @@ namespace APIShared.Units
                 if (projectiles == null && next.Count > 0)
                     projectiles = UnitR3EventHooks.OnUnitTakeProjectileDamageEx.Observable.Subscribe(OnProjectile);
             }
+            if (MissionLifecycleService.NativeWorld != null)
+            {
+                UnitVariantPathNative.Refresh();
+                UnitVariantRangeNative.Refresh();
+            }
             reason = string.Empty; return true;
         }
 
@@ -99,7 +113,7 @@ namespace APIShared.Units
                 var map = Volatile.Read(ref rows);
                 if (map.Count == 0) return;
                 int victim = args.AttackedUnitId;
-                if (!GameUnitManagerAPI.Instance.TryGetUnitById(victim, out GameUnit* unit) || unit == null) return;
+                if (!UnitAccess.TryGetById(victim, out GameUnit* unit, out _) || unit == null) return;
                 if (!UnitIdentityRuntime.Instance.TryGetAny(victim, unit->r_GlobalId, out UnitIdentitySnapshot identity)) return;
                 if (!map.TryGetValue((identity.OwnerGuid, identity.VariantId), out UnitVariantValues values)) return;
                 if (!GameProjectileManagerAPI.Instance.TryGetProjectileById(args.ProjectileId, out GameProjectile* projectile) || projectile == null) return;

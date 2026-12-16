@@ -223,6 +223,7 @@ namespace APIShared.Units.AiMilitary.Orders
             EnterGroupDispatch();
             try { result = original(manager, tribe, x, y, patrol, newOrder, moveType); }
             finally { ExitGroupDispatch(); }
+            TribeCommandRuntime.RecordNativeResult(true, result, tribe);
             try { if (IsReady) moved?.Invoke(tribe, x, y, patrol, newOrder != 0, (int)moveType, result); }
             catch (Exception error) { Report(error); }
             return result;
@@ -241,6 +242,7 @@ namespace APIShared.Units.AiMilitary.Orders
                 ExitGroupDispatch();
                 MeleeAttackPointCapture.End(observation, previous);
             }
+            TribeCommandRuntime.RecordNativeResult(false, result, tribe, command);
             var attackPoint = observation?.Complete(result);
             try { if (IsReady) targeted?.Invoke(tribe, (int)command, arg1, arg2, arg3, result); }
             catch (Exception error) { Report(error); }

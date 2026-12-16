@@ -157,7 +157,7 @@ internal static class Program
     private static void RepairedReplacement()
     {
         Check(HealthModifiers.TryEnableMultiplayerResync(out _) && HealthModifiers.TryEnableMultiplayerResync(out _) &&
-            MultiplayerResyncData.Registrations == 1, "health repair is a shared opt-in");
+            MultiplayerResync.Registrations == 1, "health repair is a shared opt-in");
         Reset(); factor = 2;
         World.Units[0] = Unit(10000, 5000, global: 10);
         World.Units[1] = Unit(80, 40, global: 20);
@@ -169,8 +169,8 @@ internal static class Program
         GameUnit repairedUnit = World.Units[0], pendingUnit = World.Units[2];
         GameBuilding repairedBuilding = World.Buildings[0];
         int calls = policyCalls;
-        byte[] repair = MultiplayerResyncData.Capture();
-        Check(repair.Length <= MultiplayerResyncData.MaximumBytes && policyCalls == calls &&
+        byte[] repair = MultiplayerResync.Capture();
+        Check(repair.Length <= MultiplayerResync.MaximumBytes && policyCalls == calls &&
             World.Units[2].r_MaxHealth == 200, "late capture leaves pending work and native health unchanged");
 
         Reset(); factor = 2;
@@ -184,10 +184,10 @@ internal static class Program
         World.Units[2] = pendingUnit;
         World.Units[1] = Unit(50, 25, eChimps.CHIMP_TYPE_PEASANT, global: 20);
         calls = policyCalls;
-        object prepared = MultiplayerResyncData.Prepare(repair);
+        object prepared = MultiplayerResync.Prepare(repair);
         Check(!HealthSaveState.Decode(Save()).Records.Any(record => record.Kind == HealthObjectKind.Unit && record.Id == 1),
             "prepare has not published the replacement basis");
-        MultiplayerResyncData.Commit(prepared);
+        MultiplayerResync.Commit(prepared);
         Check(policyCalls == calls && World.Units[0].r_MaxHealth == 20000 && World.Units[0].r_CurrentHealth == 10000 &&
             World.Buildings[0].r_MaxHealth == 2000 && World.Buildings[0].r_CurrentHealth == 1000,
             "capture, prepare and commit leave wounded native HP untouched");
@@ -205,7 +205,7 @@ internal static class Program
         byte[] malformed = (byte[])repair.Clone();
         malformed[0] = 255;
         bool rejected = false;
-        try { MultiplayerResyncData.Prepare(malformed); }
+        try { MultiplayerResync.Prepare(malformed); }
         catch (System.IO.InvalidDataException) { rejected = true; }
         Check(rejected && SavedUnit(Save()).Basis == 10000, "invalid repair bytes cannot partially replace the live ledger");
 

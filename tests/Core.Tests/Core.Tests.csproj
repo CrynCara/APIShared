@@ -1,6 +1,7 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup><TargetFramework>net10.0</TargetFramework><AllowUnsafeBlocks>true</AllowUnsafeBlocks><ImplicitUsings>enable</ImplicitUsings></PropertyGroup>
   <ItemGroup>
+    <Compile Include="../../src/Core/SystemMemory.cs" Link="Production/SystemMemory.cs" />
     <Compile Include="../../src/Core/Internal/NestedModInstallation.cs" Link="Production/NestedModInstallation.cs" />
     <Compile Include="../../src/World/WorldMutationContracts.cs" Link="Production/WorldMutationContracts.cs" />
     <Compile Include="../../src/World/WorldMutationRegistry.cs" Link="Production/WorldMutationRegistry.cs" />
@@ -17,6 +18,7 @@
     <ProjectReference Include="../../Content/APIShared.Content.csproj" />
     <ProjectReference Include="../../tools/AssemblyMetadata/AssemblyMetadata.csproj" />
     <PackageReference Include="Mono.Cecil" />
+    <Compile Include="../../src/Economy/FoodRations/FoodRationsState.cs" Link="Production/FoodRationsState.cs" />
     <Compile Include="../../src/Economy/Storage/NativeStorageState.cs" Link="Production/NativeStorageState.cs" />
     <Compile Include="../../src/Economy/Storage/NativeStorageState.Snapshot.cs" Link="Production/NativeStorageState.Snapshot.cs" />
     <Compile Include="../../src/Economy/Storage/NativeStorageState.Cargo.cs" Link="Production/NativeStorageState.Cargo.cs" />

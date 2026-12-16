@@ -160,12 +160,6 @@ namespace APIShared.Units
                 plan.Gold = gold;
                 plan.Refusal = UnitVariantRecruitCosts.CheckAffordable(*gold, g => Stock(player, g), values.RecruitGold, values.RecruitGoods, out plan.Missing);
             }
-            if (values != null && plan.Refusal == 0 && values.RecruitCharge != null && !CanPay(values.RecruitCharge, v.Item1, v.Item2, player))
-            {
-                // Refused like a lack of gold: the AI's purchase planner (0x40D11) reacts only to a goods refusal with a good.
-                plan.Refusal = UnitVariantRecruitCosts.RefuseGold; plan.ChargeRefused = true;
-                Interlocked.Increment(ref ChargesRefused);
-            }
             plan.Variant = v; plan.Values = values;
             return plan;
         }
@@ -204,39 +198,62 @@ namespace APIShared.Units
                 if (!european) target = plan.BuildingId;
                 else if (!UnitVariantRecruitSpawnNative.IsReady) Interlocked.Increment(ref RedirectUnsupported);
             }
-            int[] carrierGoods = european && exchangeGoods ? EuropeanGoods(type) : null;
-            int[] before = carrierGoods == null ? null : Stocks(player, carrierGoods);
+            var v = plan.Variant.Value;
+            UnitVariantRecruitReservation reservation = null;
+            bool reserved = values?.RecruitCharge != null;
+            if (reserved)
+            {
+                reservation = Reserve(values.RecruitCharge, v.Item1, v.Item2, player);
+                if (reservation == null)
+                {
+                    *(int*)((byte*)units + FailureReason) = UnitVariantRecruitCosts.RefuseGold;
+                    Interlocked.Increment(ref ChargesRefused);
+                    Interlocked.Increment(ref RefusedCosts);
+                    return 0;
+                }
+            }
+
+            int* nativeGoods = european && exchangeGoods && type >= FirstEuropean && type <= LastEuropean
+                ? (int*)(module + EuropeanGoodsRva + (type - FirstEuropean) * 16) : null;
+            if (nativeGoods != null && module == 0) nativeGoods = null;
+            int first = nativeGoods == null ? 0 : nativeGoods[0];
+            int second = nativeGoods == null ? 0 : nativeGoods[1];
+            int third = nativeGoods == null ? 0 : nativeGoods[2];
             int goldBefore = plan.Gold != null ? *plan.Gold : 0, charged = 0, id = 0;
-            if (suspend) *plan.Gold = SuspendedGold;
-            try { id = original(units, type, target, player, 0); }
+            uint globalId = 0;
+            bool marked = false;
+            try
+            {
+                if (suspend) *plan.Gold = SuspendedGold;
+                // The verified European executor reads these three material slots before
+                // its checks. Keep its separate horse flag and every other native check.
+                if (nativeGoods != null) { nativeGoods[0] = 0; nativeGoods[1] = 0; nativeGoods[2] = 0; }
+                try { id = original(units, type, target, player, 0); }
+                finally
+                {
+                    if (nativeGoods != null) { nativeGoods[0] = first; nativeGoods[1] = second; nativeGoods[2] = third; }
+                    if (suspend) { charged = SuspendedGold - *plan.Gold; *plan.Gold = goldBefore - charged; }
+                }
+
+                if (id <= 0) return id;
+                if (target != building) Interlocked.Increment(ref RecruitsRedirected);
+                if (!UnitAccess.TryGetById(id, out GameUnit* unit, out _)) return Record(plan, id, null);
+                globalId = unit->r_GlobalId;
+                if (!UnitIdentityRuntime.Instance.TryMarkAs(v.Item1, v.Item2, type, id, globalId, out string reason))
+                {
+                    Interlocked.Increment(ref MarkFailed);
+                    NativeApiLog.Info(log, $"AI recruit {id} of player {player} ({plan.Source}): {v.Item1}:{v.Item2} mark rejected: {reason}");
+                    return Record(plan, id, unit);
+                }
+                if (suspend) *plan.Gold = (int)Math.Max(0, UnitVariantRecruitCosts.GoldAfter(goldBefore, charged, values.RecruitGold));
+                if (exchangeGoods) ApplyGoods(player, UnitVariantRecruitCosts.NetGoods(values.RecruitGoods, null));
+                marked = true;
+            }
             finally
             {
-                if (suspend) { charged = SuspendedGold - *plan.Gold; *plan.Gold = goldBefore - charged; }
+                if (reservation != null) Settle(reservation, marked, id, globalId, v.Item1, v.Item2);
             }
-            if (id <= 0) return id;
-            if (target != building) Interlocked.Increment(ref RecruitsRedirected);
-            if (!GameUnitManagerAPI.Instance.TryGetUnitById(id, out GameUnit* unit) || unit == null) return Record(plan, id, null);
-            var v = plan.Variant.Value;
-            bool marked = UnitIdentityRuntime.Instance.TryMarkAs(v.Item1, v.Item2, type, id, unit->r_GlobalId, out string reason);
-            // The variant's gold is charged either way: the pre-check guaranteed it, the native price may have been more than the gold.
-            if (suspend) *plan.Gold = (int)Math.Max(0, UnitVariantRecruitCosts.GoldAfter(goldBefore, charged, values.RecruitGold));
-            if (!marked)
-            {
-                Interlocked.Increment(ref MarkFailed);
-                NativeApiLog.Info(log, $"AI recruit {id} of player {player} ({plan.Source}): {v.Item1}:{v.Item2} NOT marked: {reason}");
-                return Record(plan, id, unit);
-            }
-            if (exchangeGoods)
-            {
-                int[] taken = new int[UnitVariantRecruitCosts.GoodsCount];
-                if (carrierGoods != null)
-                {
-                    int[] after = Stocks(player, carrierGoods);
-                    for (int i = 0; i < carrierGoods.Length; i++) taken[carrierGoods[i]] += Math.Max(0, before[i] - after[i]);
-                }
-                ApplyGoods(player, UnitVariantRecruitCosts.NetGoods(values.RecruitGoods, taken));
-            }
-            bool ownerCharged = values?.RecruitCharge != null && PayCharge(values.RecruitCharge, v.Item1, v.Item2, player, id, unit->r_GlobalId);
+            bool ownerCharged = reserved;
             if (suspend || exchangeGoods || ownerCharged) Interlocked.Increment(ref CostsCharged);
             Interlocked.Increment(ref MarkedAtRecruit);
             Interlocked.Increment(ref UnitVariantLordFiles.Marked);
@@ -245,94 +262,51 @@ namespace APIShared.Units
                 (plan.WithoutNativeBuilding ? ", without the carrier's native building" : "") +
                 (ownerCharged ? ", charged " + values.RecruitCharge : "") +
                 (european && plan.BuildingId > 0 && UnitVariantRecruitSpawnNative.IsReady ? $", parades at building {plan.BuildingId}" : "") + (suspend ? $", paid {values.RecruitGold} gold instead of {charged}" : "") + ".");
-            return Record(plan, id, unit);
+            return Record(plan, id, null);
         }
 
         private static int Record(Plan plan, int id, GameUnit* unit)
         {
-            if (id > 0 && (unit != null || GameUnitManagerAPI.Instance.TryGetUnitById(id, out unit)) && unit != null)
+            if (id > 0 && (unit != null || UnitAccess.TryGetById(id, out unit, out _)) && unit != null)
                 UnitVariantLordFiles.RecordDecided(unit->r_GlobalId);
             return id;
         }
 
-        // ---- recruits decided after the native recruit (fallback without the recruit hooks, scan) ----
-
-        internal struct LateCharge
+        internal static bool CanMarkLate(string owner, string id, out string reason)
         {
-            internal int Player; internal int* Gold; internal long GoldAfter; internal int[] Net; internal bool Any;
-            internal UnitVariantRecruitCharge Charge; internal string Owner, Id;
-            internal void Apply(int unitId, uint globalId)
+            var values = UnitVariantValuesRuntime.Row(owner, id);
+            if (values != null && values.HasRecruitment)
             {
-                if (!Any) return;
-                if (Gold != null) *Gold = (int)GoldAfter;
-                if (Net != null) ApplyGoods(Player, Net);
-                if (Charge != null) PayCharge(Charge, Owner, Id, Player, unitId, globalId);
-                Interlocked.Increment(ref LateCharged);
-                Interlocked.Increment(ref CostsCharged);
-            }
-        }
-
-        // B2 and the cost difference for a recruit already paid at the carrier's native prices.
-        internal static bool TryAdmitLate(int player, int carrier, string owner, string id, out LateCharge charge, out string reason)
-        {
-            charge = default;
-            UnitVariantValues values = UnitVariantValuesRuntime.Row(owner, id);
-            if (values == null || !values.HasRecruitment) { reason = string.Empty; return true; }
-            if (values.RecruitBuilding != null && FindBuilding(values.RecruitBuilding, player) == 0)
-            { Interlocked.Increment(ref RefusedNoBuilding); reason = "no living " + values.RecruitBuilding; return false; }
-            charge = new LateCharge { Player = player, Owner = owner, Id = id };
-            if (values.RecruitGold.HasValue || values.RecruitGoods != null)
-            {
-                if (!GoodsWalletNative.Instance.TryGetGoldCell(player, out int* gold) || gold == null)
-                { reason = "player gold not readable"; return false; }
-                int carrierGold = values.RecruitGold.HasValue ? GameUnitManagerAPI.Instance.GetUnitGoldCost((eChimps)carrier) : 0;
-                var carrierGoods = new int[UnitVariantRecruitCosts.GoodsCount];
-                foreach (int good in EuropeanGoods(carrier)) carrierGoods[good]++;
-                if (!UnitVariantRecruitCosts.TryDifference(*gold, g => Stock(player, g), carrierGold, carrierGoods, values.RecruitGold,
-                    values.RecruitGoods, out long after, out int[] net, out reason))
-                { Interlocked.Increment(ref RefusedCosts); return false; }
-                charge.Gold = values.RecruitGold.HasValue ? gold : null; charge.GoldAfter = after;
-                charge.Net = values.RecruitGoods != null ? net : null; charge.Any = true;
-            }
-            if (values.RecruitCharge != null)
-            {
-                if (!CanPay(values.RecruitCharge, owner, id, player))
-                {
-                    Interlocked.Increment(ref RefusedCosts); Interlocked.Increment(ref ChargesRefused);
-                    reason = "cannot pay " + values.RecruitCharge; return false;
-                }
-                charge.Charge = values.RecruitCharge; charge.Any = true;
-            }
-            reason = string.Empty; return true;
-        }
-
-        // ---- owner charges ----
-
-        // Never throws: an exception refuses the recruit (logged once per variant).
-        internal static bool CanPay(UnitVariantRecruitCharge charge, string owner, string id, int player)
-        {
-            try { return charge.CanPay(player); }
-            catch (Exception error)
-            {
-                ReportOnce("can-pay:" + owner + ":" + id, $"AI recruitment charge '{charge}' of {owner}:{id}: CanPay failed ({error.GetType().Name}: {error.Message}); recruits are refused while it fails.");
+                reason = "This variant requires a pre-recruitment decision.";
                 return false;
             }
+            reason = string.Empty;
+            return true;
         }
 
-        // Never throws: false when the owner did not charge (the recruit stays).
-        internal static bool PayCharge(UnitVariantRecruitCharge charge, string owner, string id, int player, int unitId, uint globalId)
+        internal static UnitVariantRecruitReservation Reserve(UnitVariantRecruitCharge charge, string owner, string id, int player)
         {
-            bool paid;
-            try { paid = charge.Pay(player, unitId, globalId); }
+            try { return charge.Reserve(player); }
             catch (Exception error)
             {
-                paid = false;
-                ReportOnce("pay:" + owner + ":" + id, $"AI recruitment charge '{charge}' of {owner}:{id}: Pay failed ({error.GetType().Name}: {error.Message}).");
+                ReportOnce("reserve:" + owner + ":" + id, $"AI recruitment charge '{charge}' for {owner}:{id} failed: {error.Message}");
+                return null;
             }
-            if (paid) { Interlocked.Increment(ref ChargesPaid); return true; }
-            Interlocked.Increment(ref ChargesFailed);
-            NativeApiLog.Info(log, $"AI recruit {unitId} of player {player} ({owner}:{id}): '{charge}' was not charged; the recruit stays.");
-            return false;
+        }
+
+        internal static void Settle(UnitVariantRecruitReservation reservation, bool marked, int slot, uint globalId, string owner, string id)
+        {
+            try
+            {
+                if (marked) { reservation.Commit(slot, globalId); Interlocked.Increment(ref ChargesPaid); }
+                else reservation.Release();
+            }
+            catch (Exception error)
+            {
+                Interlocked.Increment(ref ChargesFailed);
+                ReportOnce("settle:" + owner + ":" + id,
+                    $"AI recruitment reservation for {owner}:{id} failed to settle: {error.Message}");
+            }
         }
 
         // ---- game access ----
@@ -365,13 +339,6 @@ namespace APIShared.Units
         }
 
         private static int Stock(int player, eGoods good) => GamePlayerManagerAPI.Instance.GetGoodAmount(player, good);
-
-        private static int[] Stocks(int player, int[] goods)
-        {
-            var result = new int[goods.Length];
-            for (int i = 0; i < goods.Length; i++) result[i] = Stock(player, (eGoods)goods[i]);
-            return result;
-        }
 
         // Takes first, then gives back (the space the game just freed takes the returned goods).
         private static void ApplyGoods(int player, int[] net)

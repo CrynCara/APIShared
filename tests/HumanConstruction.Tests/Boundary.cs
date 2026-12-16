@@ -75,7 +75,7 @@ namespace APIShared.Savegames
 }
 namespace APIShared.Multiplayer
 {
-    internal static class MultiplayerResyncData
+    internal static class MultiplayerResync
     {
         internal static Func<byte[]> Capture;
         internal static Func<ReadOnlyMemory<byte>, object> Prepare;

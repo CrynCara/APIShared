@@ -23,6 +23,7 @@ namespace APIShared.Workshop
     {
         private static IDisposable steamSubscription;
         private static ManualLogSource logger;
+        internal static ManualLogSource SettingsLogger => logger;
         private static bool startupDownloadPending;
         private static string startupPendingItems;
         private static int steamFailureReported;

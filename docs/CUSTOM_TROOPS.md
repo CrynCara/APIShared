@@ -70,7 +70,7 @@ Every value is optional. Null keeps the carrier's value. Values apply to every u
 | `PathfindingAs` | Native type whose pathfinding rules the variant uses: ladders, walls, large-unit rules. For example, a camel variant with the spearman's rules may climb ladders and walk on walls. |
 | `RecruitBuilding` | Building variant (`<guid>:<id>`) where **AI** players recruit it. Without it, the AI recruits in the carrier's building. |
 | `RecruitGold`, `RecruitGoods` | Price an **AI** player pays instead of the carrier's. An empty goods list makes it free of goods. |
-| `RecruitCharge` | An extra **AI** cost for things that are not native goods, for example another mod's armour. It has two callbacks, `CanPay` and `Pay`. |
+| `RecruitCharge` | An extra **AI** cost for things that are not native goods, for example another mod's armour. Reserve the stock before recruitment and return a reservation with commit and release callbacks. A null reservation refuses the recruit. |
 | `VoiceBank` | Voice for selection and orders: a native bank (for example `"assassin"`) or one of your own from `UnitVoiceBanks`. |
 
 ## Step 4: AI lord files
@@ -105,7 +105,7 @@ translates the names before the game reads the file.
      - Gold-only carriers (mercenary, Arabian, Bedouin types) walk to the building.
      - European carriers (archer to knight) walk to their own parade tile around it. Each unit gets its own tile, ring by
        ring, also for buildings without an entrance.
-     - The AI pays `RecruitGold`, `RecruitGoods` and `RecruitCharge` instead of the carrier's price.
+     - Explicit variant gold and materials replace the carrier quote. Omitted values use the live carrier quote. The game still handles horses separately. The owner reservation commits with the confirmed variant.
      - This works even when the AI has none of the carrier's own buildings: a camel variant needs no Bedouin palisade.
 - **Recruits outside these fields.** AI recruits of the carrier from other sources (for example engineers) become the variant
   in the same share as the lord file's entries.
@@ -161,5 +161,5 @@ xCara's Sultan's Barracks uses every part of this guide:
   - Mamluk on the heavy camel: arrow damage 200, sling 120, faster.
   - Qaraghulam on the knight.
   - Shield Bearer on the pikeman: arrow 300, javelin 500, slower.
-- Lamellar armour as a `RecruitCharge`.
+- Lamellar armour as a `RecruitCharge` returning a `UnitVariantRecruitReservation`.
 - AI lords that build the barracks and recruit the troops from their lord files.
