@@ -122,8 +122,8 @@ translates the names before the game reads the file.
   them in turn, and the mark moves each time. Use `"nth": 1` and castles with one barracks.
 - **The AI sells goods.** A lord's `sell_all` list sells weapons and armour that the variant needs. The variant is then
   refused ("cannot pay … refused" in the log). Keep the variant's goods out of `sell_all`.
-- **European carriers need their native goods too.** The game checks the carrier's own goods before the recruit, so the AI
-  must hold them as well. `RecruitGoods` replaces what is charged, not what the game checks.
+- **European carriers keep their horse requirement.** For a variant with explicit `RecruitGoods`, the recruitment
+  executor checks and charges the variant materials. The carrier's separate horse requirement still applies.
 - **Moat diggers need a military building.** The game sends moat diggers only while the AI owns a barracks, mercenary post
   or Bedouin palisade (of any kind). With one of them, a digger variant is recruited in its own building.
 - **Not covered:**
